@@ -1,0 +1,5 @@
+const table = { a: 1, b: 2 } as const satisfies Record<"a" | "b", number>;
+
+export function pick(kind: "a" | "b"): number {
+  return table[kind];
+}

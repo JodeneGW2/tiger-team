@@ -1,0 +1,72 @@
+{
+  "name": "tiger-team",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=26.15.0 <27"
+  },
+  "scripts": {
+    "setup": "npm ci && npm ci --prefix tools/coherence --omit=optional --ignore-scripts --no-audit --no-fund",
+    "lint": "node tools/oxlint/tiger/ratchet.ts",
+    "check:resolved": "node tools/oxlint/tiger/resolved.ts",
+    "typecheck": "node node_modules/typescript-compiler/bin/tsc --noEmit",
+    "typecheck:effect": "effect-tsgo tsrs --noEmit -p tsconfig.json && npm run types --workspace @tiger/agent && effect-tsgo tsrs --noEmit -p apps/agent/tsconfig.json && effect-tsgo tsrs --noEmit -p tools/oxlint/tiger/tsconfig.json",
+    "check:docs": "node scripts/check-docs.ts",
+    "check:public-hygiene": "node scripts/public-hygiene.ts",
+    "garden:check": "node scripts/garden-check.ts",
+    "test:tear": "tear test apps/bot/test/tear/loot-board.system.ts apps/bot/test/tear/signup-order.system.ts --runs 12 --schedule random --time 2m",
+    "check:specs": "spock fmt --check spec && spock check spec --exact --no-gpu --no-cache && spock prove spec --model safe --no-cache",
+    "test:loot": "LOOT_SIM_REQUIRE_LUA=1 node --test apps/bot/test/core/sim/*.test.ts",
+    "pretest": "npm run types --workspace @tiger/agent",
+    "test": "node --test ${TEST_SHARD:+--test-shard=$TEST_SHARD} --test-concurrency=$(node -p 'os.availableParallelism()') packages/core/test/*.test.ts packages/ui/test/*.test.ts apps/bot/test/*.test.ts apps/bot/test/core/*.test.ts apps/relay/test/*.test.ts",
+    "quick": "node scripts/quick.ts",
+    "quick:install-hooks": "node scripts/install-hooks.ts",
+    "test:affected": "node scripts/test-affected.ts",
+    "check:coherence": "sh tools/coherence/check.sh",
+    "test:effect": "vitest run --config tools/vitest.effect.config.ts",
+    "build": "node node_modules/typescript-compiler/bin/tsc -p packages/core/tsconfig.build.json",
+    "build:site": "npm run build --prefix apps/site",
+    "check": "npm run lint && npm run typecheck && npm run typecheck:effect && npm run typecheck --workspace @tiger/site && npm run typecheck:astro --workspace @tiger/site && npm test && npm run test:effect && npm run test:tear && npm run check:specs && npm test --workspace @tiger/site && npm run build && npm run typecheck --workspace @tiger/agent && npm test --workspace @tiger/agent",
+    "e2e": "npm run e2e --workspace @tiger/bot"
+  },
+  "dependencies": {
+    "@sentry/cloudflare": "11.29.0",
+    "@xstate/effect": "1.0.0-beta.6",
+    "effect": "4.2.2",
+    "xstate": "6.0.0-beta.14"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/test": "2.0.0-beta.88",
+    "@anomaly/tear": "0.4.0",
+    "@anomaly/tear-cloudflare": "0.4.0",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@effect/platform-node": "4.2.2",
+    "@effect/tsgo": "0.79.0",
+    "@effect/vitest": "4.2.2",
+    "@oxlint/plugins": "1.99.0",
+    "@shadcn/lint": "0.2.5",
+    "@types/node": "26.6.12",
+    "alchemy": "2.0.0-beta.88",
+    "cf": "1.4.0",
+    "oxlint": "1.99.0",
+    "spock-cli": "0.20.0",
+    "tla": "0.0.21",
+    "typescript": "6.0.3",
+    "typescript-compiler": "npm:typescript@7.0.2",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "css-select": "7.0.0",
+    "@effect/platform-bun": "4.2.2",
+    "@effect/sql-d1": "4.2.2",
+    "effect": "4.2.2",
+    "@effect/platform-node": "4.2.2",
+    "@effect/platform-node-shared": "4.2.2",
+    "@effect/vitest": "4.2.2"
+  }
+}

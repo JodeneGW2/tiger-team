@@ -1,0 +1,7 @@
+declare function failureCode(cause: unknown): string;
+
+export function logRead(cause: unknown): void {
+  const code = failureCode(cause);
+
+  console.warn(JSON.stringify({ event: "read", error: code }));
+}

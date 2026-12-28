@@ -1,0 +1,31 @@
+{
+  "family": "architecture",
+  "scope": "Use the default Nix development shell with root npm dependencies installed.",
+  "promises": [
+    "The shared capability package follows the production type rules and cannot import a runtime module such as node:fs.",
+    "The capability layer delegates stored JSON parsing and diagnostics to adapters. Only tool-call.ts may call JSON.parse or crypto.randomUUID directly in that layer. This includes calls through globalThis and literal bracket keys.",
+    "Bot capabilities must derive object schemas from their validators. The AST check rejects inline and shared JSON object schemas in capability source files. Shared Discord member pagination constants, path builder, and cursor-progress checks live in the capability layer and are reused by bot adapters without breaking capability isolation.",
+    "The offline catalog cannot import the runtime toolbox. A bot capability can import the tool registry and other capabilities but cannot import the catalogs. Imports from bot adapters fail for values and types.",
+    "Bot source outside the capability layer cannot construct a tool literal with both definition and run. Tests, call traces and catalog description changes stay valid.",
+    "The TypeScript AST fence enforces workspace package boundaries, core domain and transport separation, site client and server isolation, bot entrypoint isolation, capability and agent registry independence, runtime value-import acyclicity, explicit bypass reasons, and production type-escape controls.",
+    "Undeclared workspace imports, relative imports that cross workspace roots, bare or prefixed Node built-ins in runtime-agnostic workspaces, and server-only modules reachable from site browser scripts fail the fence.",
+    "Browser code includes site scripts and the script blocks that Astro bundles, apart from the server frontmatter, with true file lines; HTML comments, attribute values and raw-text bodies are not code. Server-only code includes modules that name a D1 or Workers AI binding type, even through a type, and it reaches the browser through relative links and through core and UI package exports, including the core self alias. A type-only use of a pure shape stays valid.",
+    "An import(\"…\") type counts as a type-only reference in every rule.",
+    "Capability modules and the agent tool registry stay independent of bot transport handlers, Worker entrypoints, and host bindings while permitting Effect and core contracts.",
+    "Blanket lint or TypeScript suppressions, placeholder reasons, explicit any, non-null assertions, chained assertions, and unreasoned type assertions fail the fence while string and regex literals do not trigger false positives.",
+    "The scan includes JavaScript, TypeScript and Astro files in packages, apps, scripts and tools. It follows extensionless browser imports. The repository test fails on any violation, even when an old exception file exists.",
+    "tools/architecture/check.ts validates every declared export target in workspace package.json manifests (rejecting missing files and paths that escape the package root) and rejects duplicate JSON keys across repository package.json and tsconfig*.json files.",
+    "Runtime D1 operations and shared SQL eligibility helpers such as apps/bot/src/stores/assignment-eligibility.ts stay inside apps/bot/src/stores/. apps/bot/src/stores/actor.ts exports no public SQL builder, tools/oxlint/tiger/baseline.json holds zero tiger-d1/no-d1-outside-store entries, and bot stores stay isolated from capability modules and site browser scripts.",
+    "Generative property tests exercise fence determinism, entrypoint isolation, AST literal immunity, suppression validation, and core non-loot domain invariants using Effect Arbitrary.",
+    "Hosted CI runs the architecture fence suite through npm test and the architecture property suite through npm run test:effect.",
+    "Every FenceRuleId in tools/architecture/model.ts has a failing proof and a clean passing twin checked by an inventory test in apps/bot/test/architecture-fence.test.ts that fails if any architecture rule drops its failing proof."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "tools/architecture", "apps/bot/test/architecture-fence.test.ts", "apps/bot/test/effect/architecture-properties.effect.test.ts"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "tools/architecture/tsconfig.json"],
+    ["node", "tools/architecture/check.ts"],
+    ["node", "--test", "apps/bot/test/architecture-fence.test.ts"],
+    ["node", "node_modules/vitest/vitest.mjs", "run", "--config", "tools/vitest.effect.config.ts", "apps/bot/test/effect/architecture-properties.effect.test.ts"],
+    ["npm", "run", "check:docs"]
+  ]
+}

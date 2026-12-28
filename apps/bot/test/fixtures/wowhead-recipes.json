@@ -1,0 +1,93 @@
+{
+ "recorded": "2026-12-05 from www.wowhead.com/forever search and nether.wowhead.com/forever tooltips (public data)",
+ "search": {
+  "Flask of the Titans": [
+   {
+    "type": 3,
+    "id": 13510,
+    "name": "Flask of the Titans",
+    "pinDescription": "It is crafted.",
+    "pinBreadcrumb": [
+     "Consumable",
+     "Flask"
+    ]
+   },
+   {
+    "type": 6,
+    "id": 17635,
+    "name": "Flask of the Titans",
+    "pinDescription": "In the Profession Spells category.",
+    "pinBreadcrumb": [
+     "Flasks"
+    ]
+   },
+   {
+    "type": 3,
+    "id": 13519,
+    "name": "Recipe: Flask of the Titans",
+    "pinDescription": "This alchemy recipe is used for the Alchemy profession. It is looted and sold by NPCs.",
+    "pinBreadcrumb": [
+     "Recipe",
+     "Alchemy Recipe"
+    ]
+   }
+  ],
+  "Nature Protection Potion": [
+   {
+    "type": 6,
+    "id": 7259,
+    "name": "Nature Protection Potion",
+    "pinDescription": "In the Profession Spells category.",
+    "pinBreadcrumb": [
+     "Potions"
+    ]
+   },
+   {
+    "type": 3,
+    "id": 6052,
+    "name": "Nature Protection Potion",
+    "pinDescription": "It is crafted.",
+    "pinBreadcrumb": [
+     "Consumable",
+     "Potion"
+    ]
+   },
+   {
+    "type": 3,
+    "id": 6057,
+    "name": "Recipe: Nature Protection Potion",
+    "pinDescription": "This alchemy recipe is used for the Alchemy profession. It is sold by NPCs.",
+    "pinBreadcrumb": [
+     "Recipe",
+     "Alchemy Recipe"
+    ]
+   },
+   {
+    "type": 3,
+    "id": 13496,
+    "name": "Recipe: Greater Nature Protection Potion",
+    "pinDescription": "This alchemy recipe is used for the Alchemy profession. It is looted.",
+    "pinBreadcrumb": [
+     "Recipe",
+     "Alchemy Recipe"
+    ]
+   },
+   {
+    "type": 3,
+    "id": 13458,
+    "name": "Greater Nature Protection Potion",
+    "pinDescription": "It is crafted.",
+    "pinBreadcrumb": [
+     "Consumable",
+     "Potion"
+    ]
+   }
+  ]
+ },
+ "tooltips": {
+  "spell/17635": "<table><tr><td><a class=\"whtt-name q1\" href=\"/forever/spell=17635/flask-of-the-titans\"><b class=\"whtt-name q1\">Flask of the Titans</b></a><br />25 sec cast</td></tr></table><table><tr><td>Reagents:<br /><div class=\"indent q1\"><a href=\"/forever/item=8846/gromsblood\">Gromsblood</a>&nbsp;(30), <a href=\"/forever/item=13423/stonescale-oil\">Stonescale Oil</a>&nbsp;(10), <a href=\"/forever/item=13468/black-lotus\">Black Lotus</a>, <a href=\"/forever/item=8925/crystal-vial\">Crystal Vial</a></div><br /><span class=\"q1\"><a href=\"/forever/item=13510/flask-of-the-titans\">Flask of the Titans</a></span><!--ndstart--><!--ndend--><span class=\"q whtt-extra whtt-ilvl\"><br>Item Level <!--ilvl-->60</span><!--bo--><!--ue--><!--ue--><!--ebstats--><!--egstats--><!--eistats--><!--nameDescStats--><br>Requires Level <!--rlvl-->50<br><br><!--useText:0:1--><span id=\"useText1\" class=\"q2\">Use: <!--useEffect:0:1--><a href=\"/forever/spell=17626/flask-of-the-titans\" class=\"q2\">Increases the player's maximum health by 1200 for 2 hrs. You can only have the effect of one flask at a time. This effect persists through death.</a> (3 Sec Cooldown)<!--useEffect:1--></span><!--useText:1--><!--itemEffects:1--><br><!--pvpEquip--><!--pvpEquip--><div class=\"whtt-extra whtt-maxstack\">Max Stack: 20</div><div class=\"whtt-sellprice\">Sell Price: <span class=\"moneysilver\">50</span></div></td></tr></table>",
+  "item/13519": "<table><tr><td><!--nstart--><b class=\"q2\">Recipe: Flask of the Titans</b><!--nend--><!--ndstart--><!--ndend--><span class=\"q whtt-extra whtt-ilvl\"><br>Item Level <!--ilvl-->60</span><!--bo--><!--ue--><!--ue--><!--ebstats--><!--egstats--><!--eistats--><!--nameDescStats--></td></tr></table><table><tr><td>Requires <a href=\"/forever/skill=171/alchemy\" class=\"q1\">Alchemy</a> (300)<br><span class=\"q2\">Use: <a href=\"/forever/spell=17635/flask-of-the-titans\">Teaches you how to make a Flask of the Titans.</a></span><!--itemEffects:1--><br><!--pvpEquip--><!--pvpEquip--><div class=\"whtt-sellprice\">Sell Price: <span class=\"moneygold\">1</span></div><div class=\"whtt-extra whtt-droppedby\">Dropped by: General Drakkisath</div><div class=\"whtt-extra whtt-dropchance\">Drop Chance: 4.50%</div><br /><span class=\"q1\"><a href=\"/forever/item=13510/flask-of-the-titans\">Flask of the Titans</a></span><!--ndstart--><!--ndend--><span class=\"q whtt-extra whtt-ilvl\"><br>Item Level <!--ilvl-->60</span><!--bo--><!--ue--><!--ue--><!--ebstats--><!--egstats--><!--eistats--><!--nameDescStats--><br>Requires Level <!--rlvl-->50<br><br><!--useText:0:1--><span id=\"useText1\" class=\"q2\">Use: <!--useEffect:0:1--><a href=\"/forever/spell=17626/flask-of-the-titans\" class=\"q2\">Increases the player's maximum health by 1200 for 2 hrs. You can only have the effect of one flask at a time. This effect persists through death.</a> (3 Sec Cooldown)<!--useEffect:1--></span><!--useText:1--><!--itemEffects:1--><br><!--pvpEquip--><!--pvpEquip--><div class=\"whtt-extra whtt-maxstack\">Max Stack: 20</div><div class=\"whtt-sellprice\">Sell Price: <span class=\"moneysilver\">50</span></div><div class=\"q1 whtt-extra whtt-reagents\"><br />Requires <a href=\"/forever/item=8846/gromsblood\">Gromsblood</a>&nbsp;(30), <a href=\"/forever/item=13423/stonescale-oil\">Stonescale Oil</a>&nbsp;(10), <a href=\"/forever/item=13468/black-lotus\">Black Lotus</a>, <a href=\"/forever/item=8925/crystal-vial\">Crystal Vial</a></div></td></tr></table>",
+  "spell/7259": "<table><tr><td><a class=\"whtt-name q1\" href=\"/forever/spell=7259/nature-protection-potion\"><b class=\"whtt-name q1\">Nature Protection Potion</b></a><br />3 sec cast</td></tr></table><table><tr><td>Reagents:<br /><div class=\"indent q1\"><a href=\"/forever/item=3357/liferoot\">Liferoot</a>, <a href=\"/forever/item=3820/stranglekelp\">Stranglekelp</a>, <a href=\"/forever/item=3372/leaded-vial\">Leaded Vial</a></div><br /><span class=\"q1\"><a href=\"/forever/item=6052/nature-protection-potion\">Nature Protection Potion</a></span><!--ndstart--><!--ndend--><span class=\"q whtt-extra whtt-ilvl\"><br>Item Level <!--ilvl-->38</span><!--bo--><!--ue--><!--ue--><!--ebstats--><!--egstats--><!--eistats--><!--nameDescStats--><br>Requires Level <!--rlvl-->28<br><br><!--useText:0:1--><span id=\"useText1\" class=\"q2\">Use: <!--useEffect:0:1--><a href=\"/forever/spell=7254/nature-protection\" class=\"q2\">Absorbs 1350 to 2250 nature damage. &nbsp;Lasts 2 min.</a> (2 Min Cooldown)<!--useEffect:1--></span><!--useText:1--><!--itemEffects:1--><br><!--pvpEquip--><!--pvpEquip--><div class=\"whtt-extra whtt-maxstack\">Max Stack: 5</div><div class=\"whtt-sellprice\">Sell Price: <span class=\"moneysilver\">3</span></div></td></tr></table>",
+  "item/6057": "<table><tr><td><!--nstart--><b class=\"q1\">Recipe: Nature Protection Potion</b><!--nend--><!--ndstart--><!--ndend--><span class=\"q whtt-extra whtt-ilvl\"><br>Item Level <!--ilvl-->38</span><!--bo--><br>Binds when picked up<!--ue--><!--ue--><!--ebstats--><!--egstats--><!--eistats--><!--nameDescStats--></td></tr></table><table><tr><td>Requires <a href=\"/forever/skill=171/alchemy\" class=\"q1\">Alchemy</a> (190)<br><span class=\"q2\">Use: <a href=\"/forever/spell=7259/nature-protection-potion\">Teaches you how to make a Nature Protection Potion.</a></span><!--itemEffects:1--><br><!--pvpEquip--><!--pvpEquip--><div class=\"whtt-sellprice\">Sell Price: <span class=\"moneysilver\">5</span></div><br /><span class=\"q1\"><a href=\"/forever/item=6052/nature-protection-potion\">Nature Protection Potion</a></span><!--ndstart--><!--ndend--><span class=\"q whtt-extra whtt-ilvl\"><br>Item Level <!--ilvl-->38</span><!--bo--><!--ue--><!--ue--><!--ebstats--><!--egstats--><!--eistats--><!--nameDescStats--><br>Requires Level <!--rlvl-->28<br><br><!--useText:0:1--><span id=\"useText1\" class=\"q2\">Use: <!--useEffect:0:1--><a href=\"/forever/spell=7254/nature-protection\" class=\"q2\">Absorbs 1350 to 2250 nature damage. &nbsp;Lasts 2 min.</a> (2 Min Cooldown)<!--useEffect:1--></span><!--useText:1--><!--itemEffects:1--><br><!--pvpEquip--><!--pvpEquip--><div class=\"whtt-extra whtt-maxstack\">Max Stack: 5</div><div class=\"whtt-sellprice\">Sell Price: <span class=\"moneysilver\">3</span></div><div class=\"q1 whtt-extra whtt-reagents\"><br />Requires <a href=\"/forever/item=3357/liferoot\">Liferoot</a>, <a href=\"/forever/item=3820/stranglekelp\">Stranglekelp</a>, <a href=\"/forever/item=3372/leaded-vial\">Leaded Vial</a></div></td></tr></table>"
+ }
+}

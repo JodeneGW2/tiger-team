@@ -1,0 +1,5 @@
+import { dirname } from "node:path";
+
+const OUTPUT = process.argv[3] ?? new URL("../corpus/out.json", import.meta.url).pathname;
+
+export const parent = dirname(OUTPUT);

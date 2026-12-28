@@ -1,0 +1,12 @@
+{
+  "testJson": [
+    "node", "../../tools/coherence/test-json.mjs", "{out}", "{filter}", "--node",
+    "../../apps/bot/test/core/discord-post-once.test.ts",
+    "../../apps/bot/test/core/lifecycle-table.test.ts",
+    "../../apps/bot/test/core/lifecycle-event-delivery.test.ts",
+    "../../apps/bot/test/core/lifecycle-signup-obligation.test.ts",
+    "--effect",
+    "packages/core/test/effect/discord-client.effect.test.ts",
+    "packages/core/test/effect/discord-client-limits.effect.test.ts"
+  ]
+}

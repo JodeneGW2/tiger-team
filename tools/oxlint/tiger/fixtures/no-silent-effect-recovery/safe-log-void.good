@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+export function run(work: Effect.Effect<void, Error>, logCode: (error: Error) => void) {
+  return work.pipe(
+    Effect.catch((error) => Effect.sync(() => { logCode(error); })),
+  );
+}

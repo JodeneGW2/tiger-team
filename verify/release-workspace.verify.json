@@ -1,0 +1,26 @@
+{
+  "family": "release-workspace",
+  "scope": "Focused local release source checks. No network or deployment is required.",
+  "promises": [
+    "Production deployment resolves the core and UI workspace packages from both bot and site contexts to this release checkout's real source files.",
+    "Copied dependency directories with normal local workspace symlinks are accepted. Dependencies from another checkout and site-local shadows are refused before Alchemy can deploy or run migrations.",
+    "The production launcher refuses CLI override flags and a missing Agent Vault proxy or GitHub Actions token before any credential operation.",
+    "The production launcher checks the release workspace and then waits for Pi before either bot deployment pass. A failed workspace check or Pi release prevents both passes. The bot passes share one release ID.",
+    "The production launcher and read-only plan reject a shared state store that does not match the installed provider's contract.",
+    "Before Alchemy starts, the Pi release waits up to ten minutes for pending, running, and completing tasks and queued or placed submissions in both existing namespaces. A changed, missing, or unreadable SQLite schema ID requires confirmation for the exact release commit. A missing or unreadable PI_SCHEMA_ID binding stops the release as unknown instead of matching a legacy constant. The upload guard blocks DELETE on the Worker script and its subpaths, including forced deletes, and checks PUT metadata when the URL has a query.",
+    "The issue alert webhook is read by its existing identity. A Cloudflare URL mask on the configured origin does not cause a write. A changed immutable input, a different identity, name or visible URL, or missing release state stops reconciliation.",
+    "The bot queues the GM message before it forwards an authenticated alert. The optional forward uses the message field limits and cannot delay the response or change its status. Production inherits the forward URL only when the release setting is enabled.",
+    "Local worktree and branch cleanup defaults to dry-run, removes only clean merged non-primary non-current non-protected targets, respects Jujutsu workspace records, and reports stale unmerged branches without deleting them."
+  ],
+  "checks": [
+    ["shellcheck", "scripts/safe-worktree-cleanup.sh", "scripts/safe-worktree-cleanup.test.sh"],
+    ["bash", "scripts/safe-worktree-cleanup.test.sh"],
+    ["npm", "run", "lint", "--", "apps/bot/scripts/release-workspace.ts", "apps/bot/test/release-workspace.test.ts", "apps/bot/test/release-refusal.test.ts", "apps/bot/test/deploy-order.test.ts", "apps/bot/issue-alert-webhook-provider.ts", "apps/bot/test/effect/issue-alert-webhook-provider.effect.test.ts", "apps/agent/scripts/check-pi-adoption.ts", "apps/agent/scripts/pi-cloudflare.ts", "apps/agent/scripts/pi-release.ts", "apps/agent/scripts/pi-upload-guard.ts", "apps/agent/test/pi-release.test.ts"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "verify/tsconfig.release-workspace.json"],
+    ["node", "--test", "apps/bot/test/release-workspace.test.ts", "apps/bot/test/release-refusal.test.ts", "apps/bot/test/deploy-order.test.ts", "apps/agent/test/pi-release.test.ts"],
+    ["node", "node_modules/vitest/vitest.mjs", "run", "--config", "tools/vitest.effect.config.ts", "apps/bot/test/effect/issue-alert-webhook-provider.effect.test.ts"],
+    ["node", "--test", "apps/bot/test/alert-webhook.test.ts", "apps/bot/test/production-secrets.test.ts"],
+    ["node", "node_modules/vitest/vitest.mjs", "run", "--config", "tools/vitest.effect.config.ts", "apps/bot/test/effect/production-secrets.effect.test.ts"],
+    ["npm", "run", "lint", "--", "apps/bot/src/alert-webhook.ts", "apps/bot/src/index.ts", "apps/bot/production-secrets.ts", "apps/bot/scripts/production-release.ts", "apps/bot/test/alert-webhook.test.ts", "apps/bot/test/production-secrets.test.ts", "apps/bot/test/effect/production-secrets.effect.test.ts"]
+  ]
+}

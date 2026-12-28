@@ -1,0 +1,8 @@
+export const queries = [
+  'UPDATE "applications" SET status = ? WHERE id = ?',
+  "UPDATE OR IGNORE bot_requests SET state = ? WHERE message_id = ?",
+  "DELETE FROM main.bot_effects WHERE reserved_at < ?",
+  "REPLACE INTO applications (id, status) VALUES (?, ?)",
+  'UPDATE /* status */ "applications" SET status = ? WHERE id = ?',
+  "UPDATE 'applications' SET status = ? WHERE id = ?",
+];

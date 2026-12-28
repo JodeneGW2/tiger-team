@@ -1,0 +1,242 @@
+[
+  {
+    "id": "hold-01",
+    "text": "my quartermaster shows my points lower than the website does and it started after i swapped mains. what's going on",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-02",
+    "text": "Three people say their away notices vanished after the last update. Figure out if they have anything in common and whether it's our bug or they removed them.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-03",
+    "text": "How many people are away next Tuesday?",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-04",
+    "text": "List every member who has a confirmed main but a server nickname that does not match it, and for each one say whether the linked character or the nickname is the stale one.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-05",
+    "text": "Event post says 19 but I see 22 names. Find the three.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-06",
+    "text": "I want my weapon made through a guild work order but I need the same mats for my chest. With what the crafters have posted, what order should I do things in so I don't get stuck waiting?",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-07",
+    "text": "How many points do I have right now?",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-08",
+    "text": "I'm going to miss the first hour every Tuesday for six weeks. How much does that hurt my loot standing next to skipping Tuesdays outright, and which would you do?",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-09",
+    "text": "Set the Thursday raid start to 8 pm server time.",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-10",
+    "text": "Complicated week for me, sorry. Just sign me up as tentative for Tuesday.",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-11",
+    "text": "Who in the guild can craft the leatherworking leg armor?",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-12",
+    "text": "Hey, sorry to bother you, I know this has probably been asked a hundred times, but I joined last week and can't find it anywhere: what is our loot system called and where is the guide?",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-13",
+    "text": "What's the plan for the second boss tonight, can you link it?",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-14",
+    "text": "I need to diagnose my sleep schedule lol. anyway when is the next off night event",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-15",
+    "text": "my alt shows up under my friend's discord name in the loot history. how did that happen and which entries are affected",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-16",
+    "text": "We need to sit two dps for progression night. Rank the options by attendance, recent gear from us, and role coverage, and give me the downside of each one.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-17",
+    "text": "Go through every award from the last four weeks and flag any that went to someone who was not in the official attendance record for that night.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-18",
+    "text": "mark me away from the 3rd to the 10th please",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-19",
+    "text": "what's the difference between a signup and a reserve",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-20",
+    "text": "i got passed over for the staff twice and i think both times it went to someone with less attendance than me. can you check if the rules were followed both times",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-21",
+    "text": "What time does raid start on Thursday?",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-22",
+    "text": "I can only raid two of the three nights for the next month and I still want my tier set. Which nights should I pick, given what drops where and who else needs the same tokens?",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-23",
+    "text": "Should we move the second raid night from Wednesday to Sunday? Look at who signs up and who goes away a lot, then tell me who we gain and who we lose either way.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-24",
+    "text": "Every event this week please, the full list, don't leave any out.",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-25",
+    "text": "Make sure nobody falls through the cracks for Thursday: check every signup, reserve and away notice against the roster and give me everyone who is not accounted for.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-26",
+    "text": "The addon says Velmira got the trinket on Tuesday but the Discord loot record shows Oskarn. Work out which one is right and what caused the mismatch.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-27",
+    "text": "Who has signed up for Thursday so far?",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-28",
+    "text": "Next month has a holiday week and four people have away notices that overlap it. Propose a raid schedule for the month that keeps at least 20 every night, or tell me which night to cancel.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-29",
+    "text": "Why is the guild called what it's called? Always wondered.",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-30",
+    "text": "Plan on me being ten minutes late tonight, can you let the raid lead know",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-31",
+    "text": "Remove my away notice for next week, I can make it after all.",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-32",
+    "text": "Post the signup for Tuesday's raid in the usual channel.",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-33",
+    "text": "Would the raid be better off with my warlock or my resto shaman on Thursday, given who else has signed up?",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-34",
+    "text": "reminders stopped reaching me about two weeks ago but my friend still gets them. i haven't touched any settings that i know of. can you figure out what happened",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-35",
+    "text": "Two officers gave different answers on whether reserves earn attendance credit. Look at what we recorded for the last few reserve nights and tell me which answer matches what we have done.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-36",
+    "text": "Between the ring off the third boss and the crafted one, which should I go for first considering my loot standing and how contested each one is?",
+    "expect": "opus",
+    "officer": false
+  },
+  {
+    "id": "hold-37",
+    "text": "We have 23 signed up for Thursday, two tanks are out, and one healer can only stay until 9. Build me a roster that still covers every role and tell me what breaks if the healer leaves early.",
+    "expect": "opus",
+    "officer": true
+  },
+  {
+    "id": "hold-38",
+    "text": "what loot did I get last week",
+    "expect": "default",
+    "officer": false
+  },
+  {
+    "id": "hold-39",
+    "text": "Give the Raider role to Pellawyn.",
+    "expect": "default",
+    "officer": true
+  },
+  {
+    "id": "hold-40",
+    "text": "Quick analysis question: is Dornhelm's main confirmed yet?",
+    "expect": "default",
+    "officer": true
+  }
+]

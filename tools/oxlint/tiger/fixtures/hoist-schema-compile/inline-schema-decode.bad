@@ -1,0 +1,4 @@
+import { Schema } from "effect";
+
+export const decodeBody = (input: unknown) =>
+  Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(input);

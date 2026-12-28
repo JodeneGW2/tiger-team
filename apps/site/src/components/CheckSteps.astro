@@ -1,0 +1,49 @@
+---
+interface Step {
+  readonly title: string;
+  readonly body: string;
+}
+
+interface Props {
+  readonly deciding: readonly Step[];
+  readonly completing: readonly Step[];
+  readonly consequence: string;
+}
+
+const { deciding, completing, consequence } = Astro.props;
+
+const groups = [
+  { label: 'Three checks decide who receives the item, in this order.', steps: deciding, offset: 1 },
+  { label: 'Two more steps complete the award.', steps: completing, offset: deciding.length + 1 },
+];
+---
+<div class="check-steps">
+  {groups.map(group => <div class="group">
+    <p class="label">{group.label}</p>
+    <ol>
+      {group.steps.map((step, index) => <li>
+        <span class="number">{index + group.offset}</span>
+        <h3>{step.title}</h3>
+        <p>{step.body}</p>
+      </li>)}
+    </ol>
+  </div>)}
+  <p class="consequence">{consequence}</p>
+</div>
+
+<style>
+  .group { padding-top: var(--space-10); }
+  .label { padding-bottom: var(--space-3); background: var(--cut) left bottom / 400px 6px repeat-x; }
+  ol { margin: 0; padding: 0; list-style: none; }
+  li { display: grid; grid-template-columns: 2rem minmax(0, 12rem) minmax(0, 1fr); gap: var(--space-2) var(--space-6); align-items: baseline; padding: var(--space-5) 0; border-top: 1px solid var(--line); }
+  li:last-child { border-bottom: 1px solid var(--line); }
+  .number { color: var(--dim); font-variant-numeric: tabular-nums; }
+  h3 { font-size: var(--text-body); font-weight: 500; }
+  li p { max-width: var(--measure); color: var(--text); font-size: var(--text-body); line-height: 1.6; }
+  .consequence { max-width: var(--measure); padding-top: var(--space-8); }
+
+  @media (max-width: 860px) {
+    li { grid-template-columns: 2rem minmax(0, 1fr); }
+    li p { grid-column: 2; }
+  }
+</style>

@@ -1,0 +1,5 @@
+import * as E from "effect/Effect";
+
+export function run(work: E.Effect<void, Error>) {
+  return work.pipe(E.ignore);
+}

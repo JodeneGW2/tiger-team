@@ -1,0 +1,2 @@
+export const recordPost = (ledger: { setResultRef(key: string, ref: string): void }) =>
+  ledger.setResultRef("raid:1", "msg:1");

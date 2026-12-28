@@ -1,0 +1,49 @@
+{
+  "family": "patchbot-sources",
+  "scope": "Focused offline checks. Full repository checks and deployed checks run in hosted CI.",
+  "promises": [
+    "Icy Veins news needs the wow-forever category (2910) in the source data. A title alone admits nothing, and the public URL is built from a validated slug.",
+    "ForeverChanges news is only a build, hotfix or announced entry inside the complete builds list (nested lists counted). Forum posts above the list and list items after its closing tag are not news.",
+    "A page without the list, with a list that never closes, with a known entry whose markup is not fully read (any attribute order, spacing or quote style of its list item counts), or with a list that has items but no known entry fails. It is not a good poll and sets no baseline, so a repaired page posts no history. An unknown entry kind is skipped.",
+    "Dates that do not exist in the calendar are refused.",
+    "Added sources use their own ID prefixes, so they never collide with numeric Wowhead IDs, and duplicate IDs in one read save one item.",
+    "The first good poll of an added source saves its current items as skipped. A failed source has no baseline and posts no history when it recovers. Wowhead backfill takes only Wowhead items.",
+    "One failed source does not stop the others or delivery. A failure of a day or more fails the job with the source code.",
+    "A stage routes every source URL to its fake and makes no real request.",
+    "The feed releases its reader lock when cancellation fails and returns the original read error."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/discord-rest.ts",
+      "apps/bot/src/patchbot-feed.ts",
+      "apps/bot/src/patchbot-jobs.ts",
+      "apps/bot/src/background-failures.ts",
+      "apps/bot/src/e2e-stage.ts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/test/patchbot-sources.test.ts",
+      "apps/bot/test/patchbot-fixture.ts",
+      "apps/bot/test/fake-discord/api.ts",
+      "apps/bot/test/stage.e2e.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.patchbot-sources.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/patchbot-sources.test.ts",
+      "apps/bot/test/patchbot-jobs.test.ts",
+      "apps/bot/test/patchbot.e2e.test.ts",
+      "apps/bot/test/background-failures.test.ts",
+      "apps/bot/test/changelog.test.ts"
+    ]
+  ]
+}

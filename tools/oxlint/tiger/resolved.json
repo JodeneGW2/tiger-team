@@ -1,0 +1,498 @@
+{
+  "version": 1,
+  "tsconfigs": {
+    "apps/agent/tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "lib": [
+          "es2023"
+        ],
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "alchemy.run.ts",
+        "src/**/*.ts",
+        "test/**/*.ts",
+        "scripts/**/*.ts",
+        "worker-configuration.d.ts"
+      ]
+    },
+    "apps/site/tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "allowJs": true,
+        "allowUnreachableCode": false,
+        "allowUnusedLabels": false,
+        "esModuleInterop": true,
+        "exactOptionalPropertyTypes": true,
+        "forceConsistentCasingInFileNames": true,
+        "isolatedModules": true,
+        "jsx": "preserve",
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "noEmit": true,
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noImplicitReturns": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "noUnusedParameters": true,
+        "paths": {
+          "@/*": [
+            "./src/*"
+          ]
+        },
+        "preserveConstEnums": true,
+        "resolveJsonModule": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "esnext",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        ".astro/types.d.ts",
+        "**/*",
+        "../../packages/ui/**/*.astro"
+      ],
+      "exclude": [
+        "dist",
+        "node_modules"
+      ]
+    },
+    "packages/core/tsconfig.build.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "declaration": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "module": "nodenext",
+        "moduleDetection": "force",
+        "moduleResolution": "nodenext",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "outDir": "./dist",
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "./src",
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "src/**/*.ts"
+      ],
+      "exclude": [
+        "./packages/core/dist"
+      ]
+    },
+    "tools/architecture/tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "module": "nodenext",
+        "moduleDetection": "force",
+        "moduleResolution": "nodenext",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "./**/*.ts",
+        "../../apps/bot/test/architecture*.test.ts"
+      ]
+    },
+    "tools/capabilities/tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "module": "nodenext",
+        "moduleDetection": "force",
+        "moduleResolution": "nodenext",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "capabilities.ts",
+        "../../apps/bot/test/offline-imports.ts",
+        "../../apps/bot/test/capability-tools.test.ts",
+        "../../apps/bot/src/cloudflare-workflows.d.ts"
+      ]
+    },
+    "tools/infra-contract/tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "module": "nodenext",
+        "moduleDetection": "force",
+        "moduleResolution": "nodenext",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "./**/*.ts",
+        "../../apps/bot/src/cloudflare-workflows.d.ts",
+        "../../apps/bot/alchemy.run.ts",
+        "../../apps/bot/test/infra-contract*.test.ts"
+      ]
+    },
+    "tools/oxlint/tiger/tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "module": "nodenext",
+        "moduleDetection": "force",
+        "moduleResolution": "nodenext",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "./*.ts"
+      ]
+    },
+    "tsconfig.json": {
+      "compilerOptions": {
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "exactOptionalPropertyTypes": true,
+        "isolatedModules": true,
+        "module": "nodenext",
+        "moduleDetection": "force",
+        "moduleResolution": "nodenext",
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitOverride": true,
+        "noUncheckedIndexedAccess": true,
+        "noUnusedLocals": true,
+        "preserveConstEnums": true,
+        "rewriteRelativeImportExtensions": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "es2023",
+        "types": [
+          "node"
+        ],
+        "verbatimModuleSyntax": true
+      },
+      "include": [
+        "packages/**/*.ts",
+        "apps/bot/**/*.ts",
+        "apps/relay/**/*.ts",
+        "scripts/check-docs*.ts",
+        "scripts/garden-check*.ts",
+        "scripts/install-hooks*.ts",
+        "scripts/public-hygiene*.ts",
+        "scripts/quick*.ts",
+        "scripts/test-affected*.ts",
+        "tools/capabilities/*.ts",
+        "tools/architecture/*.ts",
+        "tools/infra-contract/*.ts",
+        "tools/conformance/src/*.ts"
+      ]
+    }
+  },
+  "oxlint": {
+    "ignorePatterns": [
+      "**/dist/**",
+      ".agent/**",
+      ".agents/**",
+      ".claude/**",
+      ".codex/**",
+      ".pi/**",
+      "apps/agent/worker-configuration.d.ts",
+      "tools/oxlint/anti-slop/**",
+      "tools/oxlint/tiger/check-suppressions.ts",
+      "tools/oxlint/tiger/oxlint-debt-ledger.config.ts",
+      "tools/oxlint/tiger/oxlint-plugin-*.ts"
+    ],
+    "jsPlugins": [
+      {
+        "name": "anti-slop",
+        "specifier": "./tools/oxlint/anti-slop/index.ts"
+      },
+      {
+        "name": "anti-slop-effect",
+        "specifier": "./tools/oxlint/anti-slop/effect/index.ts"
+      },
+      {
+        "name": "effect-tests",
+        "specifier": "./tools/oxlint/tiger/oxlint-plugin-effect-tests.ts"
+      },
+      {
+        "name": "no-comments",
+        "specifier": "./tools/oxlint/tiger/oxlint-plugin-no-comments.ts"
+      },
+      {
+        "name": "shadcn",
+        "specifier": "@shadcn/lint"
+      },
+      {
+        "name": "tiger-boundaries",
+        "specifier": "./tools/oxlint/tiger/oxlint-plugin-boundaries.ts"
+      },
+      {
+        "name": "tiger-d1",
+        "specifier": "./tools/oxlint/tiger/d1-boundary.ts"
+      },
+      {
+        "name": "tiger-debt",
+        "specifier": "./tools/oxlint/tiger/oxlint-plugin-debt-ledger.ts"
+      },
+      {
+        "name": "tiger-discord",
+        "specifier": "./tools/oxlint/tiger/discord-rest-boundary.ts"
+      },
+      {
+        "name": "tiger-effect",
+        "specifier": "./tools/oxlint/tiger/effect-recovery.ts"
+      },
+      {
+        "name": "tiger-lifecycle",
+        "specifier": "./tools/oxlint/tiger/lifecycle-state.ts"
+      },
+      {
+        "name": "tiger-local",
+        "specifier": "./tools/oxlint/tiger/local-no-switch.ts"
+      },
+      {
+        "name": "tiger-node",
+        "specifier": "./tools/oxlint/tiger/node-boundaries.ts"
+      },
+      {
+        "name": "tiger-output",
+        "specifier": "./tools/oxlint/tiger/error-output.ts"
+      },
+      {
+        "name": "tiger-patterns",
+        "specifier": "./tools/oxlint/tiger/oxlint-plugin-patterns.ts"
+      },
+      {
+        "name": "tiger-runtime",
+        "specifier": "./tools/oxlint/tiger/promise-entry.ts"
+      },
+      {
+        "name": "tiger-schema",
+        "specifier": "./tools/oxlint/tiger/no-zod.ts"
+      },
+      {
+        "name": "tiger-tests",
+        "specifier": "./tools/oxlint/tiger/test-outcomes.ts"
+      },
+      {
+        "name": "tiger-types",
+        "specifier": "./tools/oxlint/tiger/boundary-types.ts"
+      },
+      {
+        "name": "xstate-effect",
+        "specifier": "@xstate/effect/oxlint"
+      }
+    ],
+    "rules": {
+      "anti-slop-effect/no-manual-effect-error-tag": "error",
+      "anti-slop-effect/no-manual-tag-comparison": "error",
+      "anti-slop-effect/no-manual-tagged-construction": "error",
+      "anti-slop-effect/no-manual-tagged-type": "error",
+      "anti-slop-effect/no-service-constructor-imports": "error",
+      "anti-slop-effect/prefer-effect-match": "error",
+      "anti-slop-effect/prefer-tagged-error-handling": "error",
+      "anti-slop-effect/require-cause-when-narrowing": "error",
+      "anti-slop-effect/require-operation-span": "error",
+      "anti-slop/max-ternary-depth": "error",
+      "anti-slop/no-array-filter-map": "error",
+      "anti-slop/no-chained-type-assertions": "error",
+      "anti-slop/no-conditional-empty-object-spread": "error",
+      "anti-slop/no-known-value-widening": "error",
+      "anti-slop/no-module-mocking": "error",
+      "anti-slop/no-object-parameters": "error",
+      "anti-slop/no-reduce-accumulator-copy": "error",
+      "anti-slop/no-reflect-apply": "error",
+      "anti-slop/no-reflect-get": "error",
+      "anti-slop/no-runtime-typeof": "error",
+      "anti-slop/no-shape-in-symbol-names": "error",
+      "anti-slop/no-unknown-parameters": "error",
+      "anti-slop/no-unknown-returns": "error",
+      "anti-slop/no-unknown-type-aliases": "error",
+      "anti-slop/no-unsafe-dictionary-type": "error",
+      "anti-slop/no-widen-then-assert": "error",
+      "anti-slop/require-readable-spacing": "error",
+      "anti-slop/require-safety-comment-for-type-assertion": "error",
+      "effect-tests/no-manual-effect-runtime-in-tests": "error",
+      "no-comments/directive-reason": "error",
+      "no-comments/no-comments": "error",
+      "no-self-compare": "error",
+      "oxc/no-accumulating-spread": "error",
+      "shadcn/no-arbitrary-values": "error",
+      "shadcn/no-inline-styles": "error",
+      "shadcn/no-raw-colors": "error",
+      "shadcn/no-restyle": "error",
+      "shadcn/no-unknown-classes": "error",
+      "shadcn/require-static-classes": "error",
+      "tiger-boundaries/no-browser-globals-on-server": "error",
+      "tiger-boundaries/no-core-adapters": "error",
+      "tiger-boundaries/no-cross-layer-imports": "error",
+      "tiger-boundaries/no-devtools-in-production": "error",
+      "tiger-boundaries/no-hand-rolled-surface": "error",
+      "tiger-d1/no-d1-outside-store": "error",
+      "tiger-debt/debt-ledger": "error",
+      "tiger-discord/no-direct-rest": "error",
+      "tiger-discord/no-origin-literal": "error",
+      "tiger-effect/no-io-in-effect-promise": "error",
+      "tiger-effect/no-silent-effect-recovery": "error",
+      "tiger-lifecycle/fsm-only": "error",
+      "tiger-lifecycle/ledger-writes": "error",
+      "tiger-lifecycle/marker-scan": "error",
+      "tiger-lifecycle/no-raw-state": "error",
+      "tiger-lifecycle/single-writer": "error",
+      "tiger-node/file-url-path": "error",
+      "tiger-node/no-inline-shell": "error",
+      "tiger-node/temp-dir-cleanup": "error",
+      "tiger-output/no-foreign-error-output": "error",
+      "tiger-patterns/acquire-release-constructs-in-acquire-body": "error",
+      "tiger-patterns/contract-binding-matches-name": "error",
+      "tiger-patterns/effect-try-needs-catch": "error",
+      "tiger-patterns/effect-ui-view-boundaries": "error",
+      "tiger-patterns/flag-removal-date": "error",
+      "tiger-patterns/hoist-schema-compile": "error",
+      "tiger-patterns/no-hand-rolled-hex": "error",
+      "tiger-patterns/no-module-level-mutable-state": "error",
+      "tiger-patterns/no-shared-pending-cache": "error",
+      "tiger-patterns/no-sleep-in-loop": "error",
+      "tiger-patterns/retain-needs-stage-policy": "error",
+      "tiger-patterns/shared-waiters": "error",
+      "tiger-patterns/tagged-error-no-message-only": "error",
+      "tiger-patterns/watch-effect-actors": "error",
+      "tiger-runtime/no-core-import": "error",
+      "tiger-runtime/no-promise-entry": "error",
+      "tiger-runtime/no-reexport": "error",
+      "tiger-schema/no-untyped-json-parse": "error",
+      "tiger-schema/no-zod": "error",
+      "tiger-tests/exact-outcome": "error",
+      "tiger-types/no-wide-boundary-type": "error",
+      "xstate-effect/no-inline-effect": "error"
+    },
+    "overrides": [
+      {
+        "files": [
+          "apps/*/src/**",
+          "packages/*/src/**"
+        ],
+        "rules": {
+          "tiger-local/no-switch": "error"
+        }
+      },
+      {
+        "files": [
+          "apps/*/src/client/**",
+          "apps/*/src/dev/client/**",
+          "apps/*/src/dev/features/**",
+          "apps/*/src/features/**",
+          "apps/site/src/scripts/**"
+        ],
+        "rules": {
+          "tiger-boundaries/no-browser-server-imports": "error"
+        }
+      },
+      {
+        "files": [
+          "apps/*/src/dev/features/**",
+          "apps/*/src/features/**",
+          "apps/site/src/scripts/**"
+        ],
+        "rules": {
+          "tiger-boundaries/no-feature-transport": "error"
+        }
+      }
+    ]
+  },
+  "go": {
+    "moduleDir": "tools/qm-uploader",
+    "modulePath": "tigerteam.gg/qm-uploader",
+    "goVersion": "1.26",
+    "ciChecksByJob": {
+      "build": [
+        "go -C tools/qm-uploader test ./...",
+        "go -C tools/qm-uploader vet ./..."
+      ],
+      "uploader-macos": [
+        "go -C tools/qm-uploader test ./...",
+        "go -C tools/qm-uploader vet ./..."
+      ]
+    }
+  }
+}

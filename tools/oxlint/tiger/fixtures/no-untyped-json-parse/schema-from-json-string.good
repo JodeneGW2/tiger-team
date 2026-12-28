@@ -1,0 +1,8 @@
+import * as Schema from "effect/Schema";
+
+const PayloadSchema = Schema.fromJsonString(Schema.Struct({ id: Schema.String }));
+const decodePayload = Schema.decodeUnknownOption(PayloadSchema);
+
+export function readPayload(raw: string) {
+  return decodePayload(raw);
+}

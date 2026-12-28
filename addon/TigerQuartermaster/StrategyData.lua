@@ -1,0 +1,1 @@
+-- The member installer writes the boss strategies of the guild to this file.

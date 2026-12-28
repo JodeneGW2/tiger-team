@@ -1,0 +1,1 @@
+export const fetchChannel = () => fetch("https://discord.com/api/v10/channels/1");

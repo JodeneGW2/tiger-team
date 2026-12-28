@@ -1,0 +1,9 @@
+import * as Schema from "effect/Schema";
+
+const ProblemSchema = Schema.Struct({
+  id: Schema.String,
+  attempts: Schema.Int,
+});
+
+export type HealthProblem = Schema.Schema.Type<typeof ProblemSchema>;
+export type HealthProblemDirect = typeof ProblemSchema.Type;

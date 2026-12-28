@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ \"$d\" != / ] && [ ! -f \"$d/scripts/vcs-command-policy.js\" ]; do d=$(dirname \"$d\"); done; exec node \"$d/scripts/vcs-command-policy.js\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(?:(?:functions[.])?apply_patch|Edit|Write)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ \"$d\" != / ] && [ ! -f \"$d/tools/coherence/hook.sh\" ]; do d=$(dirname \"$d\"); done; [ -f \"$d/tools/coherence/hook.sh\" ] && exec sh \"$d/tools/coherence/hook.sh\" hook PostToolUse; echo 'Coherence hook wrapper tools/coherence/hook.sh was not found, so edit advice is off. Check that this is the full checkout.' >&2; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Coherence hook wrapper tools/coherence/hook.sh was not found, so edit advice is off. Check that this is the full checkout.\"}}'; exit 0",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

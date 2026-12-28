@@ -1,0 +1,287 @@
+# The prod deploy, as a reusable workflow. ci.yml calls it after a green run
+# on a push to main.
+# It runs on Blacksmith with the repository's Cloudflare token, the same token
+# the deployed test stages use. The bot keeps its existing Cloudflare secrets
+# through strict named inheritance; the release guard checks names and
+# version IDs only and never reads a secret value.
+# The deploy checks the private Pi Worker first. The bot deploy also applies new D1
+# migrations and syncs the Discord commands. The script runs Alchemy twice:
+# the second run rebuilds the site from the live Worker, so the published
+# pages carry this deploy's vars and D1 data. If that run fails, the job fails.
+# The Discord mention relay runs on a dedicated relay host from a plain
+# directory. This job does not reach that host; docs/recovery.md describes
+# the relay update.
+name: Deploy prod
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to deploy. It must be the tip of main.
+        type: string
+        required: true
+      agent_eval:
+        description: Run the live agent eval after deploy.
+        type: boolean
+        default: false
+    secrets:
+      AGENT_EVAL_SECRET:
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      AZURE_CLIENT_ID:
+        required: false
+      AZURE_TENANT_ID:
+        required: false
+      AZURE_CLIENT_SECRET:
+        required: false
+      WINDOWS_SIGN_PFX_BASE64:
+        required: false
+      WINDOWS_SIGN_PASSWORD:
+        required: false
+      SENTRY_BOT_DSN:
+        required: false
+      SENTRY_WEBHOOK_SECRET:
+        required: false
+      SENTRY_AGENT_DSN:
+        required: false
+      SENTRY_AUTH_TOKEN:
+        required: false
+      DISCORD_PROFILE_CONTACT_ID:
+        required: false
+      ALERT_DM_USER_ID:
+        required: false
+
+permissions: {}
+
+# Deploys queue; a deploy is never cancelled part-way.
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 30
+    # A deployment record and its URL; the environment holds no secrets.
+    environment:
+      name: production
+      url: https://tigerteam.gg
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      WORKERS_DEV_DOMAIN: ${{ vars.WORKERS_DEV_DOMAIN }}
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3 (the v1 tag)
+        with:
+          ref: ${{ inputs.ref }}
+          path: tiger-team
+          persist-credentials: false
+
+      # Only the tip of main deploys: a stale or foreign ref can not reach
+      # prod. The tip comes from the API; the checkout keeps no credentials.
+      - name: Check the ref is the tip of main
+        working-directory: tiger-team
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main=$(curl -sS --fail -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" | jq -r .sha)
+          head=$(git rev-parse HEAD)
+          echo "main $main"
+          echo "ref  $head"
+          if [ "$main" != "$head" ]; then
+            echo "::error::The ref is not the tip of main; nothing deployed."
+            exit 1
+          fi
+
+      # Restore the npm archive only if the installed packages are missing.
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # The workspaces keep some packages in their own node_modules.
+          path: |
+            tiger-team/node_modules
+            tiger-team/apps/*/node_modules
+            tiger-team/packages/*/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('tiger-team/package-lock.json') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ">=26.15.0 <27"
+          package-manager-cache: ${{ steps.node-modules.outputs.cache-hit != 'true' }}
+          cache: ${{ steps.node-modules.outputs.cache-hit != 'true' && 'npm' || '' }}
+          cache-dependency-path: tiger-team/package-lock.json
+      - name: Install
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        working-directory: tiger-team
+        run: npm ci
+
+      - name: Check the shared Alchemy state store version
+        working-directory: tiger-team
+        run: |
+          node --input-type=module <<'JS'
+          import { requireProductionStateStore } from "./apps/bot/scripts/production-release.ts";
+          await requireProductionStateStore(fetch);
+          JS
+
+      # The downloads: the addon ZIP, the uploader and installer binaries and
+      # their manifest. The site build copies apps/site/public into the Worker's
+      # assets, and the Worker serves the addon and the installer to guild
+      # members and the rest of downloads/ only to officers and linked PCs.
+      # The runner image has zip; Lua 5.1 comes from the Ubuntu archive. Go is
+      # the pinned toolchain of the CI check. Sign the Windows binaries after
+      # the reproducible build and before the downloads manifest is written.
+      - name: Install Lua for the addon build
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends lua5.1
+      - name: Install the pinned Go toolchain
+        working-directory: tiger-team
+        run: sh .github/scripts/install-go.sh
+      - name: Install the pinned Mac app signer
+        working-directory: tiger-team
+        run: sh .github/scripts/install-rcodesign.sh
+      - name: Build the addon and uploader downloads
+        working-directory: tiger-team
+        env:
+          LUA: lua5.1
+          REQUIRE_WINDOWS_SIGNING: ${{ vars.REQUIRE_WINDOWS_SIGNING }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+          WINDOWS_SIGN_CA_FILE: ${{ vars.WINDOWS_SIGN_CA_FILE }}
+        run: |
+          signing_mode=$(sh tools/qm-uploader/sign-windows.sh --mode)
+          case "$WINDOWS_SIGN_CA_FILE" in
+            ''|/*) ;;
+            *) export WINDOWS_SIGN_CA_FILE="$PWD/$WINDOWS_SIGN_CA_FILE" ;;
+          esac
+          if [ "$signing_mode" = azure ]; then
+            jsign_deb="$RUNNER_TEMP/jsign_7.7_all.deb"
+            curl -fsSL --retry 3 -o "$jsign_deb" https://github.com/ebourg/jsign/releases/download/7.7/jsign_7.7_all.deb
+            printf '%s  %s\n' 426eb467c8f39d2acaf82b44cfeae47c674acc171c30666c278087a087a5f232 "$jsign_deb" | sha256sum -c -
+            sudo apt-get install -y -q --no-install-recommends "$jsign_deb"
+            rm -f "$jsign_deb"
+          fi
+          if [ "$signing_mode" = pfx ] || { [ "$signing_mode" = azure ] && [ -n "$WINDOWS_SIGN_CA_FILE" ]; }; then
+            sudo apt-get install -y -q --no-install-recommends osslsigncode=2.8-2
+          fi
+          go version
+          sh addon/build-downloads.sh apps/site/public/downloads
+
+      # The token reaches only this step's process. App secret values stay in
+      # Cloudflare and are not loaded into the release environment.
+      - name: Deploy prod
+        id: deploy
+        working-directory: tiger-team/apps/bot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Optional. A Worker without its DSN sends no Sentry data.
+          SENTRY_BOT_DSN: ${{ secrets.SENTRY_BOT_DSN }}
+          SENTRY_AGENT_DSN: ${{ secrets.SENTRY_AGENT_DSN }}
+          SENTRY_WEBHOOK_SECRET: ${{ secrets.SENTRY_WEBHOOK_SECRET }}
+          DISCORD_PROFILE_CONTACT_ID: ${{ secrets.DISCORD_PROFILE_CONTACT_ID }}
+          ALERT_DM_USER_ID: ${{ secrets.ALERT_DM_USER_ID }}
+          TIGER_TEAM_GOOGLE_CALENDAR: ${{ vars.TIGER_TEAM_GOOGLE_CALENDAR }}
+          TIGER_TEAM_BLIZZARD_AH: ${{ vars.TIGER_TEAM_BLIZZARD_AH }}
+          TIGER_TEAM_WARCRAFT_LOGS: ${{ vars.TIGER_TEAM_WARCRAFT_LOGS || '1' }}
+          TIGER_TEAM_INCIDENT_FIXER: ${{ vars.TIGER_TEAM_INCIDENT_FIXER || '0' }}
+          TIGER_TEAM_AGENT_EVAL: ${{ vars.TIGER_TEAM_AGENT_EVAL }}
+          TIGER_TEAM_PI_SCHEMA_REF: ${{ vars.TIGER_TEAM_PI_SCHEMA_REF }}
+          GITHUB_SHA: ${{ inputs.ref }}
+        run: bash scripts/deploy.sh
+
+      # The maps of the two bundles that are now live. A debug ID in each file names its exact map, so no
+      # release name has to match. The token reaches only this step. The step stays non-blocking because
+      # production is already live, and the Workers send their errors without maps. CLI success exits 0
+      # with status submitted (submitted, assembly unconfirmed) because sentry sourcemap upload does not
+      # wait for artifact bundle assembly. A missing token exits 2 with status unknown, an upload failure
+      # exits 1 with status failed, and a missing recorded status is reported as unknown.
+      - name: Upload Sentry source maps
+        id: sourcemaps
+        if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
+        continue-on-error: true
+        working-directory: tiger-team/apps/bot
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          GITHUB_SHA: ${{ inputs.ref }}
+        run: node scripts/upload-sourcemaps.ts
+
+      - name: Warn when Sentry source maps did not upload
+        if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
+        env:
+          UPLOAD_STATUS: ${{ steps.sourcemaps.outputs.status }}
+          UPLOAD_OUTCOME: ${{ steps.sourcemaps.outcome }}
+        run: |
+          if [ "$UPLOAD_STATUS" = "submitted" ]; then
+            echo "::notice title=Sentry source maps::Status is submitted, assembly unconfirmed. The CLI exited 0 and does not wait for assembly to finish."
+          elif [ "$UPLOAD_STATUS" = "unknown" ]; then
+            echo "::warning title=Sentry source maps::Status is unknown because SENTRY_AUTH_TOKEN is missing. Production deploy continued."
+          elif [ "$UPLOAD_STATUS" = "failed" ]; then
+            echo "::warning title=Sentry source maps::Status is failed. Check the job summary and upload step log. Production deploy continued."
+          else
+            {
+              echo "### Sentry source maps: unknown"
+              echo ""
+              printf 'The upload step ended with outcome %s without recording a status.\n' "$UPLOAD_OUTCOME"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Sentry source maps::Status is unknown. The upload step ended with outcome $UPLOAD_OUTCOME without recording a status. Production deploy continued."
+          fi
+
+      - name: Check the site answers
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://tigerteam.gg/)
+          echo "tigerteam.gg $code"
+          [ "$code" = 200 ]
+
+      - name: Check the Quartermaster diagnostics route without sending a report
+        run: |
+          node --input-type=module <<'JS'
+          const response = await fetch("https://tigerteam.gg/api/addon/diagnostics", {
+            method: "GET", redirect: "error", signal: AbortSignal.timeout(20000),
+          });
+          if (response.status !== 405 || response.headers.get("Allow") !== "POST") {
+            throw new Error(`Unexpected diagnostics route response (${response.status}).`);
+          }
+          JS
+
+      - name: Queue the live agent eval
+        if: inputs.agent_eval && vars.TIGER_TEAM_AGENT_EVAL == '1'
+        # The eval is a measurement, not a release gate: production is already live here.
+        continue-on-error: true
+        working-directory: tiger-team
+        env:
+          AGENT_EVAL_SECRET: ${{ secrets.AGENT_EVAL_SECRET }}
+          DEPLOYED_REVISION: ${{ inputs.ref }}
+        run: |
+          node --input-type=module <<'JS'
+          import { signRequestHook } from "./packages/core/src/request-hooks.ts";
+          const secret = process.env.AGENT_EVAL_SECRET;
+          if (!secret) throw new Error("The agent eval secret is missing in GitHub.");
+          const revision = process.env.DEPLOYED_REVISION;
+          const send = async () => {
+            const timestamp = String(Math.floor(Date.now() / 1000));
+            const signature = await signRequestHook(secret, timestamp, revision);
+            return fetch("https://tigerteam.gg/agent-eval", {
+              method: "POST",
+              redirect: "error",
+              headers: { "x-hook-timestamp": timestamp, "x-hook-signature": signature },
+              body: revision,
+              signal: AbortSignal.timeout(30000),
+            });
+          };
+          let response = await send();
+          // 409 means that the previous release still answers while the new one spreads.
+          for (let tries = 0; response.status === 409 && tries < 8; tries++) {
+            await new Promise(resolve => setTimeout(resolve, 15000));
+            response = await send();
+          }
+          if (response.status !== 202) throw new Error(`The bot refused the agent eval (${response.status}).`);
+          JS

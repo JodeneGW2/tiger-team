@@ -1,0 +1,15 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("cleanup buried in uncalled function inside finally", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tiger-uncalled-finally-"));
+
+  try {
+    void dir;
+  } finally {
+    const cleanup = () => rmSync(dir, { recursive: true, force: true });
+    void cleanup;
+  }
+});

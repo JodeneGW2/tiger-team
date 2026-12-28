@@ -1,0 +1,5 @@
+import { Effect } from "effect";
+
+export function run(work: Effect.Effect<string, Error>) {
+  return work.pipe(Effect.catchAll(() => Effect.succeed(null)));
+}

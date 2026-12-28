@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { expect } from "vitest";
+
+test("member chain self-comparisons and constant-truthy assertions", () => {
+  const row = { state: "open" };
+  const nested = { b: { c: 1 } };
+  const items = ["first"];
+
+  assert.equal(row.state, row.state);
+  assert.deepEqual(nested.b.c, nested.b.c);
+  assert.equal(nested["b"].c, nested.b["c"]);
+  assert.equal(items[0], items[0]);
+  assert.ok(true);
+  assert.ok(1);
+  assert.ok("nonempty");
+  expect(row.state).toBe(row.state);
+  expect(true).toBe(true);
+});

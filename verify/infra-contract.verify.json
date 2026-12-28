@@ -1,0 +1,28 @@
+{
+  "family": "infra-contract",
+  "scope": "Focused offline verification of Tiger Team Alchemy worker bindings, consumer Env contracts, cross-worker RPC contracts, and stage policy in the default Nix development shell. No network calls, live Cloudflare accounts, or builds are used.",
+  "promises": [
+    "The production event object exposes every event RPC method, including the read-only creation receipt lookup.",
+    "The bot loads handlers, workflows and Durable Objects on demand. Invalid tool requests do not load the tool catalog. Actions create and cache parameter schemas on first use.",
+    "The command context includes optional handler bindings. The Worker declares each command binding.",
+    "Generated service bindings retain the target and entrypoint. An optional RPC may be absent. A required RPC may not.",
+    "Compile-time type checks in apps/bot/alchemy.run.ts and apps/agent/alchemy.run.ts verify Bot, FakeDiscord, and PiAgent bindings, class exports, Durable Object stubs, and the PiBotService RPC contract without changing runtime deployment behavior.",
+    "Offline evaluation of apps/bot/alchemy.run.ts and apps/agent/alchemy.run.ts refuses all HTTP requests and credential writes. It confirms that the production and test stages of both stacks bind every required consumer Env and E2eStageEnv property with a compatible Cloudflare binding kind, and that every non-secret binding wired unconditionally across both stages is declared required (not optional) on the corresponding Worker Env interface. Only the production agent stage binds its VPC services.",
+    "Every Workflow, Durable Object, and FakeDiscord service entrypoint declared by the Bot stack is exported by apps/bot/src/main.ts or apps/bot/test/fake-discord/worker.ts.",
+    "Production and test stage isolation preserves canonical resource names, binds required JOBS_DLQ_NAME to each stage's DeadJobs queue, disables workers.dev previews, restricts production domain, crons, alert resources, PI_AGENT, and deletion protection to prod, and keeps FakeDiscord and E2E hooks out of prod.",
+    "Production secret inheritance and conditional Sentry bindings follow apps/bot/production-secrets.ts and apps/bot/sentry-env.ts feature flags, and SENTRY_AGENT_DSN never emits bot-only incident webhook bindings.",
+    "apps/agent/alchemy.run.ts, apps/agent/scripts/agent-config.ts, apps/agent/worker-configuration.d.ts, and apps/agent/src/worker.ts agree on bindings, compatibility settings, observability, Durable Object classes, SQLite migrations, and exports.",
+    "The check evaluates the production and test agent stacks with a synthetic release ID and needs no built bundle. Each stage keeps its Worker name and stack output, deploys the prebuilt entry module with bundling off, has no custom domain or previews, and adopts existing resources. Each stage binds the agent configuration variables, Workers AI, Durable Object classes, release and schema IDs, and Sentry settings without incident hooks, and matches the declared compatibility settings and observability. Only production has deletion protection, the fallback model, a Sentry DSN, and VPC services with the configured service IDs.",
+    "Bot's PI_AGENT service binding targets the evaluated production agent Worker. The agent Worker implements every required PiBotService RPC method, and an optional RPC method may be absent.",
+    "Synthetic drift fixtures for Alchemy stacks, TypeScript overlays, agent config, and compile-time contract types fail for missing required bindings, binding kind mismatches, undeclared bindings, duplicate bindings, missing class exports, stage policy violations, and RPC drift.",
+    "A clean checkout generates the agent Worker types before the tests. Hosted CI executes apps/bot/test/infra-contract.test.ts through the existing root npm test script and type checks both stacks without workflow changes."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "tools/infra-contract", "apps/bot/test/infra-contract.test.ts", "apps/bot/test/startup-imports.test.ts", "apps/bot/alchemy.run.ts", "apps/bot/src/command-context.ts", "apps/agent/alchemy.run.ts", "apps/agent/scripts/agent-config.ts", "apps/agent/scripts/agent-types.ts", "apps/agent/scripts/build-output.ts"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "tools/infra-contract/tsconfig.json"],
+    ["npm", "run", "typecheck", "--workspace", "@tiger/agent"],
+    ["npm", "run", "types", "--workspace", "@tiger/agent"],
+    ["node", "tools/infra-contract/check.ts"],
+    ["node", "--test", "apps/bot/test/infra-contract.test.ts", "apps/bot/test/startup-imports.test.ts"]
+  ]
+}

@@ -1,0 +1,15 @@
+import * as Effect from "effect/Effect";
+
+export function lookupState(key: string) {
+  const state = {
+    store: new Map<string, string>(),
+    queue: new Set<string>(),
+    client: new Headers(),
+  };
+
+  return Effect.promise(async () => {
+    state.queue.delete(key);
+
+    return state.store.get(key) ?? state.client.get(key);
+  });
+}

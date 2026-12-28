@@ -1,0 +1,76 @@
+{
+  "family": "discord-standby",
+  "scope": "Focused offline checks of the Cloudflare standby for the Discord relay. Full repository checks and deployed checks run in hosted CI. No check opens a real Discord session or reads a real token.",
+  "promises": [
+    "The standby checks the columns it reads from SQLite. A text count cannot become a buffer size.",
+    "The relay Gateway parser is one shared core module. The relay keeps its import path, its four intents (37377), its user mention, reply, managed-role and DM rules, and its bot and webhook filter.",
+    "The cloud session keeps its own session ID, sequence, resume URL, bot ID and role map in Durable Object SQLite. It resumes its own session after an eviction, spends no identify on a resume, and closes with the resumable code 4000, never 1000 or 1001.",
+    "An event is saved in the buffer before the cloud session saves the sequence that follows it. A full buffer holds the sequence back, so Discord sends the event again on the resume.",
+    "A full addon report buffer returns 503 with buffer_full for new reports and for replays missing a report row (including mentions in the report channel) and writes no partial row. It holds the cloud session sequence back and closes with code 4000 so Discord sends the report again on resume. A replay counts as a duplicate only when every row it needs exists. Otherwise it saves the missing row when its buffer has space. Mentions in other channels still enter the mention buffer through the relay. The cloud session closes while the report buffer is full, so a cloud copy of a mention in another channel waits until a report slot opens.",
+    "A cloud copy waits at most 3 seconds for the relay copy while the relay lease is live, and never past the end of the lease. With no lease it is sent at once. The relay copy is sent at once. The lease never discards a stored event.",
+    "The lease needs a claim, then renewals of the current generation. An older generation is refused with 409. The relay renews only after a recent Discord heartbeat answer and an accepted last event (a 404 from the route is not accepted), and gives the lease up on a clean stop.",
+    "Each message ID has one buffer row per kind: a report that mentions the bot has one mention row and one report row. A copy from the relay, the cloud session, a Discord replay or a late spool file does not send the message twice. A failed or uncertain send is kept and sent again with the same ID. Only a 400 answer ends an event without a send; the buffer ends finished events at their ID only.",
+    "With a simultaneous old relay and buffer delivery, the Worker keeps one request, one model check and one answer. A persistent run keeps one request, one run record and one job.",
+    "The ingress and control route needs the mention hook signature, its five-minute window and its 32 KiB limit. It does not exist while DISCORD_STANDBY is not on. It accepts the old bare spool file as a relay event, and its status shows no secret and no message text.",
+    "The cloud session identifies only when at least 20 daily identifies are left and 10 seconds after the last one. A refused configuration waits one hour. A stop is a pause that survives an eviction; the cron and the alarm bring a running receiver back.",
+    "The core Gateway code runs no packet that was queued behind a failed mention or a close, so a later sequence never replaces a lost event.",
+    "A held cloud copy sets the alarm to its own due time. With all four send slots full, a due backlog event does not make the alarm fire at once; a completion sends it, and an eviction frees the slots.",
+    "Status says connected only after READY or RESUMED and a recent heartbeat answer; a pending run is shown as run_pending. A copy of the status goes to the D1 settings row discord_standby_status on a change and at least once a minute, with no secret, ID or message text. A D1 failure never stops the receiver.",
+    "The cloud session calls the transport (the global fetch) as a plain function, never as a method of another object: the Workers runtime throws Illegal invocation for that, before any WebSocket opens. The test transport refuses a method call. A failed connection try keeps a short reason from a fixed list (the HTTP status of a refused start limit read, or an error class) in the status and the D1 row, never a message, URL, ID or token, and READY clears it.",
+    "The WebSocket adapter for the Workers runtime opens an https Upgrade request, accepts the socket, passes only text frames, and closes with 4000, also when the close comes before the upgrade.",
+    "A test stage never turns the standby on: its settings set DISCORD_STANDBY to off after they copy the production settings, so a synthetic token never opens a Gateway session or an alarm loop. Only the production settings in prod-vars.ts can turn it on."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "packages/core/src/discord-gateway.ts",
+      "packages/core/src/relay-ingress.ts",
+      "apps/relay/src",
+      "apps/relay/test",
+      "apps/bot/src/discord-standby.ts",
+      "apps/bot/src/discord-gateway-object.ts",
+      "apps/bot/test/discord-standby.test.ts",
+      "apps/bot/test/standby-fixture.ts",
+      "apps/bot/test/bot-requests.test.ts",
+      "apps/bot/src/worker-socket.ts",
+      "apps/bot/test/worker-socket.test.ts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/test/changelog.test.ts",
+      "apps/bot/alchemy.run.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.discord-standby.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/relay/test/gateway.test.ts",
+      "apps/relay/test/ingress.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/discord-standby.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/worker-socket.test.ts",
+      "apps/bot/test/changelog.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "standby buffer and an old relay|a verified managed role",
+      "apps/bot/test/bot-requests.test.ts"
+    ]
+  ]
+}

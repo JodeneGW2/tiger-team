@@ -1,0 +1,3 @@
+import Stack from "../alchemy.run.ts";
+
+export const stackRef = Stack;

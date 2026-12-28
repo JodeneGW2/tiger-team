@@ -1,0 +1,35 @@
+{
+  "family": "quartermaster-performance",
+  "scope": "Quartermaster, the installer and the Worker. Use the addon development shell.",
+  "promises": [
+    "Filtering strategy text reuses the assignment columns. The Strategy and Overview case retains at most 24 KiB.",
+    "A base Detail redraw reuses both groups of 20 rows. A wide table keeps row 40 accessible.",
+    "The uploader reuses a state response only when the game account, addon version and local Data.lua file still match.",
+    "Only ClientAdapter reads listed game APIs. Restricted loot and spellcast values cannot supply item identities or cooldown keys.",
+    "A newly visible source cannot confirm delivery. Hidden candidates block the one-argument lookup. Hidden reagent quality stays out of the UI.",
+    "Loot loads Overview only when needed. Repeated opens reuse frames. Rapid opens do not start more memory scans.",
+    "Ignored chat does not allocate a table per packet. Encounter results keep the fifth field. The addon leaves the game garbage collector alone.",
+    "Buff and debuff reads refresh after aura changes, a unit move, a reconnect or a missed event. Groups updates invite controls when the party leader changes. If the game refuses aura events, Fight Recap reads debuffs at each sample.",
+    "Loot and raid checks record replies immediately and draw the changes on the next frame. Claims survive a reload.",
+    "Strategy scrolling reuses the layout. Recipe scrolling keeps selection and releases its list on close. Searches keep their order and filters.",
+    "Typing starts a search after a 150 ms pause. Enter and Clear act immediately. Closing the window cancels a pending search. A single broad search uses at most 7,000,000 bytes and keeps the first result and all matches. Recipe searches and scrolling use at most 1,200,000 bytes per action on average across 24 actions. Boss combat and an open Groups page each use at most 1,800 bytes per frame on average in a 40-player raid with raid and target aura events. Both checks verify a changed aura before the fallback scan. Groups stays open and creates no new frames during the check.",
+    "The uploader waits for two equal samples of a new file before a scheduled incremental sync. A missing path cannot match a file with zero size and modification time.",
+    "The installer shares a validated save within one pass. Each reader keeps its own errors. A new pass checks the file again.",
+    "Login starts the read of the guild craft files, and each frame reads one part. No single script reads a large file. Craft messages and uploads wait for the merge.",
+    "State requests reuse their roster and keep the final season check. Diagnostic keys stay with their reports."
+  ],
+  "checks": [
+    ["lua", "addon/test/qa/run.lua", "--perf-only", "--perf-runs", "5"],
+    ["lua", "addon/test/restricted-values.test.lua", "addon/TigerQuartermaster"],
+    ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster"],
+    ["lua", "addon/test/store.test.lua"],
+    ["lua", "addon/test/crafts.test.lua"],
+    ["lua", "addon/test/ledger.test.lua"],
+    ["lua", "addon/test/strategy.test.lua"],
+    ["lua", "addon/test/strategyedit.test.lua"],
+    ["lua", "addon/test/raidtools.test.lua"],
+    ["lua", "addon/test/stress.test.lua", "addon/TigerQuartermaster"],
+    ["go", "-C", "tools/qm-uploader", "test", ".", "./internal/installer", "./internal/diagnostics", "./internal/app", "./internal/lua", "./internal/orders", "./internal/calendar", "./internal/membercraft", "./internal/syncer"],
+    ["node", "--test", "apps/bot/test/addon-state-poll.test.ts", "apps/bot/test/addon-diagnostics-detail.test.ts", "apps/bot/test/core/addon-snapshot.test.ts", "apps/bot/test/changelog.test.ts"]
+  ]
+}

@@ -1,0 +1,15 @@
+import fs, { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+const parentDir = mkdtempSync(join(tmpdir(), "tiger-parent-"));
+
+after(() => rmSync(parentDir, { recursive: true, force: true }));
+
+test("sibling prefix and fs.promises.mkdtemp leak", async () => {
+  const sibling = mkdtempSync(`${parentDir}-other-`);
+  const promised = await fs.promises.mkdtemp(join(tmpdir(), "tiger-fs-promises-"));
+  void sibling;
+  void promised;
+});

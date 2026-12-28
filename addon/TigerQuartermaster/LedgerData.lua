@@ -1,0 +1,1 @@
+-- The installer or uploader replaces this file with the loot ledger.

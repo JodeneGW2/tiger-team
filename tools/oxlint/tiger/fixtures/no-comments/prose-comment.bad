@@ -1,0 +1,2 @@
+// Explain what the helper returns
+export const version = 1;

@@ -1,0 +1,12 @@
+declare function run(): void;
+
+try {
+  run();
+} catch (error) {
+  const report = (error: string) => {
+    console.warn(JSON.stringify({ event: "classified", error }));
+  };
+
+  report("timeout");
+  void error;
+}

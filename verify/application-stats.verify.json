@@ -1,0 +1,62 @@
+{
+  "family": "application-stats",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "Chat and HTTP use one statistics handler. Only a current officer can read application counts. A refusal stops the request before the application read.",
+    "The application question key accepts up to 40 Unicode code points.",
+    "The database adapter gives the counting service only the requested answer, the status and the archive flag. Missing or malformed answers count as unanswered. Each call checks current officer access before the adapter supplies either read operation. Counts are independent of database row order.",
+    "Direct calls and chat return the same counts in the same field order. A database failure reaches the caller unchanged.",
+    "application_stats is an officer-only read tool in the tool registry. A member, a former officer and an unknown id are refused, and a model-supplied member or an unknown argument is refused.",
+    "The result holds counts only: no applicant name, Discord id, character name or answer text. A hand-typed answer to question 17 is sorted into a fixed bucket (Discord, Reddit, a friend or guild member, Wowhead or Icy Veins, YouTube or Twitch, Other) and the text is dropped.",
+    "A bucket of fewer than 3 people is merged into Other or shown as \"fewer than 3\". A group of fewer than 3 applications gets no breakdown. Status counts of 1 or 2 show as \"fewer than 3\". Open-answer questions are refused.",
+    "The funnel keeps two numbers apart with fixed labels: opened the apply form (drafts, plus every submitted application) and submitted an application. Reading it writes no funnel record.",
+    "The application-stats prompt allows only officers to request aggregate counts.",
+    "Every count of 1 or 2 shows as 'fewer than 3' (submitted, each status, the funnel numbers). A total next to a hidden group is withheld, so no hidden count can be found by subtraction."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/agent-application-stats.ts",
+      "apps/bot/src/capabilities/application-stats.ts",
+      "apps/bot/src/agent-tools.ts",
+      "apps/bot/src/capabilities/public-search.ts",
+      "apps/bot/src/capabilities/history.ts",
+      "apps/bot/src/agent-tool-registry.ts",
+      "apps/bot/src/agent-prompt.ts",
+      "apps/bot/src/bot-progress.ts",
+      "apps/bot/test/agent-application-stats.test.ts",
+      "apps/bot/test/effect/agent-application-stats.effect.test.ts",
+      "apps/bot/test/agent-live/extra-cases.ts",
+      "apps/bot/src/agent-skills-data.ts",
+      "apps/bot/test/agent-tools-api.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.application-stats.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/agent-application-stats.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/agent-tools-api.test.ts",
+      "apps/bot/test/agent-discovery.test.ts",
+      "apps/bot/test/bot-progress.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/agent-application-stats.effect.test.ts",
+      "apps/bot/test/effect/agent-discovery.effect.test.ts"
+    ]
+  ]
+}

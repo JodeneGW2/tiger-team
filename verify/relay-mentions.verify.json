@@ -1,0 +1,52 @@
+{
+  "family": "relay-mentions",
+  "scope": "Focused offline checks. Full repository checks and deployed checks run in hosted CI.",
+  "promises": [
+    "Only a clear Discord refusal releases the nonmember notice claim. A timeout or server error cannot cause a second notice.",
+    "A stop signal ends the relay waits without a configuration error.",
+    "If the fallback hook returns HTTP 400, the relay keeps the refused file for review and processes the next file. A restart skips refused files. A temporary failure keeps the file in the queue for retry.",
+    "Staging loads the relay entry point without starting the service. It uses the pinned Effect version and fails if an import is missing.",
+    "Only a managed role whose tags.bot_id matches READY user.id can trigger a bot role mention, within that guild.",
+    "Missing role metadata, unrelated roles, bot authors, and webhooks do not trigger a bot role mention.",
+    "Guild and role events refresh the trusted role ID. Resume keeps metadata; READY clears it.",
+    "A verified role mention becomes one user mention in the signed payload. Other role text stays unchanged; role metadata and referenced bodies do not leave the relay.",
+    "User mentions, replies, and DMs keep the existing durable path. A combined role and user mention has one dispatch.",
+    "The Worker accepts the normalized signed payload, removes the bot mention from request text, and keeps one request and answer on duplicate delivery. Raw role data alone cannot bypass Worker validation."
+  ],
+  "checks": [
+    ["sh", "-n", "apps/relay/stage.sh"],
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "packages/core/src/discord-gateway.ts",
+      "apps/relay/src/main.ts",
+      "apps/relay/test/gateway.test.ts",
+      "apps/relay/test/spool.test.ts",
+      "apps/relay/test/ingress.test.ts",
+      "apps/bot/test/bot-requests.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.relay-mentions.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/relay/test/gateway.test.ts",
+      "apps/relay/test/spool.test.ts",
+      "apps/relay/test/ingress.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "a verified managed role|authentication, replay time",
+      "apps/bot/test/bot-requests.test.ts"
+    ]
+  ]
+}

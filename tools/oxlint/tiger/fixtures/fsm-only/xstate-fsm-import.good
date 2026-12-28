@@ -1,0 +1,3 @@
+import { createFSM } from "xstate/fsm";
+
+export const machine = createFSM;

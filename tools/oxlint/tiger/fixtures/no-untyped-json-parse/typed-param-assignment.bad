@@ -1,0 +1,9 @@
+interface Payload {
+  readonly id: string;
+}
+
+export function overwritePayload(raw: string, value: Payload): Payload {
+  value = JSON.parse(raw);
+
+  return value;
+}

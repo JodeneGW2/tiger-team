@@ -1,0 +1,69 @@
+{
+  "family": "model-fallback",
+  "scope": "Focused offline checks of the agent Worker. Full repository checks and the deployed route run in hosted CI and in the release check.",
+  "promises": [
+    "A healthy private Sonnet route answers every request. The fallback model is not called, and the private route gets the request unchanged.",
+    "The fallback model, Inkling 2 Small on Workers AI, answers only when no answer has started: a network error, no response headers in the set time (5 seconds by default), or HTTP 408, 429 or 5xx. HTTP 400, 401, 403 and other client errors are never retried on another model.",
+    "A transport that ignores its abort signal still times out, and a late private response is cancelled.",
+    "A caller abort never starts the fallback. A run deadline that has passed blocks the fallback, and the fallback stream and its gateway first-data limit end at that deadline.",
+    "An already aborted request starts no call. An abort in the same step as a call frees the caller, cancels a late response, and leaves no unhandled rejection.",
+    "The route does not replace a response after it has started. A bot run with image input can retry a failed provider stream once with text only and keep earlier tool results.",
+    "The fallback gets the same messages, tools, tool call IDs, tool results, response format and stream flag. Image parts become text that says the image is unavailable. Output tokens are capped for the chosen model, and reasoning effort is always low so the fallback starts fast.",
+    "The fallback call uses the Workers AI binding with no new credential, through the default gateway with skipCache true, collectLog false and one attempt. No private header, prompt, tool result or image reaches a log, and a failed fallback gives a fixed error message.",
+    "A fallback answer that is not a success is cancelled and dropped. Only a fixed error message leaves the transport, so a stored Pi result never holds request, tool or provider text.",
+    "A successful fallback stream passes through one event at a time with no replay and no full buffer. An error event, a read error, an event over 1 MiB, or the end of the run becomes one fixed error event, so a stored Pi result holds no request, tool or provider text. A caller abort errors the stream with the caller's reason, and the source stream is cancelled in every case.",
+    "An image look uses the private model. If it fails, the bot can use its vision model.",
+    "An empty or missing fallback model ID turns the fallback off, so the old behavior returns. An unknown model or a wrong time is a configuration error that ready() shows.",
+    "The Build Output artifact maps the AI binding and the fallback settings, and refuses configuration fields that it does not support.",
+    "Claude chat requests mark the leading system message for the private proxy cache. The fallback gets the same message text without the private cache marker.",
+    "Code mode searches the tools and skills of the run, returns exact tool schemas, and gives a hint for a tool name with a close match. An unfinished script recovers its results after a restart.",
+    "The native tool path gives the model the permitted tool list and skill index."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/agent/src",
+      "apps/agent/test",
+      "apps/agent/scripts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/test/changelog.test.ts"
+    ],
+    [
+      "npm",
+      "run",
+      "typecheck",
+      "--workspace",
+      "@tiger/agent"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.patchbot-sources.json"
+    ],
+    [
+      "npm",
+      "run",
+      "build",
+      "--workspace",
+      "@tiger/agent"
+    ],
+    {
+      "argv": [
+        "node",
+        "--test",
+        "test/*.test.ts"
+      ],
+      "cwd": "apps/agent"
+    },
+    [
+      "node",
+      "--test",
+      "apps/bot/test/changelog.test.ts"
+    ]
+  ]
+}

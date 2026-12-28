@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
+    "types": ["node"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "includeSuggestionsInTsc": false,
+        "diagnosticSeverity": {
+          "globalErrorInEffectCatch": "off",
+          "globalErrorInEffectFailure": "off",
+          "multipleEffectProvide": "off",
+          "unknownInEffectCatch": "off",
+          "unstableApiUsage": "off"
+        }
+      }
+    ]
+  },
+  "include": ["packages/**/*.ts", "apps/bot/**/*.ts", "apps/relay/**/*.ts", "scripts/check-docs*.ts", "scripts/garden-check*.ts", "scripts/install-hooks*.ts", "scripts/public-hygiene*.ts", "scripts/quick*.ts", "scripts/test-affected*.ts", "tools/capabilities/*.ts", "tools/architecture/*.ts", "tools/infra-contract/*.ts", "tools/conformance/src/*.ts"]
+}

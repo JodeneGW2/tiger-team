@@ -1,0 +1,9 @@
+declare function run(): void;
+
+try {
+  run();
+} catch (error) {
+  const isTimeout = error instanceof Error && /timeout/iu.test(error.message);
+
+  console.warn(JSON.stringify({ event: "sync", outcome: isTimeout ? "timeout" : "failed" }));
+}

@@ -1,0 +1,8 @@
+import * as Schema from "effect/Schema";
+
+export const EnvelopeSchema = Schema.Struct({
+  id: Schema.String,
+  extras: Schema.Array(Schema.Unknown),
+});
+
+export const decodeEnvelope = Schema.decodeUnknownOption(EnvelopeSchema);

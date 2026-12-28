@@ -1,0 +1,585 @@
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import ci_protected_paths
+import ci_reuse
+from ci_check import JOBS, evaluate_judge, problems
+
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parents[1]
+WORKFLOW = (ROOT / ".github/workflows/ci.yml").read_text()
+
+
+def needs(results=None, **scope):
+    switches = {"check": "true", "addon": "true", "e2e": "true", "nix": "true", "models": "true", "uploader_macos": "true", **scope}
+    done = {job: {"result": "success"} for job in JOBS}
+    done["design"]["outputs"] = switches
+    for name, switch in JOBS.items():
+        if switch and switches[switch] == "false":
+            done[name]["result"] = "skipped"
+    for name, result in (results or {}).items():
+        done[name]["result"] = result
+    return done
+
+
+class CheckTableTests(unittest.TestCase):
+    def test_a_full_run_that_passed_passes(self):
+        self.assertEqual(problems(needs()), [])
+
+    def test_a_docs_only_run_passes(self):
+        self.assertEqual(problems(needs(check="false", addon="false", e2e="false", nix="false", models="false", uploader_macos="false")), [])
+
+    def test_each_job_fails_the_check_on_each_bad_result(self):
+        for job in JOBS:
+            for result in ("failure", "cancelled", "skipped", ""):
+                with self.subTest(job=job, result=result):
+                    self.assertEqual(problems(needs({job: result})), [job])
+
+    def test_a_missing_job_fails_the_check(self):
+        for job in JOBS:
+            with self.subTest(job=job):
+                done = needs()
+                done.pop(job)
+                self.assertIn(job, problems(done))
+
+    def test_a_job_that_the_scope_skips_must_be_skipped(self):
+        self.assertEqual(problems(needs(addon="false")), [])
+        self.assertEqual(problems(needs({"addon": "success"}, addon="false")), ["addon"])
+        self.assertEqual(problems(needs({"nix": "failure"}, nix="false")), ["nix"])
+
+    def test_the_macos_uploader_job_follows_its_own_scope(self):
+        self.assertEqual(problems(needs({"uploader-macos": "failure"})), ["uploader-macos"])
+        self.assertEqual(problems(needs({"uploader-macos": "skipped"})), ["uploader-macos"])
+        self.assertEqual(problems(needs({"uploader-macos": "skipped"}, uploader_macos="false")), [])
+        self.assertEqual(problems(needs({"uploader-macos": "success"}, uploader_macos="false")), ["uploader-macos"])
+        self.assertEqual(problems(needs(addon="false")), [])
+
+    def test_a_missing_scope_means_every_job_must_run(self):
+        done = needs({"design": "failure"})
+        done["design"]["outputs"] = {}
+        done["lint"]["result"] = "skipped"
+        self.assertEqual(problems(done), ["design", "lint"])
+
+    def test_docs_must_pass_even_for_a_docs_only_run(self):
+        done = needs({"docs": "failure"}, check="false", addon="false", e2e="false", nix="false")
+        self.assertEqual(problems(done), ["docs"])
+
+    def test_a_run_without_the_stage_passes_only_with_the_stage_skipped(self):
+        self.assertEqual(problems(needs({"e2e": "skipped"}, e2e="false")), [])
+        self.assertEqual(problems(needs({"e2e": "failure"}, e2e="false")), ["e2e"])
+        self.assertEqual(problems(needs({"e2e": "success"}, e2e="false")), ["e2e"])
+
+    def test_a_normal_run_fails_the_check_when_the_stage_fails_or_is_skipped(self):
+        self.assertEqual(problems(needs({"e2e": "failure"})), ["e2e"])
+        self.assertEqual(problems(needs({"e2e": "skipped"})), ["e2e"])
+        self.assertEqual(problems(needs({"e2e": "cancelled"})), ["e2e"])
+
+    def test_one_failure_does_not_hide_another(self):
+        self.assertEqual(problems(needs({"e2e": "failure", "verify": "skipped"})), ["verify", "e2e"])
+
+
+class CommandLineTests(unittest.TestCase):
+    def run_check(self, done):
+        env = {**os.environ, "NEEDS": json.dumps(done)}
+        return subprocess.run([sys.executable, "-I", str(SCRIPTS / "ci_check.py")], env=env,
+                              capture_output=True, text=True)
+
+    def test_exit_status_follows_the_table(self):
+        self.assertEqual(self.run_check(needs()).returncode, 0)
+        failed = self.run_check(needs({"verify": "skipped"}))
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("verify", failed.stderr)
+
+
+def job_text(name):
+    start = WORKFLOW.index(f"\n  {name}:\n")
+    end = re.search(r"\n  [\w-]+:\n", WORKFLOW[start + 1:])
+    return WORKFLOW[start:] if end is None else WORKFLOW[start:start + 1 + end.start()]
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_check_waits_for_every_job_in_the_table(self):
+        needed = job_text("check").split("needs:", 1)[1].split("\n", 1)[0]
+        self.assertEqual(set(needed.strip(" []").split(", ")), set(JOBS))
+        for job in JOBS:
+            self.assertIn(f"\n  {job}:\n", WORKFLOW)
+
+    def test_the_macos_uploader_job_runs_the_pinned_go_tests_on_the_hosted_runner(self):
+        macos = job_text("uploader-macos")
+        self.assertIn("\n    needs: design\n", macos)
+        self.assertIn("if: needs.design.outputs.uploader_macos == 'true'", macos)
+        self.assertIn("runs-on: macos-15", macos)
+        self.assertIn("persist-credentials: false", macos)
+        self.assertIn("sh .github/scripts/install-go.sh", macos)
+        self.assertIn("go -C tools/qm-uploader vet ./...", macos)
+        self.assertIn("go -C tools/qm-uploader test ./...", macos)
+        self.assertNotIn("secrets.", macos)
+
+    def test_the_go_installer_pins_a_checksum_for_each_platform(self):
+        script = (SCRIPTS / "install-go.sh").read_text()
+        self.assertIn("1.27.4", script)
+        for platform in ("linux-amd64", "darwin-arm64"):
+            self.assertRegex(script, rf"platform={platform}\n\s+sha256=[0-9a-f]{{64}}")
+        self.assertIn("shasum -a 256 -c", script)
+        self.assertIn("GOTOOLCHAIN=local", script)
+
+    def test_a_push_is_scoped_and_linted_against_the_last_deployment(self):
+        design = job_text("design")
+        self.assertIn("mode+=(--push)", design)
+        self.assertIn("python3 .github/scripts/last_deployed.py", design)
+        self.assertIn("deployments: read", design)
+        self.assertIn("steps.deployed.outputs.sha", design)
+        lint = job_text("lint")
+        self.assertIn("PUSH_BEFORE_SHA: ${{ needs.design.outputs.deployed }}", lint)
+        self.assertNotIn("github.event.before", WORKFLOW)
+
+    def test_dependabot_and_fork_pull_requests_skip_the_stage_job(self):
+        design = job_text("design")
+        self.assertIn("github.actor == 'dependabot[bot]'", design)
+        self.assertIn("github.event.pull_request.user.login == 'dependabot[bot]'", design)
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", design)
+        self.assertIn("mode+=(--no-stage)", design)
+
+    def test_the_stage_job_runs_only_when_the_scope_asks_for_it(self):
+        e2e = job_text("e2e")
+        self.assertIn("\n    if: needs.design.outputs.e2e == 'true'\n", e2e)
+        self.assertNotIn("secrets.", e2e.split("\n    steps:", 1)[0])
+        self.assertIn("e2e: ${{ steps.reuse.outputs.e2e || steps.scope.outputs.e2e }}", job_text("design"))
+
+    def test_the_models_job_runs_only_when_the_scope_asks_for_it(self):
+        self.assertIn("\n    if: needs.design.outputs.models == 'true'\n", job_text("models"))
+        self.assertIn("models: ${{ steps.reuse.outputs.models || steps.scope.outputs.models }}", job_text("design"))
+        self.assertEqual(problems(needs(models="false")), [])
+        self.assertEqual(problems(needs({"models": "failure"})), ["models"])
+
+    def test_the_docs_job_runs_every_script_test(self):
+        self.assertIn("run node --test scripts/*.test.ts", job_text("docs"))
+
+    def test_verify_is_a_blocking_nix_job_that_skips_what_other_jobs_run(self):
+        verify = job_text("verify")
+        self.assertIn("blacksmith-4vcpu-ubuntu-2404", verify)
+        self.assertIn("nix develop --command npm run setup", verify)
+        self.assertIn("flags=(--jobs 2 --skip-covered)", verify)
+        self.assertIn('verify/run.sh "${flags[@]}" "${families[@]}"', verify)
+        self.assertIn("ADDON_JOB: ${{ needs.design.outputs.addon }}", verify)
+        self.assertIn('if [ "$ADDON_JOB" = true ]; then flags+=(--addon-job); fi', verify)
+        self.assertIn("--report", verify)
+        self.assertIn("--shard", verify)
+        self.assertIn("actions/upload-artifact@", verify)
+        self.assertIn("verify-shard-${{ matrix.shard }}", verify)
+        self.assertIn("verify/*.verify.json", verify)
+        self.assertNotIn("continue-on-error", verify)
+
+    def test_check_downloads_and_grades_verify_shard_reports(self):
+        check = job_text("check")
+        self.assertIn("actions/download-artifact@", check)
+        self.assertIn("pattern: verify-shard-*", check)
+        self.assertIn("--allow-covered-skips", check)
+        self.assertIn('--expected-sha "$HEAD_SHA"', check)
+        self.assertIn("../.trusted-judge/.github/scripts/ci_shards.py", check)
+        self.assertIn(".github/scripts/ci_shards.py", check)
+
+    def test_the_verify_shards_together_run_every_family_once(self):
+        verify = job_text("verify")
+        shards = json.loads(re.search(r"shard: (\[.+\])", verify).group(1))
+        self.assertEqual(shards, list(range(len(shards))))
+        self.assertIn("SHARD: ${{ matrix.shard }}", verify)
+        self.assertIn("SHARDS: ${{ strategy.job-total }}", verify)
+        select = textwrap.dedent(verify[verify.index("          families=()"):verify.index("          status=0")])
+        chosen = []
+        for shard in shards:
+            env = {**os.environ, "SHARD": str(shard), "SHARDS": str(len(shards))}
+            done = subprocess.run(["bash", "-euc", select + 'printf "%s\\n" "${families[@]}"'], cwd=ROOT, env=env, check=True, capture_output=True, text=True)
+            chosen += done.stdout.split()
+        self.assertEqual(sorted(chosen), sorted(path.name.removesuffix(".verify.json") for path in (ROOT / "verify").glob("*.verify.json")))
+
+    def test_the_nightly_run_runs_every_verify_check_and_fails_the_run(self):
+        nightly = (ROOT / ".github/workflows/quartermaster-qa.yml").read_text()
+        job = nightly[nightly.index("\n  verify:\n"):]
+        self.assertIn("schedule:", nightly)
+        self.assertIn("runs-on: blacksmith-4vcpu-ubuntu-2404", job)
+        self.assertIn('verify/run.sh --jobs 2 "${families[@]}"', job)
+        self.assertNotIn("--skip-covered", job)
+        self.assertNotIn("continue-on-error", job)
+
+    def test_every_job_that_the_verify_skip_relies_on_still_runs_the_command(self):
+        runs = {
+            "lint": ("npm run lint -- --base-ref", "python3 -m unittest discover -s .github/scripts"),
+            "typecheck": ("npm run typecheck", "npm run typecheck --workspace @tiger/site", "npm run typecheck --workspace @tiger/agent"),
+            "test": ("npm test", "npm run test:effect", "npm run test:tear", "npm run check:specs", "npm test --workspace @tiger/agent", "npm test --workspace @tiger/site"),
+            "models": ("bash verify/run.sh lifecycle-models",),
+            "build": ("npm run build", "npm run build:site", "go -C tools/qm-uploader vet ./...", "go -C tools/qm-uploader test ./...", "sh tools/coherence/check.sh"),
+            "addon": ("sh addon/check.sh",),
+            "docs": ("npm run check:docs",),
+        }
+        for job, commands in runs.items():
+            for command in commands:
+                self.assertIn(command, job_text(job), f"{job} no longer runs {command}")
+
+    def test_the_unit_test_shards_cover_every_file(self):
+        test = job_text("test")
+        parts = re.search(r"part: \[(.+)\]", test).group(1).replace('"', "").split(", ")
+        shards = [part for part in parts if part != "rest"]
+        self.assertEqual(shards, [f"{index}/{len(shards)}" for index in range(1, len(shards) + 1)])
+        self.assertIn("rest", parts)
+        self.assertIn("TEST_SHARD: ${{ matrix.part }}", test)
+        self.assertIn("${TEST_SHARD:+--test-shard=$TEST_SHARD}", json.loads((ROOT / "package.json").read_text())["scripts"]["test"])
+
+    def test_check_runs_the_table_script_and_passes_the_scope_on(self):
+        check = job_text("check")
+        design = job_text("design")
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", check)
+        self.assertIn("path: .trusted-judge", check)
+        self.assertIn("sparse-checkout: .github/scripts", check)
+        self.assertIn("python3 -I ../.trusted-judge/.github/scripts/ci_check.py", check)
+        self.assertIn("python3 -I .github/scripts/ci_check.py", check)
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", design)
+        self.assertIn("path: .trusted-judge", design)
+        self.assertIn('scope_script="../.trusted-judge/.github/scripts/ci_scope.py"', design)
+        self.assertIn("\n      deploy: ${{ needs.design.outputs.deploy }}\n", check)
+        self.assertIn("\n      deploy: ${{ steps.scope.outputs.check }}\n", design, "a reused check must not stop the deploy")
+
+    def test_deploy_needs_only_the_check(self):
+        deploy = job_text("deploy")
+        self.assertIn("\n    needs: check\n", deploy)
+        self.assertIn("\n    if: ${{ !cancelled() && ", deploy, "a skipped job before the check must not skip the deploy")
+        self.assertIn("needs.check.result == 'success'", deploy)
+        self.assertIn("needs.check.outputs.deploy == 'true'", deploy)
+        self.assertNotIn("needs.design", deploy)
+        self.assertNotIn("needs.e2e", deploy)
+
+
+class LifecycleCheckerTests(unittest.TestCase):
+    def test_only_the_approved_zero_zero_releases_are_pinned_and_proposed(self):
+        pinned = json.loads((ROOT / "package.json").read_text())["devDependencies"]["tla"]
+        entry = json.loads((ROOT / "package-lock.json").read_text())["packages"]["node_modules/tla"]
+        locked = entry["version"]
+        self.assertEqual(entry["resolved"], f"https://registry.npmjs.org/tla/-/tla-{locked}.tgz")
+        for version in (pinned, locked):
+            self.assertRegex(version, r"^0\.0\.\d+$")
+        self.assertEqual(pinned, locked)
+        dependabot = (ROOT / ".github/dependabot.yml").read_text()
+        self.assertIn('- dependency-name: "tla"\n        versions: [">=0.1.0"]', dependabot)
+
+
+class ReuseTests(unittest.TestCase):
+    MATRIX = {"test": ["test (1/3)", "test (rest)"], "e2e": ["e2e (guild)", "e2e (adoption)"], "verify": ["verify (0)", "verify (1)"]}
+
+    def jobs(self, results=None, proof="tree a1, base b1"):
+        done = [{"name": "check", "conclusion": "success", "steps": [{"name": "Set up job"}, {"name": f"Proof: {proof}"}]}]
+        for job in JOBS:
+            done += [{"name": name, "conclusion": "success"} for name in self.MATRIX.get(job, [job])]
+        for job in done:
+            job["conclusion"] = (results or {}).get(job["name"], job["conclusion"])
+        return done
+
+    def find(self, jobs=None, runs=(), tree="a1", deployed="b1", paths=(), total=None):
+        jobs = self.jobs() if jobs is None else jobs
+
+        def api(path):
+            if "/workflows/ci.yml/runs?" in path:
+                self.assertIn("event=pull_request&status=success", path)
+                return {"workflow_runs": [*runs, {"id": 7, "head_commit": {"tree_id": tree}}]}
+            self.assertIn("/runs/7/jobs", path)
+            return {"total_count": len(jobs) if total is None else total, "jobs": jobs}
+
+        with (mock.patch.object(ci_reuse, "api", api), mock.patch.object(ci_reuse, "git", lambda *args: "a1"),
+              mock.patch.object(ci_reuse, "changed_paths", lambda base, head: list(paths) if (base, head) == (deployed, "b1") else [])):
+            return ci_reuse.find("o/r", deployed)
+
+    def test_a_green_run_of_the_same_files_proves_each_switch_that_ran(self):
+        run, proved = self.find()
+        self.assertEqual((run, set(proved)), (7, {switch for switch in JOBS.values() if switch}))
+
+    def test_a_switch_with_a_job_that_did_not_pass_runs_again(self):
+        for job, switch in (("e2e (guild)", "e2e"), ("addon", "addon"), ("uploader-macos", "uploader_macos"), ("test (rest)", "check"), ("nix", "nix"), ("models", "models")):
+            for result in ("skipped", "failure", "cancelled", None):
+                with self.subTest(job=job, result=result):
+                    jobs = [{**entry, "conclusion": result} if entry["name"] == job else entry for entry in self.jobs()]
+                    self.assertNotIn(switch, self.find(jobs)[1])
+
+    def test_a_missing_job_is_not_proved(self):
+        self.assertNotIn("uploader_macos", self.find([job for job in self.jobs() if job["name"] != "uploader-macos"])[1])
+
+    def test_other_files_or_missing_deployed_or_a_cut_list_prove_nothing(self):
+        for case in ({"tree": "a2"}, {"deployed": ""}, {"total": 150}):
+            with self.subTest(case=case):
+                self.assertEqual(self.find(**case), (None, []))
+
+    def test_the_tested_tree_counts_and_not_the_tree_of_the_pull_request_head(self):
+        for proof in ("tree a2, base b1", "tree , base b1", "tree a1, base "):
+            with self.subTest(proof=proof):
+                self.assertEqual(self.find(self.jobs(proof=proof)), (None, []))
+
+    def test_only_documentation_may_differ_between_the_base_and_production(self):
+        self.assertEqual(self.find(deployed="c1", paths=["docs/recovery.md"])[0], 7)
+        self.assertEqual(self.find(deployed="c1", paths=["docs/recovery.md", "apps/bot/src/index.ts"]), (None, []))
+        self.assertEqual(self.find(deployed="c1", paths=[]), (None, []), "an unreadable diff is not a proof")
+
+    def test_an_unknown_base_is_not_a_proof_in_real_git(self):
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        self.assertTrue(ci_reuse.only_docs_differ(head, head))
+        self.assertFalse(ci_reuse.only_docs_differ(head, "f" * 40))
+
+    def test_a_run_without_its_head_commit_does_not_hide_a_proof(self):
+        self.assertEqual(self.find(runs=[{"id": 6, "head_commit": None}])[0], 7)
+
+    def test_a_failed_lookup_keeps_the_full_run(self):
+        for case, body in (("gh fails", "#!/bin/sh\nexit 1\n"), ("gh gives another shape", "#!/bin/sh\necho '{\"workflow_runs\": [7]}'\n"), ("gh cannot start", "#!/no/such/shell\n")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                stub = Path(tmp) / "gh"
+                stub.write_text(body)
+                stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+                env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"}
+                done = subprocess.run([sys.executable, str(SCRIPTS / "ci_reuse.py"), "--deployed", "b1"],
+                                      cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stdout), (0, ""))
+                self.assertIn("search for a green pull request run failed", done.stderr)
+
+    def test_only_a_push_reuses_results_and_each_run_records_its_tree_and_base(self):
+        design = job_text("design")
+        self.assertIn("if: github.event_name == 'push' && steps.scope.outputs.check == 'true'\n        id: reuse\n", design)
+        self.assertIn("      actions: read\n", design)
+        name = re.search(r'- name: "(Proof: .*)"\n', job_text("check"))[1]
+        for value, text in (("needs.design.outputs.tree", "a1"), ("github.event.pull_request.base.sha", "b1")):
+            name = name.replace(f"${{{{ {value} }}}}", text)
+        self.assertEqual(ci_reuse.PROOF.fullmatch(name).groups(), ("a1", "b1"))
+        self.assertIn("      tree: ${{ steps.scope.outputs.tree }}\n", design)
+        for switch in {switch for switch in JOBS.values() if switch}:
+            self.assertIn(f"      {switch}: ${{{{ steps.reuse.outputs.{switch} || steps.scope.outputs.{switch} }}}}\n", design)
+
+
+class LastDeployedTests(unittest.TestCase):
+    def run_stub(self, script):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "gh"
+            stub.write_text(script)
+            stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"}
+            return subprocess.run([sys.executable, "-I", str(SCRIPTS / "last_deployed.py")], env=env,
+                                  capture_output=True, text=True)
+
+    def run_lookup(self, deployments, statuses):
+        return self.run_stub(
+            "#!/bin/sh\n"
+            'case "$2" in\n'
+            f"  *statuses*) echo '{json.dumps(statuses)}' ;;\n"
+            f"  *) echo '{json.dumps(deployments)}' ;;\n"
+            "esac\n"
+        )
+
+    def test_no_deployment_gives_no_commit_and_no_error(self):
+        done = self.run_lookup([], [])
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        self.assertIn("No successful production deployment", done.stderr)
+
+    def test_a_deployment_without_success_gives_no_commit(self):
+        for statuses in ([{"state": "failure"}], []):
+            done = self.run_lookup([{"id": 1, "sha": "a1"}], statuses)
+            self.assertEqual((done.returncode, done.stdout), (0, ""))
+
+    def test_a_failed_lookup_gives_no_commit_and_no_error(self):
+        done = self.run_stub("#!/bin/sh\nexit 1\n")
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        self.assertIn("lookup failed", done.stderr)
+
+    def test_a_successful_deployment_gives_its_commit(self):
+        done = self.run_lookup([{"id": 1, "sha": "a1"}], [{"state": "success"}])
+        self.assertEqual((done.returncode, done.stdout), (0, "a1\n"))
+
+
+class ProtectedPathsPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.git("init", "-q")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=ci", "-c", "user.email=ci@example.invalid", *args],
+            cwd=self.directory.name,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit_file(self, path, content="x\n"):
+        file = Path(self.directory.name, path)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"add {path}")
+        return self.git("rev-parse", "HEAD")
+
+    def delete_file(self, path):
+        Path(self.directory.name, path).unlink()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"delete {path}")
+        return self.git("rev-parse", "HEAD")
+
+    def test_protected_check_paths_are_detected(self):
+        protected = [
+            ".github/workflows/ci.yml",
+            ".github/scripts/ci_check.py",
+            "oxlint.config.ts",
+            "tsconfig.json",
+            "tsconfig.base.json",
+            "apps/bot/tsconfig.json",
+            "verify/tsconfig.lifecycle-models.json",
+            "tools/oxlint/tiger/rules.ts",
+            "tools/architecture/check.ts",
+            "tools/lifecycle-models/run.ts",
+            "tools/infra-contract/check.ts",
+            "tools/conformance/src/conformance.ts",
+            "verify/ci-performance.verify.json",
+            "scripts/check-docs.ts",
+            "scripts/quick.ts",
+            "scripts/install-hooks.ts",
+        ]
+        for path in protected:
+            with self.subTest(path=path):
+                self.assertTrue(ci_protected_paths.is_protected_path(path))
+        for path in ("apps/bot/src/index.ts", "README.md", "docs/recovery.md", "apps/site/src/page.ts"):
+            with self.subTest(path=path):
+                self.assertFalse(ci_protected_paths.is_protected_path(path))
+
+    def test_deleted_test_files_are_flagged_while_modified_tests_are_not(self):
+        deleted = [
+            "apps/bot/test/example.test.ts",
+            "apps/bot/test/stage.e2e.ts",
+            "addon/test/store.test.lua",
+            "tools/qm-uploader/internal/installer/lock_test.go",
+            ".github/scripts/test_ci_check.py",
+            "apps/bot/Interactions.spec.md",
+            "spec/ReminderCancel.spock",
+            "spec/lifecycle/job.tla.ts",
+        ]
+        entries = [ci_protected_paths.DiffEntry("D", path) for path in deleted]
+        report = ci_protected_paths.evaluate(entries, head_sha="a" * 40)
+        self.assertTrue(report.flagged)
+        self.assertEqual(set(report.deleted_tests), set(deleted))
+        self.assertIn("check", report.required_switches)
+
+        modified_only = [ci_protected_paths.DiffEntry("M", "apps/bot/test/example.test.ts")]
+        report_mod = ci_protected_paths.evaluate(modified_only, head_sha="a" * 40)
+        self.assertFalse(report_mod.flagged)
+        self.assertEqual(report_mod.deleted_tests, ())
+
+    def test_sha_bound_approval_requires_matching_hex_prefix(self):
+        head = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(
+            ci_protected_paths.check_sha_approval(head, labels=["protected-approved:0123456"]),
+            (True, "label:protected-approved:0123456"),
+        )
+        self.assertEqual(
+            ci_protected_paths.check_sha_approval(head, approval_sha=head),
+            (True, f"env:{head}"),
+        )
+        for bad in ("protected-approved:012345", "protected-approved:deadbeef", "protected-approved:zzzzzzz", "other"):
+            with self.subTest(label=bad):
+                self.assertEqual(ci_protected_paths.check_sha_approval(head, labels=[bad]), (False, ""))
+
+    def test_protected_changes_cannot_silently_skip_required_switches(self):
+        base = self.commit_file("apps/bot/src/index.ts")
+        self.commit_file(".github/workflows/ci.yml")
+        done = needs(check="false", addon="false", nix="false")
+        failed, report, violations = evaluate_judge(done, base_sha=base, head_sha=self.git("rev-parse", "HEAD"), cwd=self.directory.name)
+        self.assertEqual(failed, [])
+        self.assertTrue(report.flagged)
+        self.assertEqual(report.protected_paths, (".github/workflows/ci.yml",))
+        self.assertEqual(len(violations), 3)
+        for switch in ("check", "addon", "nix"):
+            self.assertTrue(any(f"'{switch}'" in item for item in violations))
+
+    def test_deleted_test_file_blocks_skipped_check_and_reports_summary_via_cli(self):
+        self.commit_file("apps/bot/test/example.test.ts")
+        base = self.git("rev-parse", "HEAD")
+        head = self.delete_file("apps/bot/test/example.test.ts")
+        summary_file = Path(self.directory.name, "summary.md")
+
+        def run_cli(done, extra_env=None):
+            env = {
+                **os.environ,
+                "NEEDS": json.dumps(done),
+                "BASE_SHA": base,
+                "HEAD_SHA": head,
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_STEP_SUMMARY": str(summary_file),
+                **(extra_env or {}),
+            }
+            return subprocess.run(
+                [sys.executable, "-I", str(SCRIPTS / "ci_check.py")],
+                cwd=self.directory.name,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+        passed = run_cli(needs())
+        self.assertEqual(passed.returncode, 0)
+        self.assertIn("Protected Check-Path Policy", passed.stdout)
+        self.assertIn("apps/bot/test/example.test.ts", passed.stdout)
+        self.assertIn("::warning::Protected check paths or deleted tests detected", passed.stdout)
+        self.assertIn("apps/bot/test/example.test.ts", summary_file.read_text())
+
+        deliberate_fail = run_cli(needs({"test": "failure"}))
+        self.assertEqual(deliberate_fail.returncode, 1)
+        self.assertIn("test", deliberate_fail.stderr)
+
+        skipped_check = run_cli(needs(check="false"))
+        self.assertEqual(skipped_check.returncode, 1)
+        self.assertIn("required scope switch 'check'", skipped_check.stderr)
+
+        missing_approval = run_cli(needs(), {"REQUIRE_PROTECTED_APPROVAL": "true"})
+        self.assertEqual(missing_approval.returncode, 1)
+        self.assertIn("requires SHA-bound approval", missing_approval.stderr)
+
+        approved = run_cli(
+            needs(),
+            {
+                "REQUIRE_PROTECTED_APPROVAL": "true",
+                "PR_LABELS": json.dumps([f"protected-approved:{head[:12]}"]),
+            },
+        )
+        self.assertEqual(approved.returncode, 0)
+
+    def test_unreadable_base_sha_fails_closed(self):
+        self.commit_file("README.md")
+        failed, report, violations = evaluate_judge(
+            needs(),
+            base_sha="0" * 40,
+            head_sha=self.git("rev-parse", "HEAD"),
+            cwd=self.directory.name,
+        )
+        self.assertEqual(failed, [])
+        self.assertIsNone(report)
+        self.assertEqual(len(violations), 1)
+        self.assertIn("could not read git diff", violations[0])
+
+    def test_push_event_allows_reused_switches_even_when_protected_paths_changed(self):
+        base = self.commit_file("apps/bot/src/index.ts")
+        head = self.commit_file("verify/ci-performance.verify.json")
+        done = needs(check="false")
+        failed, report, violations = evaluate_judge(
+            done,
+            base_sha=base,
+            head_sha=head,
+            event_name="push",
+            cwd=self.directory.name,
+        )
+        self.assertEqual(failed, [])
+        self.assertTrue(report.flagged)
+        self.assertEqual(violations, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

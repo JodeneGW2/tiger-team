@@ -1,0 +1,25 @@
+{
+  "family": "verify-runner",
+  "scope": "Focused offline checks of verify/run.sh with synthetic specs in a temporary folder. The tests run no real build or suite.",
+  "promises": [
+    "With no family, the runner runs every check of every spec in file order and stops at the first failure, as before.",
+    "With one or more exact family names, the runner executes only those specs, runs consecutive read-only checks with up to --jobs workers (default min(4, CPU count); --jobs 1 runs serially), prints output in the given order, and runs a repeated family name once.",
+    "A focused run skips an exact repeat of a read-only check that passed, and a full repository npm run lint does not skip a later scoped npm run lint -- check. A command with an unrecognized option or outside the read-only list always runs after earlier checks finish, and the next read-only check runs again after it.",
+    "A dry run prints each check and each skipped repeat in order and runs nothing.",
+    "A failed check or a missing program stops the run with exit status 1 and names its family and command.",
+    "Every node --test check reports a test count and stops the run with exit status 1 when zero passing tests run.",
+    "Every go test -run check stops the run with exit status 1 when its output contains [no tests to run] or testing: warning: no tests to run.",
+    "An unknown family or option, an empty check list, a blank program name, a null byte in an argument, invalid JSON, a wrong family name, an invalid check object, a node --test check hidden behind env, a shell, or npm, an inherited UPDATE_RELEASE_SUM or GOFLAGS variable, a non-empty or unreadable go env GOFLAGS, or a check env setting UPDATE_RELEASE_SUM, GOFLAGS, or GOENV stops the run with exit status 2 before any check runs.",
+    "On SIGTERM or SIGINT, the runner stops active child process groups and exits non-zero.",
+    "With --report PATH (and optional --shard LABEL), the runner writes a commit-SHA-bound JSON shard report containing commit_sha (suffixed with -dirty when the git working tree has uncommitted changes or untracked non-ignored files), shard, expected_families, completed_families, skipped_families, failed_families, duration_ms, and status, recording --skip-covered families in skipped_families rather than completed_families.",
+    "With --command-timeout SECONDS, the runner enforces a per-command hang budget directly via subprocess timeouts, stops hung commands (including SIGTERM-ignoring processes) with exit status 124 and status timed_out, classifies ordinary exit 124 as failed rather than timed_out, and rejects invalid timeout or report options with exit status 2.",
+    "Every spec in the repository is a valid plan."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/test/verify-runner.test.ts"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "verify/tsconfig.verify-runner.json"],
+    ["node", "--test", "apps/bot/test/verify-runner.test.ts"],
+    ["python3", "-m", "unittest", "discover", "-s", ".github/scripts", "-p", "test_ci_shards.py"],
+    ["bash", "verify/run.sh", "--dry-run"]
+  ]
+}

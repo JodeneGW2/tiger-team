@@ -1,0 +1,2 @@
+export const readMember = (store: { readonly findById: (id: string) => Promise<string | null> }, id: string) =>
+  store.findById(id);

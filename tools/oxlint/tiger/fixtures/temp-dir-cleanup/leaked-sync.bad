@@ -1,0 +1,9 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("leaks temp directory without cleanup", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tiger-leak-"));
+  writeFileSync(join(dir, "sample.txt"), "hello");
+});

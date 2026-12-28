@@ -1,0 +1,87 @@
+{
+  "family": "bot-roster-summary",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "Guild facts accepts roster, members and raids. It rejects loot, channel and quotes before any record read. Stored quotes remain intact.",
+    "A member name search returns only matches. The summary keeps application and trial review counts for officers and the GM.",
+    "Chat and HTTP use one guild facts handler. It checks the caller before reading protected records. Unknown input fields stop the request before the caller check.",
+    "The guild facts search accepts up to 120 Unicode code points after trimming.",
+    "Guild facts distinguish a past raid with no attendance record from one with only recorded absences. Signups never supply an attendance count.",
+    "Guild facts check each row. A roster row with an extra field cannot reach chat.",
+    "If a roster query uses a name filter or an invalid page size, the error explains member search, the 40-row limit and nextOffset.",
+    "Member matches, trials, recent joins and time off use the linked main. Character lookup and loot use the linked character. A Discord alias remains searchable.",
+    "The roster topic lists each active raid member once across pages. It names each member by the trimmed linked main (name), keeps the character field and the mention ID, and shows the Discord alias as discord only when it differs. A member with no main has the name the text no character linked, a null character and the alias as discord. Page order and offsets stay as they were, and unsupported filters are rejected.",
+    "Guild tools read independent records together. The member attendance call uses at most six D1 statements in the performance test (including the agent_run_words privacy-class record). Failed reads can be retried.",
+    "Roster answers use a fresh D1-backed active raid roster count of raider, officer and GM ranks, once per member and without a seat cap.",
+    "The active raid roster count includes Raiders, officers and GM with no main character or spec, never counts alts or departed members, and excludes trial, reserve, member and other ranks.",
+    "Active raid roster role composition uses at most one main role per member, includes an unrecorded bucket, and sums to the active raid roster count.",
+    "Agent prompts and guild_facts members share the same roster summary, distinguish the raid roster from all Discord server members, and do not present seat targets, open raid seats, fixed reserve openings, or a seat board as current roster truth.",
+    "Prompt and skill guidance preserves separate rankCounts and does not infer bench or reserve assignments without records.",
+    "A change to the active roster changes the user message and keeps the system message stable for prompt caching.",
+    "The public roster feed, site seat design, member ranks, Discord roles, officer permissions, and character data remain unchanged.",
+    "find_member ranks exact full character names and exact Discord aliases before partial matches and before the 20-result cap, keeps alias and character in separate fields, preserves exact spelling on folded-name collisions, and excludes departed members and archived characters."
+  ],
+  "checks": [
+    [
+      "node",
+      "--test",
+      "--test-name-pattern=officers read the current and upcoming",
+      "apps/bot/test/agent-tools-api.test.ts"
+    ],
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/agent-guild-facts.ts",
+      "apps/bot/src/domain/guild-record-filters.ts",
+      "apps/bot/src/capabilities/guild-facts.ts",
+      "apps/bot/src/game-name.ts",
+      "apps/bot/src/agent-request.ts",
+      "apps/bot/src/agent-prompt.ts",
+      "apps/bot/src/agent-skills-data.ts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/test/name-fold-search.test.ts",
+      "apps/bot/test/planner-tools.test.ts",
+      "apps/bot/test/agent-guild-facts.test.ts",
+      "apps/bot/test/effect/agent-guild-facts.effect.test.ts",
+      "apps/bot/test/agent-guild-perf.test.ts",
+      "apps/bot/test/agent-request.test.ts",
+      "apps/bot/test/bot-requests.test.ts",
+      "apps/bot/test/changelog.test.ts",
+      "apps/bot/test/agent-tools-api.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.bot-roster-summary.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/name-fold-search.test.ts",
+      "apps/bot/test/planner-tools.test.ts",
+      "apps/bot/test/agent-guild-facts.test.ts",
+      "apps/bot/test/agent-guild-perf.test.ts",
+      "apps/bot/test/agent-request.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/changelog.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/agent-guild-facts.effect.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern=guild facts accept 120 Unicode code points",
+      "apps/bot/test/agent-tools-api.test.ts"
+    ]
+  ]
+}

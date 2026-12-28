@@ -1,0 +1,24 @@
+{
+  "name": "@tiger/agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "types": "node scripts/agent-types.ts",
+    "typecheck": "npm run types && node ../../node_modules/typescript-compiler/bin/tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.ts",
+    "build": "node scripts/build-output.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-codemode": "1.11.0",
+    "@earendil-works/pi-durable": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
+    "@tiger/core": "*",
+    "agents": "0.38.1"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261217.1",
+    "wrangler": "4.177.0"
+  }
+}

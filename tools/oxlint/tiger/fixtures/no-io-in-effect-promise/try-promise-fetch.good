@@ -1,0 +1,8 @@
+import * as Effect from "effect/Effect";
+
+export function load(url: string) {
+  return Effect.tryPromise({
+    try: () => fetch(url),
+    catch: (cause) => new Error("fetch_failed", { cause }),
+  });
+}

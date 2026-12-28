@@ -1,0 +1,9 @@
+import * as Effect from "effect/Effect";
+
+export const run = Effect.fail(new Error("boom")).pipe(
+  Effect.catchDefect(defect => Effect.sync(() => {
+    const message = defect instanceof Error ? defect.message.slice(0, 120) : "unknown";
+
+    console.warn(JSON.stringify({ event: "board", error: message }));
+  })),
+);

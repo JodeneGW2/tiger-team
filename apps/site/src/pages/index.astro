@@ -1,0 +1,85 @@
+---
+import Document from '../layouts/Document.astro';
+import { loadCopy, text } from '../lib/copy.ts';
+import CrewSeam from '../components/CrewSeam.astro';
+import AddonShowcase from '../components/AddonShowcase.astro';
+import { crewCopy, crewSeam } from '../lib/crew-seam.ts';
+import { siteLinks } from '../lib/site-nav.ts';
+import { publicData } from '../lib/build-data.ts';
+import { FIRST_RAID_DATE, longDate } from '../lib/raid-band.ts';
+
+const copy = await loadCopy();
+
+const links = siteLinks(copy);
+
+const seam = crewSeam(publicData.roster.data, crewCopy(copy));
+
+const numbered = (prefix: string) => Array.from(copy).flatMap(([key, value]) =>
+  key.startsWith(`${prefix}.`) && /^\d+$/u.test(key.slice(prefix.length + 1)) ? [value] : []);
+
+const week = numbered('raiding.week').map(value => {
+  const [when = '', what = ''] = value.split('::').map(part => part.trim());
+
+  return { when, what, raid: /wednesday|sunday/iu.test(when) };
+});
+---
+<Document title={text(copy, 'site.name')} description={text(copy, 'site.summary')} mainId="p-home">
+  <main class="page" id="p-home">
+    <header class="hero">
+      <div class="bar"><nav class="nav" aria-label={text(copy, 'hero.headword')}>{links.map(link => <a href={link.href}>{link.label}</a>)}</nav></div>
+      <div class="lockup">
+      <img class="print" src="/images/p8-mark-band.webp" alt="" fetchpriority="high" />
+      <div class="word"><img src="/images/p3-wordmark-band.webp" alt="" width="1280" height="430" /></div>
+      </div>
+      <section class="ident" aria-label={text(copy, 'hero.headword')}>
+        <h1 class="sr">{text(copy, 'hero.headword')}</h1>
+        <p class="def">{text(copy, 'hero.definition')}</p>
+        <p class="ctx">The best part of a first kill is who’s in the screenshot.</p>
+        <div class="hero-actions"><a class="apply" href="/apply">{text(copy, 'facts.apply.button')}</a><a href={text(copy, 'facts.discord.url')}>{text(copy, 'facts.discord.link')}</a></div>
+      </section>
+
+    </header>
+    <section class="raid-line" data-next-night data-state="first" data-copy={JSON.stringify(Object.fromEntries(Array.from(copy).filter(([key]) => key.startsWith('home.next.'))))} aria-labelledby="status-title">
+      <h2 id="status-title" class="sr-only">{text(copy, 'home.next.heading')}</h2>
+      <div class="wrap raid-line-row">
+        <p class="raid-line-when"><span class="raid-line-label" data-next-label>{text(copy, 'home.next.first')}</span><span class="raid-line-date" data-next-date>{longDate(FIRST_RAID_DATE)}</span></p>
+        <p class="raid-line-time" data-next-detail>{text(copy, 'home.next.time')}</p>
+        <p class="raid-line-count" data-next-countdown></p>
+        <ul class="raid-line-crews">{seam.crews.map(crew => <li data-band-crew={crew.slug} hidden={!seam.placed}><b>{crew.name}</b><p>{seam.placed ? crew.needs : ''}</p></li>)}</ul>
+        <a class="raid-line-link" href="/raiding">{text(copy, 'raiding.title')}</a>
+      </div>
+    </section>
+    <div class="wrap landing">
+      <CrewSeam copy={copy} />
+      <div class="col">
+        <section class="band fit" aria-labelledby="fit-title">
+          <h2 id="fit-title">{text(copy, 'home.fit.heading')}</h2>
+          <div class="text">
+            <p>We want to clear raids and still be playing together years from now. We expect you to know your part in a fight and to help the next person learn theirs.</p>
+            <p>When we wipe, we look for the cause together. Individual feedback stays private. If work or family takes you away, give us a heads-up when you can. There’s no penalty.</p>
+            <p class="more-link"><a class="more" href="/raiding">{text(copy, 'raiding.title')}</a></p>
+          </div>
+        </section>
+        <section class="band" aria-labelledby="week-title">
+          <h2 id="week-title">{text(copy, 'raiding.week.heading')}</h2>
+          <ol class="week">
+            {week.map(step => <li class:list={{ raid: step.raid }}><span class="when">{step.when}</span><span class="what">{step.what}</span></li>)}
+          </ol>
+        </section>
+        <section class="band" aria-labelledby="loot-title">
+          <h2 id="loot-title">{text(copy, 'home.loot.heading')}</h2>
+          <div class="text">
+            <p>{text(copy, 'home.loot.text')}</p>
+            <p class="more-link"><a class="more" href="/loot-system">{text(copy, 'home.loot.link')}</a><a class="more" href="/loot-system/rules">{text(copy, 'home.loot.rules')}</a></p>
+          </div>
+        </section>
+      </div>
+      <AddonShowcase copy={copy} />
+      <section class="astra-join" aria-labelledby="join-title">
+        <div><h2 id="join-title">Raid with us</h2><p>Got a question? Ask in #welcome.</p></div>
+        <div class="hero-actions"><a class="apply" href="/apply">{text(copy, 'facts.apply.button')}</a><a href={text(copy, 'facts.discord.url')}>{text(copy, 'facts.discord.link')}</a></div>
+      </section>
+    </div>
+  </main>
+  <script src="../scripts/raid-band.ts"></script>
+</Document>

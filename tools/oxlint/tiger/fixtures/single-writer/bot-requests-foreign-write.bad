@@ -1,0 +1,1 @@
+export const query = "UPDATE bot_requests SET state = 'cancelled' WHERE message_id = ?";

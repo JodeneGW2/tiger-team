@@ -1,0 +1,1 @@
+-- Written by the Tiger Team installer. This file is empty until the installer has the guild calendar.

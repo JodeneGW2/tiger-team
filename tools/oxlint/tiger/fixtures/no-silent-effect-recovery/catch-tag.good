@@ -1,0 +1,9 @@
+import * as Effect from "effect/Effect";
+
+interface NotFound {
+  readonly _tag: "NotFound";
+}
+
+export function run(work: Effect.Effect<string, NotFound>) {
+  return work.pipe(Effect.catchTag("NotFound", () => Effect.succeed(null)));
+}

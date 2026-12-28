@@ -1,0 +1,2 @@
+# Add each seed that exposes a difference between Lua and TypeScript.
+# The runner also checks seeds 1 through 1024 on every run.

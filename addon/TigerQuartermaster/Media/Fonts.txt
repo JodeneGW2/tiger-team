@@ -1,0 +1,13 @@
+Quartermaster Sans: IBM Plex Sans, the font of the website, with 30 of 1000 units less space for each letter. SIL OFL 1.1.
+addon/tighten-fonts.py makes the four fonts from these originals of IBM/plex revision 73100777cf169aeaf7a71a2648dbc936d1defbaf.
+SHA-256 of each original, and source URL
+b47ebd72b5ce53b60f909033ff84d6fc12358cc147e2981f8c321ad3f36246b6  IBMPlexSans-Regular.ttf
+https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf
+c51119b25f4a296da2b66edf3201b9aa1735091ed7efc1fca0313346f3851a4d  IBMPlexSans-SemiBold.ttf
+https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-SemiBold.ttf
+1cd87ee8fa5c704c42f03f3d27933667df18102559743e3b17fc912586490bb9  IBMPlexSansCondensed-Bold.ttf
+https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans-condensed/fonts/complete/ttf/IBMPlexSansCondensed-Bold.ttf
+afbf818e40448e28a979a58aa01c600e066a91661521a69589293f284068722c  IBMPlexSansCondensed-Medium.ttf
+https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/packages/plex-sans-condensed/fonts/complete/ttf/IBMPlexSansCondensed-Medium.ttf
+7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da  OFL.txt
+https://raw.githubusercontent.com/IBM/plex/73100777cf169aeaf7a71a2648dbc936d1defbaf/LICENSE.txt

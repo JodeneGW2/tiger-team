@@ -1,0 +1,7 @@
+export function updateTitle(target: { title: string }, title: string): void {
+  target.title = title;
+}
+
+export function putEntry(entries: Map<string, number>, key: string, value: number): void {
+  entries.set(key, value);
+}

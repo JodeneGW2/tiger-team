@@ -1,0 +1,3 @@
+import { raidForDate } from "@tiger/core/raid-schedule";
+
+export const loadRaid = raidForDate;

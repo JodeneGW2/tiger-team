@@ -1,0 +1,11 @@
+import * as Effect from "effect/Effect";
+
+declare function sha256(value: string): Promise<string>;
+declare function nonceFor(key: string): Promise<string>;
+
+export function hashAndNonce(input: string) {
+  return Effect.all([
+    Effect.promise(() => sha256(input)),
+    Effect.promise(() => nonceFor(input)),
+  ]);
+}

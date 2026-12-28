@@ -1,0 +1,5 @@
+export const probe = (value: number): number => {
+  return value + 1; /*
+   eslint-disable-line no-console -- Temporary suppression bypass
+  */
+};

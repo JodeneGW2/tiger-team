@@ -1,0 +1,13 @@
+{
+  "family": "tear",
+  "promises": [
+    "Only one loot board refresh runs at a time. A loot write that arrives during a refresh gets a refresh that starts after the write.",
+    "Any order of signups and withdrawals for an optional official raid keeps one entry per member. A free tank seat goes to the member who has waited longest. A withdrawal frees the seat for the next member.",
+    "CI runs the two Tear models with 12 trials per model and a two-minute time limit."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/test/tear"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "verify/tsconfig.tear.json"],
+    ["npm", "run", "test:tear"]
+  ]
+}

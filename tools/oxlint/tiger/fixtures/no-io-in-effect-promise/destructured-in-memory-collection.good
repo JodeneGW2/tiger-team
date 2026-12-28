@@ -1,0 +1,8 @@
+import * as Effect from "effect/Effect";
+
+export function lookupDestructured(key: string) {
+  const obj = { store: new Map<string, string>() };
+  const { store } = obj;
+
+  return Effect.promise(async () => store.get(key) ?? null);
+}

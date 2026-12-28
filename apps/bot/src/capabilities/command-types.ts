@@ -1,0 +1,17 @@
+export const DISCORD_CHAT_INPUT_COMMAND_TYPE = 1;
+
+export const DISCORD_SUBCOMMAND_TYPE = 1;
+
+export const DISCORD_SUBCOMMAND_GROUP_TYPE = 2;
+
+export const DISCORD_STRING_OPTION_TYPE = 3;
+
+export const DISCORD_INTEGER_OPTION_TYPE = 4;
+
+export const DISCORD_BOOLEAN_OPTION_TYPE = 5;
+
+export const DISCORD_USER_OPTION_TYPE = 6;
+
+export const DISCORD_CHANNEL_OPTION_TYPE = 7;
+
+export const DISCORD_ROLE_OPTION_TYPE = 8;

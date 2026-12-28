@@ -1,0 +1,116 @@
+{
+  "family": "live-pull-analysis",
+  "scope": "Focused offline checks with synthetic Warcraft Logs replies, a fake Discord guild, a fake Pi agent and a fake queue. No check calls Warcraft Logs, Discord or a model. Full repository checks run in hosted CI.",
+  "promises": [
+    "Live pull boss_strategy returns the complete allowed strategy text with mentions sanitized and no 3,000-character truncation.",
+    "Direct live pull calls reject inherited extra fields before a read. An input with a null prototype and valid fields still works.",
+    "Chat and live pulls accept fight numbers from 1 through 9999. Live tools count Unicode code points after trimming boss names and filters. Filters reject remaining C0 control characters.",
+    "Fresh and cached tables keep their original field order, including debuff stacks and an absent or null total.",
+    "Each live read checks its own result before it returns a compact reply. The reply keeps the order of the original fields.",
+    "The registered reads supply the tool names for pull and night analysis. Each list matches its skill.",
+    "Live pull analysis uses the source names that wcl_events returns. It reports missing names and unresolved instances, separates stack changes and checks completed friendly casts using a verified cast spell ID.",
+    "A night trend reports totalPulls and marks the last 12 as partial if it omits earlier pulls. Night prompts give the number of omitted posts.",
+    "The pull and night prompts check competing causes and partial data within their existing script limits.",
+    "The watcher runs only from the start to the end of a raid that is not cancelled (optional raids included) or of a published member raid group, and only while its log is live. The maintenance makes up to three search pages across all groups and one fight list read for each live report, an extra minute makes one fight list read for each live report, and neither reads a table or runs a model.",
+    "A boss pull is queued once, when it has ended and settled. Trash, a fight that is still going and a pull that ended in the last minute have no row. A pull that ended more than 45 minutes ago is skipped. Ticks that overlap or repeat add no row and no job.",
+    "The oldest open pull of a report runs first. A later pull starts when the earlier one ends.",
+    "The analysis uses Claude Opus 5.6 with a small budget and ten read tools. The tools take no report or raid argument. The results use compact JSON. The timing and comparison tools give spell IDs when the log supplies them. The Worker posts to one post of the live pull forum for each raid night of each group and disables mentions. It checks that the target is a forum of the guild before it opens a post, opens a post in no other channel, never writes to a thread of the officers channel that an older night saved, and finds a post again by its identity after a lost create, so a retry opens no second post. Pull breakdowns, failure lines and the night summary go in the same post. The post gets a crew tag (team raids only) and an instance tag only when one unmoderated tag has exactly that name, and a missing tag never fails a post.",
+    "Each live post compares the pull with the previous and best prior pulls of the same boss. The comparison also uses the best pull from an earlier linked raid when available. It reads details only for the selected pulls, starts the reads of every selected pull together, keeps the shared points budget, and gives null for a missing value. The same Warcraft Logs read that two tools ask for at once goes out once, whatever its priority, and the next ask goes through the budget again. The intake timeline reads its ability names and deaths while the damage events come in. A pull that ended at least five minutes ago keeps its detail cache and its death, damage and kick tables for six hours, so the next pull of the night reads them from the cache. Chat refreshes tables for recent reports after five minutes even when live analysis saved them. The comparison uses per-second rates for damage to adds and damage taken by ability.",
+    "Death events supply times and killing abilities when the death table omits them. The table tool reads nested interrupt and dispel counts and gives actor IDs when the log supplies them. For one debuff, the tool reads applications, uptime, and stacks by recipient.",
+    "A pull is analyzed once. The text is saved before the post, so a retry posts it and does not ask the model again. A second delivery of a finished job posts nothing. A post longer than Discord allows goes in more messages, and a retry posts only the parts that are not posted.",
+    "Only one job at a time can open a forum post for a night. A retry can recover a lost response or take over an expired claim.",
+    "A night gets one summary, in the same forum post, when the raid or member group has ended and no boss pull has come for 30 minutes. The summary is made once, saved before the post, and skipped when the setting is off. The thumbs of the officers on each pull post are read then and stored.",
+    "The cooldown list of the bot is the cooldown list of the uploader recap, name for name and kind for kind.",
+    "A failed analysis posts one short line for the pull, once, with a fixed reason. The text of a provider error never reaches Discord.",
+    "The setting live_pull_analysis is on unless an officer turns it off. Off stops the watcher before any read and skips the pulls that wait.",
+    "The run that names its own model gets the level it names. If that model fails, the run retries on the default route.",
+    "Live pull group lookups reject held and cancelled raids while preserving member raid groups.",
+    "Live damage intake timelines mark partial coverage with specific notes for failed, malformed, partial, non-advancing, or page-capped event pages, damage events without amounts, failed, partial, or cut ability lookups, failed, partial, truncated, or untimed death tables, and display caps over 120 buckets or 10 deaths. Unread tails are never filled with measured zeroes, incomplete reads omit the no-damage note, and only complete timelines are cached under the versioned intake key."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/live-pulls.ts",
+      "apps/bot/src/live-pull-tools.ts",
+      "apps/bot/src/warcraftlogs-client.ts",
+      "apps/bot/src/warcraftlogs-live.ts",
+      "apps/bot/src/warcraftlogs-explore.ts",
+      "apps/bot/src/warcraftlogs-pull-compare.ts",
+      "apps/bot/src/warcraftlogs-compare.ts",
+      "apps/bot/src/warcraftlogs-reads.ts",
+      "apps/bot/src/warcraftlogs-names.ts",
+      "apps/bot/src/raid-cooldowns.ts",
+      "apps/bot/test/warcraftlogs-client.test.ts",
+      "apps/bot/test/live-pull-fixture.ts",
+      "apps/bot/test/live-pulls.test.ts",
+      "apps/bot/test/live-watch.test.ts",
+      "apps/bot/test/live-pull-tools.test.ts",
+      "apps/bot/test/live-pull-reads.test.ts",
+      "apps/bot/test/raid-cooldowns.test.ts",
+      "apps/agent/src",
+      "apps/agent/test",
+      "apps/bot/src/capabilities/live-pull.ts",
+      "apps/bot/src/capabilities/live-pull-results.ts",
+      "apps/bot/src/capabilities/chat-tool.ts",
+      "apps/bot/src/capabilities/warcraftlogs-query.ts",
+      "apps/bot/src/capabilities/log-kinds.ts",
+      "apps/bot/src/capabilities/warcraftlogs-sections.ts",
+      "apps/bot/test/warcraftlogs-capabilities.test.ts",
+      "apps/bot/test/effect/warcraftlogs-capabilities.effect.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.live-pull-analysis.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/live-pulls.test.ts",
+      "apps/bot/test/live-watch.test.ts",
+      "apps/bot/test/live-pull-tools.test.ts",
+      "apps/bot/test/live-pull-reads.test.ts",
+      "apps/bot/test/raid-cooldowns.test.ts",
+      "apps/bot/test/warcraftlogs.test.ts",
+      "apps/bot/test/warcraftlogs-client.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/changelog.test.ts",
+      "apps/bot/test/warcraftlogs-capabilities.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/warcraftlogs-capabilities.effect.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "numbered migrations create the complete D1 schema and approved raid tables",
+      "apps/bot/test/core/data.test.ts"
+    ],
+    [
+      "npm",
+      "run",
+      "build",
+      "--workspace",
+      "@tiger/agent"
+    ],
+    {
+      "argv": [
+        "node",
+        "--test",
+        "test/*.test.ts"
+      ],
+      "cwd": "apps/agent"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+import * as cp from "node:child_process";
+
+const script = "echo " + "hello";
+
+export const run = () => cp.execFileSync("/bin/bash", ["-c", script]);

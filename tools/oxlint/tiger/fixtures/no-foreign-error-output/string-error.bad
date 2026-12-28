@@ -1,0 +1,7 @@
+import * as Cause from "effect/Cause";
+
+export function logFailure(cause: Cause.Cause<Error>): void {
+  const error = Cause.squash(cause);
+
+  console.error(JSON.stringify({ event: "job", error: String(error) }));
+}

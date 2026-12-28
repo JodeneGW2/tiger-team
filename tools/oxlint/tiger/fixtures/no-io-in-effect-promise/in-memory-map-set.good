@@ -1,0 +1,9 @@
+import * as Effect from "effect/Effect";
+
+export function lookupCached(results: Map<string, string>, seen: Set<string>, key: string) {
+  return Effect.promise(async () => {
+    seen.delete(key);
+
+    return results.get(key) ?? null;
+  });
+}

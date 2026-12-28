@@ -1,0 +1,68 @@
+{
+  "family": "departed-members",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "A confirmed departure removes current boss duties from active reads and queues a durable boss message refresh even if releasing the event place fails.",
+    "When a member leaves, the bot invalidates the roster once even if a trigger writes member history.",
+    "The five-minute member check archives a member who is missing from the full Discord member list and keeps their records. A failed, malformed, empty, or non-advancing member list changes nothing and publishes no seen members. A DM failure never archives a member.",
+    "A confirmed guild departure cancels the member's open unreceipted personal reminders in the same D1 batch, finalizes open receipted reminders as sent without sending again, preserves request IDs, manual cancellation receipts, post_once_attempts, terminal rows, and other members' reminders, and keeps cancelled reminders closed across rejoin and rank restoration.",
+    "A member who left is off the active roster views, the next raid card, the signup and reserve counts, the absence count of the officer digest, and the next raids of guild facts. Held raids and past records keep their history.",
+    "The member check also takes a member who left off the upcoming raid events that they hold a place in, so the event card frees the place. A departure before the first raid record copy still frees the seat on the next check. A confirmed departure can free an occupied event place after the signup deadline even if the roster says out. A place that cannot be freed is tried again at the next check and is never counted meanwhile.",
+    "A queued Bounty Board invite or DM to a member who left is closed without a send. The invite record stays.",
+    "A DM that Discord refuses with 403 code 50007 or 50278, when the DM channel opens or when the message posts, is an unavailable DM: the job ends without a failure, uses the private fallback channel when there is one, and posts nothing public otherwise. A channel post that fails with the same code is still a failure."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/discord-rest.ts",
+      "apps/bot/src/member-sync.ts",
+      "apps/bot/src/stores/guild-sync-store.ts",
+      "apps/bot/src/events-domain.ts",
+      "apps/bot/src/events-store.ts",
+      "apps/bot/src/events-raid-record.ts",
+      "apps/bot/src/events-object.ts",
+      "apps/bot/src/raid-commands.ts",
+      "apps/bot/src/raid-jobs.ts",
+      "apps/bot/src/officer-digest.ts",
+      "apps/bot/src/discord-format.ts",
+      "apps/bot/src/agent-guild-facts.ts",
+      "apps/bot/test/member-sync.test.ts",
+      "apps/bot/test/direct-message.test.ts",
+      "apps/bot/test/bounty-board.test.ts",
+      "apps/bot/test/raid-jobs.test.ts",
+      "apps/bot/test/agent-guild-facts.test.ts",
+      "apps/bot/test/effect/agent-guild-facts.effect.test.ts",
+      "apps/bot/test/discord-format.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.departed-members.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/member-sync.test.ts",
+      "apps/bot/test/direct-message.test.ts",
+      "apps/bot/test/bounty-board.test.ts",
+      "apps/bot/test/raid-jobs.test.ts",
+      "apps/bot/test/agent-guild-facts.test.ts",
+      "apps/bot/test/officer-digest.test.ts",
+      "apps/bot/test/discord-format.test.ts",
+      "apps/bot/test/professions.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/agent-guild-facts.effect.test.ts"
+    ]
+  ]
+}

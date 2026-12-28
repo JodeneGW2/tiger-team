@@ -1,0 +1,20 @@
+---
+import EventsApp from "../components/EventsApp.astro";
+import { siteCssHref } from "@tiger/ui";
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Guild events · Tiger Team</title>
+    <link rel="preload" href="/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href={siteCssHref} />
+  </head>
+  <body>
+    <a class="skip" href="#events-main">Skip to events</a>
+    <EventsApp surface="activity" />
+    <script is:inline type="application/json" data-activity-config></script>
+    <script src="../scripts/events-activity.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,11 @@
+import * as Effect from "effect/Effect";
+
+declare function isTransient(code: string): boolean;
+
+export const check = Effect.fail({ cause: new Error("secret") }).pipe(
+  Effect.catch(error => Effect.sync(() => {
+    const cause = error.cause;
+
+    console[isTransient("timeout") ? "warn" : "error"]("Read failed", JSON.stringify({ error: cause instanceof Error ? cause.message : "unknown" }));
+  })),
+);

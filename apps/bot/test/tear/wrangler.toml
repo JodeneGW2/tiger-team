@@ -1,0 +1,16 @@
+name = "tiger-team-tear"
+main = "worker.ts"
+compatibility_date = "2026-10-14"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tear"
+database_id = "tear"
+
+[[durable_objects.bindings]]
+name = "EVENT"
+class_name = "SignupObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignupObject"]

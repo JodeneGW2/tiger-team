@@ -1,0 +1,26 @@
+---
+import { loadCopy, text } from '../lib/copy.ts';
+import { siteLinks } from '../lib/site-nav.ts';
+
+const copy = await loadCopy();
+
+const sections = siteLinks(copy, Astro.url.pathname);
+
+const more = [
+  { href: text(copy, 'facts.discord.url'), label: text(copy, 'facts.discord.link') },
+  { href: '/privacy', label: text(copy, 'footer.privacy') },
+  { href: '/terms', label: text(copy, 'footer.terms') },
+];
+---
+<footer class="foot">
+  <div class="foot-row">
+    <div>
+      <a class="wm" href="/" aria-label={text(copy, 'hero.headword')}></a>
+      <p>{text(copy, 'site.summary')}</p>
+    </div>
+    <nav class="foot-nav" aria-label={text(copy, 'footer.nav')}>
+      <ul>{sections.map(link => <li><a href={link.href} aria-current={link.current ? 'page' : undefined}>{link.label}</a></li>)}</ul>
+      <ul>{more.map(link => <li><a href={link.href}>{link.label}</a></li>)}</ul>
+    </nav>
+  </div>
+</footer>

@@ -1,0 +1,10 @@
+{
+  "family": "application-role-link",
+  "promises": [
+    "A site link /apply?role=<posting> shows that posting checked on question 1 and saves nothing until the applicant continues; a saved posting, a later screen and an unknown value are never changed by the link."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/src/application.ts", "apps/bot/test/application.test.ts"],
+    ["node", "--test", "--test-name-pattern=^a posting link", "apps/bot/test/application.test.ts"]
+  ]
+}

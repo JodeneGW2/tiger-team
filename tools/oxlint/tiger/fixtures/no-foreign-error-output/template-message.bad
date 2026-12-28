@@ -1,0 +1,7 @@
+declare function run(): void;
+
+try {
+  run();
+} catch (error) {
+  console.error(`Sync failed: ${error instanceof Error ? error.message : String(error)}`);
+}

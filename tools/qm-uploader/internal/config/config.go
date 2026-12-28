@@ -1,0 +1,246 @@
+// Package config keeps the uploader's settings, its small state file and its log
+// in the per-user config folder. Files are private to the user (mode 0600).
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+)
+
+// DefaultAPIBase is the Tiger Team site.
+const DefaultAPIBase = "https://tigerteam.gg"
+
+// Config is what the link step saves. The token is a secret: never print it.
+type Config struct {
+	Token       string `json:"token"`
+	Member      string `json:"member"`
+	InstallName string `json:"install_name"`
+	WoWPath     string `json:"wow_path"`
+	APIBase     string `json:"api_base,omitempty"`
+}
+
+// InstallerConfig is what the raider installer saves after the first install, in installer.json.
+// Keep the update key private. It permits raider updates, craft sync, and revocation.
+type InstallerConfig struct {
+	UpdateKey   string `json:"update_key"`
+	InstallName string `json:"install_name,omitempty"`
+	// WoWPath is the folder of --wow at the first install, so that the shortcut finds the same client.
+	WoWPath string `json:"wow_path,omitempty"`
+}
+
+// State is what the uploader learns while it runs. It holds no secret.
+type State struct {
+	Acked          map[string]int64 `json:"acked"`
+	LastSync       time.Time        `json:"last_sync,omitempty"`
+	LastSyncEvents int              `json:"last_sync_events"`
+	LastError      string           `json:"last_error,omitempty"`
+	LastErrorAt    time.Time        `json:"last_error_at,omitempty"`
+	LatestAddon    string           `json:"latest_addon,omitempty"`
+	LatestUploader string           `json:"latest_uploader,omitempty"`
+}
+
+// Dir is the config folder, such as ~/.config/TigerQuartermaster.
+func Dir() (string, error) {
+	base, err := os.UserConfigDir()
+
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(base, "TigerQuartermaster"), nil
+}
+
+// Store reads and writes the files of one config folder.
+type Store struct {
+	Dir string
+	mu  sync.Mutex
+}
+
+// Open makes the folder (mode 0700) when it is missing.
+func Open(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+
+	return &Store{Dir: dir}, nil
+}
+
+// ErrNotLinked means that no config file exists yet.
+var ErrNotLinked = errors.New("not linked yet")
+
+func (s *Store) path(name string) string { return filepath.Join(s.Dir, name) }
+
+// LoadConfig reads the config. It returns ErrNotLinked when there is none or no token.
+func (s *Store) LoadConfig() (Config, error) {
+	var c Config
+
+	data, err := os.ReadFile(s.path("config.json"))
+
+	if errors.Is(err, os.ErrNotExist) {
+		return c, ErrNotLinked
+	}
+
+	if err != nil {
+		return c, err
+	}
+
+	if err := json.Unmarshal(data, &c); err != nil {
+		return Config{}, fmt.Errorf("config.json is damaged: %w", err)
+	}
+
+	if c.Token == "" {
+		return c, ErrNotLinked
+	}
+
+	return c, nil
+}
+
+// SaveConfig writes the config with mode 0600.
+func (s *Store) SaveConfig(c Config) error {
+	return s.writeJSON("config.json", c)
+}
+
+// ErrNoKey means that the installer has no saved update key.
+var ErrNoKey = errors.New("no update key saved")
+
+// LoadInstaller reads installer.json. It returns ErrNoKey when there is none or no key.
+func (s *Store) LoadInstaller() (InstallerConfig, error) {
+	var c InstallerConfig
+
+	data, err := os.ReadFile(s.path("installer.json"))
+
+	if errors.Is(err, os.ErrNotExist) {
+		return c, ErrNoKey
+	}
+
+	if err != nil {
+		return c, err
+	}
+
+	if err := json.Unmarshal(data, &c); err != nil {
+		return InstallerConfig{}, fmt.Errorf("installer.json is damaged: %w", err)
+	}
+
+	if c.UpdateKey == "" {
+		return c, ErrNoKey
+	}
+
+	return c, nil
+}
+
+// SaveInstaller writes installer.json with mode 0600 and makes the folder (mode 0700) when it is missing.
+func (s *Store) SaveInstaller(c InstallerConfig) error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+
+	return s.writeJSON("installer.json", c)
+}
+
+// DeleteInstaller removes installer.json. It is not an error when the file is missing.
+func (s *Store) DeleteInstaller() error {
+	return s.remove("installer.json")
+}
+
+func (s *Store) remove(name string) error {
+	err := os.Remove(s.path(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) readJSON(name string, dest any) error {
+	data, err := os.ReadFile(s.path(name))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, dest)
+}
+
+// LoadState reads the state. A missing or damaged file gives an empty state.
+func (s *Store) LoadState() State {
+	st := State{Acked: map[string]int64{}}
+
+	if data, err := os.ReadFile(s.path("state.json")); err == nil {
+		_ = json.Unmarshal(data, &st)
+	}
+
+	if st.Acked == nil {
+		st.Acked = map[string]int64{}
+	}
+
+	return st
+}
+
+// UpdateState reads the state, lets fn change it, and writes it back.
+func (s *Store) UpdateState(fn func(*State)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	st := s.LoadState()
+	fn(&st)
+
+	return s.writeJSON("state.json", st)
+}
+
+func (s *Store) writeJSON(name string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+
+	if err != nil {
+		return err
+	}
+
+	return WriteFileAtomic(s.path(name), data, 0o600)
+}
+
+// WriteFileAtomic writes to a temporary file in the same folder, then renames it over the target.
+func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+
+	if err != nil {
+		return err
+	}
+
+	name := tmp.Name()
+	ok := false
+
+	defer func() {
+		if !ok {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+		}
+	}()
+
+	if runtime.GOOS != "windows" {
+		if err := tmp.Chmod(mode); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+
+	ok = true
+
+	return nil
+}

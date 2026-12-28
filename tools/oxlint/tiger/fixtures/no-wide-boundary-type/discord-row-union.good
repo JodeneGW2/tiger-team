@@ -1,0 +1,15 @@
+export interface ButtonRow {
+  readonly type: 1;
+  readonly components: readonly { readonly type: 2; readonly label: string }[];
+}
+
+export interface SelectRow {
+  readonly type: 1;
+  readonly components: readonly { readonly type: 3; readonly custom_id: string }[];
+}
+
+export type ActionRow = ButtonRow | SelectRow;
+
+export function reply(rows: readonly ActionRow[]): number {
+  return rows.length;
+}

@@ -1,0 +1,63 @@
+{
+  "family": "admin-failure-history",
+  "promises": [
+    "If an officer loses that rank during a run, all six Discord read tools refuse the next request before contacting Discord.",
+    "All six Discord read tools return the officer refusal unchanged. Only malformed tool arguments receive an argument refusal. A malformed Discord response reaches the caller as a provider error.",
+    "Recent admin history explains an existing saved GM-only Officer refusal without raw error text, tool arguments, or transcripts.",
+    "History groups steps by request and sorts them by step number. A failure identifies the first step that did not finish, up to step 10.",
+    "Only a receipt with the JSON boolean false in ok can report a failure. A numeric zero does not count.",
+    "Earlier successful steps remain separate from a later refusal. Unknown, malformed, oversized, uncertain, and mismatched receipts do not produce a known reason.",
+    "New failure details require a readable guild channel or a DM owned by the same requester. Officer checks remain, output is bounded, and history reads write nothing.",
+    "read_channel_messages and recent_admin_changes derive required fields, limits, and defaults directly from their input schemas. list_roles and find_discord_member prefer exact role IDs before name or rank-key matching, and find_discord_member role scans return incomplete and nextAfter for cursor continuation while refusing stalled member cursors."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/agent-discord.ts",
+      "apps/bot/src/capabilities/discord-member-pagination.ts",
+      "apps/bot/src/capabilities/discord-reads.ts",
+      "apps/bot/src/agent-skills-data.ts",
+      "apps/bot/test/admin-failure-history.test.ts",
+      "apps/bot/test/discord-read-capabilities.test.ts",
+      "apps/bot/test/discord-read-failures.test.ts",
+      "apps/bot/test/effect/discord-read-capabilities.effect.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.admin-failure-history.json"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern=checks current officer status",
+      "apps/bot/test/agent-tools-api.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/admin-failure-history.test.ts",
+      "apps/bot/test/discord-read-capabilities.test.ts",
+      "apps/bot/test/discord-read-failures.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/discord-read-capabilities.effect.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern=^the generated skill data is the Markdown files$",
+      "apps/bot/test/agent-skills.test.ts"
+    ]
+  ]
+}

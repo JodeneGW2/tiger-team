@@ -1,0 +1,3 @@
+import { defineContract } from "@tiger/capability/contract";
+
+export const wrongName = defineContract("search_raid", {});

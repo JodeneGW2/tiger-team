@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Repo } from "./repo.ts";
+import { affectedTests, byWorkspace, changedPaths, needsAgentTypes, runnerOf } from "./test-affected.ts";
+
+const CORE_PACKAGE = JSON.stringify({
+  name: "@tiger/core",
+  exports: { "./discord": "./src/discord/index.ts", "./lifecycle/*": "./src/lifecycle/*.ts", "./raid-schedule": "./src/raid-schedule.ts" },
+});
+
+function repoWith(extra: Record<string, string>): Repo {
+  const text = new Map(Object.entries({ "packages/core/package.json": CORE_PACKAGE, ...extra }));
+
+  return { files: [...text.keys()], text };
+}
+
+test("a test that imports a changed file is selected", () => {
+  const repo = repoWith({
+    "apps/bot/src/rank.ts": "export const rank = 1;\n",
+    "apps/bot/test/rank.test.ts": 'import { rank } from "../src/rank.ts";\n',
+    "apps/bot/test/other.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/rank.ts"]), ["apps/bot/test/rank.test.ts"]);
+});
+
+test("a test that reaches a changed file through other imports is selected", () => {
+  const repo = repoWith({
+    "apps/bot/src/rank.ts": "export const rank = 1;\n",
+    "apps/bot/src/roster.ts": 'import { rank } from "./rank.ts";\n',
+    "apps/bot/test/run-effect.ts": 'import "../src/roster.ts";\n',
+    "apps/bot/test/core/roster.test.ts": 'import "../run-effect.ts";\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/rank.ts"]), ["apps/bot/test/core/roster.test.ts"]);
+});
+
+test("workspace imports map through the package exports", () => {
+  const repo = repoWith({
+    "packages/core/src/raid-schedule.ts": "export {};\n",
+    "packages/core/src/lifecycle/job.ts": "export {};\n",
+    "apps/bot/test/schedule.test.ts": 'import "@tiger/core/raid-schedule";\n',
+    "apps/bot/test/job.test.ts": 'import "@tiger/core/lifecycle/job";\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["packages/core/src/raid-schedule.ts"]), ["apps/bot/test/schedule.test.ts"]);
+  assert.deepEqual(affectedTests(repo, ["packages/core/src/lifecycle/job.ts"]), ["apps/bot/test/job.test.ts"]);
+});
+
+test("a changed test runs even when nothing imports it", () => {
+  const repo = repoWith({ "apps/bot/test/alone.test.ts": "export {};\n" });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/test/alone.test.ts"]), ["apps/bot/test/alone.test.ts"]);
+});
+
+test("a deleted file still selects the tests that import it", () => {
+  const repo = repoWith({ "apps/bot/test/gone.test.ts": 'import "../src/gone.ts";\n' });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/gone.ts"]), ["apps/bot/test/gone.test.ts"]);
+});
+
+test("a deleted file that is not source still selects the tests that read it", () => {
+  const repo = repoWith({ "apps/bot/test/link-reader.test.ts": 'readFileSync("../../../docs/guide.md");\n' });
+
+  assert.deepEqual(affectedTests(repo, ["docs/guide.md"]), ["apps/bot/test/link-reader.test.ts"]);
+});
+
+test("a deleted file inside a directory that a test reads still selects the test", () => {
+  const repo = repoWith({ "apps/bot/test/core/data.test.ts": 'new URL("../../../../packages/core/migrations/", import.meta.url);\n' });
+
+  assert.deepEqual(affectedTests(repo, ["packages/core/migrations/002_gone.sql"]), ["apps/bot/test/core/data.test.ts"]);
+});
+
+test("a rename counts as a change to both the old and the new path", () => {
+  const summary = [
+    "M apps/bot/src/a.ts",
+    "R {packages/core/test => apps/bot/test/core}/addon-claims.test.ts",
+    "R apps/bot/src/{old.ts => new.ts}",
+    "R {docs/a.md => docs/b/a.md}",
+    "R src/{ => sub}/f.ts",
+    "D docs/gone.md",
+    "",
+  ].join("\n");
+
+  assert.deepEqual(changedPaths(summary), [
+    "apps/bot/src/a.ts",
+    "packages/core/test/addon-claims.test.ts",
+    "apps/bot/test/core/addon-claims.test.ts",
+    "apps/bot/src/old.ts",
+    "apps/bot/src/new.ts",
+    "docs/a.md",
+    "docs/b/a.md",
+    "src/f.ts",
+    "src/sub/f.ts",
+    "docs/gone.md",
+  ]);
+});
+
+test("a test that reads a directory depends on every file in it", () => {
+  const repo = repoWith({
+    "packages/core/migrations/001_a.sql": "select 1;\n",
+    "apps/bot/test/core/data.test.ts": 'new URL("../../../../packages/core/migrations/", import.meta.url);\n',
+    "apps/bot/test/core/other.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["packages/core/migrations/001_a.sql"]), ["apps/bot/test/core/data.test.ts"]);
+});
+
+test("the architecture fence scans the repository root, so any change selects it", () => {
+  const repo = repoWith({
+    "apps/bot/src/any.ts": "export {};\n",
+    "apps/bot/test/architecture-fence.test.ts": 'new URL("../../../", import.meta.url);\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/any.ts"]), ["apps/bot/test/architecture-fence.test.ts"]);
+});
+
+test("a test that only uses the repository root as a base path is not selected by every change", () => {
+  const repo = repoWith({
+    "apps/bot/src/any.ts": "export {};\n",
+    "apps/bot/test/runner.test.ts": 'const root = new URL("../../../", import.meta.url);\nconst same = ".";\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/any.ts"]), []);
+});
+
+test("a path in a source file that is not a test creates no dependency", () => {
+  const repo = repoWith({
+    "apps/bot/src/rank.ts": "export {};\n",
+    "tools/architecture/rules.ts": 'export const LISTED = "apps/bot/src/rank.ts";\n',
+    "apps/bot/test/fence.test.ts": 'import "../../../tools/architecture/rules.ts";\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/rank.ts"]), []);
+});
+
+test("a change to the tool catalog runs every test that pins the catalog", () => {
+  const repo = repoWith({
+    "apps/bot/src/capabilities/away.ts": "export {};\n",
+    "apps/bot/test/pin.test.ts": "const MEMBER_TOOLS_HASH = 'x';\n",
+    "apps/bot/test/other.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/capabilities/away.ts"]), ["apps/bot/test/pin.test.ts"]);
+  assert.deepEqual(affectedTests(repo, ["apps/bot/skills/loot.md"]), ["apps/bot/test/pin.test.ts"]);
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/other.ts"]), []);
+});
+
+test("a change in the agent worker runs the whole agent suite", () => {
+  const repo = repoWith({
+    "apps/agent/src/worker.ts": "export {};\n",
+    "apps/agent/test/bot-run.test.ts": "export {};\n",
+    "apps/agent/test/worker.test.ts": "export {};\n",
+    "apps/bot/test/other.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/agent/src/worker.ts"]), ["apps/agent/test/bot-run.test.ts", "apps/agent/test/worker.test.ts"]);
+  assert.deepEqual(affectedTests(repo, ["apps/agent/test/worker.test.ts"]), ["apps/agent/test/worker.test.ts"]);
+});
+
+test("a change that reaches the agent worker runs the whole agent suite", () => {
+  const repo = repoWith({
+    "packages/core/src/raid-schedule.ts": "export {};\n",
+    "apps/agent/src/worker.ts": 'import "@tiger/core/raid-schedule";\n',
+    "apps/agent/test/bot-run.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["packages/core/src/raid-schedule.ts"]), ["apps/agent/test/bot-run.test.ts"]);
+});
+
+test("a change anywhere in the site runs every site library test", () => {
+  const repo = repoWith({
+    "apps/site/src/pages/index.astro": "<html></html>\n",
+    "apps/site/src/lib/copy.ts": "export {};\n",
+    "apps/site/src/lib/live-roster.test.ts": "export {};\n",
+    "apps/site/src/lib/other.test.ts": "export {};\n",
+    "apps/bot/test/other.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/site/src/pages/index.astro"]), ["apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/other.test.ts"]);
+  assert.deepEqual(affectedTests(repo, ["apps/site/src/lib/other.test.ts"]), ["apps/site/src/lib/other.test.ts"]);
+});
+
+test("a change to a package manifest runs every test that imports the package", () => {
+  const repo = repoWith({
+    "apps/bot/test/schedule.test.ts": 'import "@tiger/core/raid-schedule";\n',
+    "apps/bot/test/plain.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["packages/core/package.json"]), ["apps/bot/test/schedule.test.ts"]);
+});
+
+test("a change that a Tear system test imports selects it", () => {
+  const repo = repoWith({
+    "apps/bot/src/loot.ts": "export {};\n",
+    "apps/bot/test/tear/loot-board.system.ts": 'import "../../src/loot.ts";\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/loot.ts"]), ["apps/bot/test/tear/loot-board.system.ts"]);
+  assert.deepEqual(affectedTests(repo, ["apps/bot/test/tear/loot-board.system.ts"]), ["apps/bot/test/tear/loot-board.system.ts"]);
+});
+
+test("a change to the Tear worker, its config or its imports selects every Tear system test", () => {
+  const repo = repoWith({
+    "apps/bot/src/signup.ts": "export {};\n",
+    "apps/bot/test/tear/worker.ts": 'import "../../src/signup.ts";\n',
+    "apps/bot/test/tear/wrangler.toml": 'main = "worker.ts"\n',
+    "apps/bot/test/tear/a.system.ts": "export {};\n",
+    "apps/bot/test/tear/b.system.ts": "export {};\n",
+  });
+
+  const both = ["apps/bot/test/tear/a.system.ts", "apps/bot/test/tear/b.system.ts"];
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/src/signup.ts"]), both);
+  assert.deepEqual(affectedTests(repo, ["apps/bot/test/tear/worker.ts"]), both);
+  assert.deepEqual(affectedTests(repo, ["apps/bot/test/tear/wrangler.toml"]), both);
+  assert.deepEqual(affectedTests(repo, ["apps/bot/test/tear/a.system.ts"]), ["apps/bot/test/tear/a.system.ts"]);
+});
+
+test("agent and site tests run in their own workspace with relative paths", () => {
+  const groups = byWorkspace(["apps/bot/test/a.test.ts", "apps/agent/test/b.test.ts", "apps/agent/test/c.test.ts", "apps/site/src/lib/d.test.ts"]);
+
+  assert.deepEqual([...groups], [
+    ["", ["apps/bot/test/a.test.ts"]],
+    ["apps/agent", ["test/b.test.ts", "test/c.test.ts"]],
+    ["apps/site", ["src/lib/d.test.ts"]],
+  ]);
+});
+
+test("a lockfile change runs every test", () => {
+  const repo = repoWith({
+    "apps/bot/test/a.test.ts": "export {};\n",
+    "apps/bot/test/effect/b.effect.test.ts": "export {};\n",
+  });
+
+  assert.deepEqual(affectedTests(repo, ["package-lock.json"]), ["apps/bot/test/a.test.ts", "apps/bot/test/effect/b.effect.test.ts"]);
+  assert.deepEqual(affectedTests(repo, ["tools/vitest.effect.config.ts"]), ["apps/bot/test/a.test.ts", "apps/bot/test/effect/b.effect.test.ts"]);
+});
+
+test("each test file goes to the runner that CI uses", () => {
+  assert.equal(runnerOf("apps/bot/test/a.test.ts"), "node");
+  assert.equal(runnerOf("apps/bot/test/core/a.test.ts"), "node");
+  assert.equal(runnerOf("packages/ui/test/a.test.ts"), "node");
+  assert.equal(runnerOf("apps/site/src/lib/a.test.ts"), "node");
+  assert.equal(runnerOf("apps/bot/test/tear/a.system.ts"), "tear");
+  assert.equal(runnerOf("apps/bot/test/tear/worker.ts"), null);
+  assert.equal(runnerOf("apps/bot/test/effect/a.effect.test.ts"), "vitest");
+  assert.equal(runnerOf("packages/core/test/effect/a.effect.test.ts"), "vitest");
+  assert.equal(runnerOf("apps/bot/test/core/sim/a.test.ts"), null);
+  assert.equal(runnerOf("apps/bot/test/helper.ts"), null);
+});
+
+test("a test that starts Node from the repository root with a root-relative import is selected", () => {
+  const repo = repoWith({
+    "apps/bot/test/offline-imports.ts": "export {};\n",
+    "apps/bot/test/sandbox.test.ts": 'const SANDBOX = ["--import", "./apps/bot/test/offline-imports.ts"];\n',
+  });
+
+  assert.deepEqual(affectedTests(repo, ["apps/bot/test/offline-imports.ts"]), ["apps/bot/test/sandbox.test.ts"]);
+});
+
+test("the agent Worker types are generated only for the infra contract test", () => {
+  assert.equal(needsAgentTypes(["apps/bot/test/other.test.ts", "apps/bot/test/infra-contract.test.ts"]), true);
+  assert.equal(needsAgentTypes(["apps/bot/test/other.test.ts"]), false);
+});

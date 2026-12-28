@@ -1,0 +1,9 @@
+import * as Effect from "effect/Effect";
+
+interface Bucket {
+  put(key: string, value: string): Promise<void>;
+}
+
+export function writeObject(bucket: Bucket, key: string, value: string) {
+  return Effect.promise(() => bucket.put(key, value));
+}

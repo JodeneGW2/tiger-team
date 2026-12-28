@@ -1,0 +1,8 @@
+import * as Effect from "effect/Effect";
+
+export function loadModule() {
+  return Effect.tryPromise({
+    try: () => import("./worker.ts"),
+    catch: (cause) => new Error("import_failed", { cause }),
+  });
+}

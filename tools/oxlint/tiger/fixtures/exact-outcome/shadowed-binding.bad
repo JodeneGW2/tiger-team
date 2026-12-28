@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+
+test("first", () => {
+  const result = Effect.runSyncExit(Effect.fail("a"));
+
+  assert.ok(Exit.isFailure(result));
+  assert.equal(Cause.squash(result.cause), "a");
+});
+
+test("second", () => {
+  const result = Effect.runSyncExit(Effect.fail("b"));
+
+  assert.ok(Exit.isFailure(result));
+});

@@ -1,0 +1,5 @@
+export const queries = [
+  "SELECT state FROM bot_requests WHERE message_id = ?",
+  "SELECT status FROM applications WHERE id = ?",
+  "SELECT status FROM bot_effects WHERE effect_key = ?",
+];

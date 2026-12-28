@@ -1,0 +1,46 @@
+{
+  "tests": [
+    {
+      "cwd": "..",
+      "files": ["test/client.test.lua"],
+      "test": ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster", "--coherence"]
+    },
+    {
+      "cwd": "..",
+      "files": ["test/syncbus.test.lua"],
+      "test": ["sh", "tools/coherence/lua-test.sh", "addon/test/syncbus.test.lua"]
+    },
+    {
+      "cwd": "..",
+      "files": ["test/qa-live.test.lua"],
+      "test": "lua addon/test/{filter}.test.lua",
+      "testMatch": "(^|\\n)PASS shared QA frames on first and later repeats: 2, 2(\\r?\\n|$)"
+    },
+    {
+      "cwd": "..",
+      "files": ["test/ledger.test.lua"],
+      "test": ["sh", "tools/coherence/lua-test.sh", "addon/test/ledger.test.lua"]
+    },
+    {
+      "cwd": "..",
+      "files": ["test/strategy.test.lua"],
+      "test": ["sh", "tools/coherence/lua-test.sh", "addon/test/strategy.test.lua"]
+    },
+    {
+      "cwd": "..",
+      "files": ["test/qa/perf.lua"],
+      "test": "lua addon/test/qa/run.lua --perf-only --perf-runs 1 --scenario {filter}",
+      "testMatch": "(^|\\n)(?:PASS|ADVISORY) perf [a-z0-9_]+ +ops=[1-9][0-9]* .*\\r?\\n(?:  ADVISORY [^\\n]+\\n)*PASS qa "
+    },
+    {
+      "cwd": "..",
+      "files": ["test/raidtools.test.lua"],
+      "test": ["sh", "tools/coherence/lua-test.sh", "addon/test/raidtools.test.lua"]
+    },
+    {
+      "cwd": "..",
+      "files": ["test/store.test.lua"],
+      "test": ["sh", "tools/coherence/lua-test.sh", "addon/test/store.test.lua"]
+    }
+  ]
+}

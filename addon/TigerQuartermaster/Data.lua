@@ -1,0 +1,4 @@
+-- Placeholder Data.lua.
+-- The officer uploader replaces this file with schema 3 TigerQuartermasterData before each raid.
+-- Raiders keep this file empty so the addon runs in raider mode and writes no outbox events.
+-- A loot master without Data.lua sees "Not synced yet" while the addon still records raid events.

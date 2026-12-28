@@ -1,0 +1,5 @@
+import * as Effect from "effect/Effect";
+
+export function run(work: Effect.Effect<void, Error>) {
+  return work.pipe(Effect.catch((_error) => Effect.void));
+}

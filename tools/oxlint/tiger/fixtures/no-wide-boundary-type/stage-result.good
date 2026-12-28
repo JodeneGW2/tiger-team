@@ -1,0 +1,7 @@
+export type StageValue = string | number | null;
+export type StageRow = Readonly<Record<string, StageValue | Uint8Array>>;
+
+export interface StageDatabase<Statement extends object = { bind(...values: readonly StageValue[]): object }> {
+  prepare(sql: string): { bind(...values: readonly StageValue[]): Statement };
+  batch(statements: readonly Statement[]): Promise<readonly { readonly results?: readonly StageRow[] }[]>;
+}

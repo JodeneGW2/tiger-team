@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+export function run(work: Effect.Effect<string, { readonly status: number }>) {
+  return work.pipe(
+    Effect.catch((error) => (error.status === 404 ? Effect.succeed(null) : Effect.fail(error))),
+  );
+}

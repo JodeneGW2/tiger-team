@@ -1,0 +1,110 @@
+-- Keep raw game reads in ClientAdapter. Test both api.Name and api["Name"].
+local root = assert(arg[1])
+local restricted = {}
+for name in ([[
+    UnitGUID UnitName UnitFullName GetNumGroupMembers GetRaidRosterInfo GetMasterLootCandidate
+    GetItemInfo GetNumLootItems GetLootSourceInfo GetLootSlotInfo GetLootSlotLink GetLootMethod
+    GetSpellName GetSpellInfo GetSpellCooldown GetSpellTexture UnitCastingInfo UnitChannelInfo
+    UnitBuff UnitDebuff GetAuraDataByIndex UnitHealth UnitHealthMax UnitPower UnitPowerMax
+    UnitAffectingCombat UnitClass UnitClassification UnitExists UnitGroupRolesAssigned
+    UnitInRange UnitIsDeadOrGhost UnitIsGroupLeader UnitIsConnected UnitResistance GetReadyCheckStatus
+]]):gmatch("%S+") do
+    restricted[name] = true
+end
+
+local function raw_read(line)
+    -- A capability check does not call the API or take a copy of it.
+    line = line:gsub("type%([%w_%.]+%.(%w+)%)", "")
+    for name in line:gmatch("[%a_][%w_]*") do
+        if restricted[name] then return name end
+    end
+end
+
+assert(raw_read("local guid = api.UnitGUID(unit)") == "UnitGUID")
+assert(raw_read("local status = api.GetReadyCheckStatus(unit)") == "GetReadyCheckStatus")
+assert(raw_read('pcall(api["GetLootSourceInfo"], slot)') == "GetLootSourceInfo")
+assert(raw_read("local fn = api.C_Spell.GetSpellCooldown") == "GetSpellCooldown")
+assert(not raw_read("type(api.C_Spell.GetSpellCooldown)"))
+
+for entry in io.lines(root .. "/TigerQuartermaster.toc") do
+    local file = entry:gsub("\\", "/"):match("^%s*([%w_/%-.]+%.lua)%s*$")
+    if file and not file:match("^Libs/") and file ~= "ClientAdapter.lua" then
+        local number = 0
+        for line in io.lines(root .. "/" .. file) do
+            number = number + 1
+            if not line:match("^%s*%-%-") then
+                local name = raw_read(line)
+                if name then error(file .. ":" .. number .. ": read " .. name .. " through ClientAdapter") end
+            end
+        end
+    end
+end
+
+-- Synthetic values have the right Lua type. Type checks alone must not let them through.
+local client = dofile(root .. "/ClientAdapter.lua")
+local api = {
+    IsInGuild = function() return true end,
+    GetGuildInfo = function() return "Tiger Team" end,
+    issecretvalue = function(v) return v == "Hidden" end,
+    canaccessvalue = function(v) return v ~= 17 end,
+    IsInRaid = function() return true end,
+    GetNumGroupMembers = function() return 1 end,
+    GetRaidRosterInfo = function() return "Hidden", 2 end,
+    UnitName = function() return "Hidden" end,
+    GetMasterLootCandidate = function() return "Hidden" end,
+    GetNumLootItems = function() return 17 end,
+    GetLootSlotInfo = function() return nil, "Ring" end,
+    C_Spell = {
+        GetSpellName = function() return "Hidden" end,
+        GetSpellInfo = function() return {spellID = 17} end,
+        GetSpellTexture = function() return 17 end,
+        GetSpellCooldown = function() return {startTime = 1, duration = 17} end,
+    },
+}
+assert(client.player_name(api) == "")
+assert(not client.can_view_groups(api))
+local _, members = client.read_roster(api)
+assert(#members == 0)
+api.UnitName = function() return "Lead" end
+api.GetNumGroupMembers = function() return 2 end
+api.GetRaidRosterInfo = function(index)
+    if index == 1 then return "Lead", 2, 1, nil, nil, nil, nil, true end
+    return "Hidden", 0, 1, nil, nil, nil, nil, true, false, nil, true
+end
+local _, visible, info = client.read_roster(api)
+assert(#visible == 1 and visible[1].name == "Lead")
+assert(not info.active_lm, "a hidden loot master must not transfer authority to the raid leader")
+api.GetRaidRosterInfo = function() return "Lead", 17 end
+assert(not client.can_view_groups(api))
+assert(not client.read_master_loot_candidates(api, 1))
+assert(not client.find_master_loot_candidate(api, 1, "Hidden"))
+local _, items = client.read_loot_items(api, 1, "scope")
+assert(#items == 0)
+assert(not client.spell_name(api, 1))
+assert(not client.known_spell(api, "Heal"))
+assert(not client.spell_icon(api, 1))
+assert(not client.spell_cooldown_left(api, 1))
+local fallback_calls = 0
+api.GetMasterLootCandidate = function(slot, index)
+    if index then return index == 1 and "Hidden" or nil end
+    fallback_calls = fallback_calls + 1
+    if slot == 2 then return "Lead" end
+end
+assert(not client.find_master_loot_candidate(api, 5, "Lead"), "hidden candidates must block fallback")
+assert(not client.read_master_loot_candidates(api, 5))
+assert(fallback_calls == 0)
+api.GetMasterLootCandidate = function(index, second)
+    if not second and index == 2 then return "Lead" end
+end
+assert(client.find_master_loot_candidate(api, 5, "Lead") == 2)
+assert(client.read_master_loot_candidates(api, 5)[1] == "Lead")
+
+api.C_TradeSkillUI = {GetRecipeSchematic = function()
+    return {reagentSlotSchematics = {{quantityRequired = 1, reagents = {{itemID = 42}}}}}
+end}
+api.GetItemInfo = function() return "Cloth", nil, 17 end
+local reagent = client.get_recipe_reagents(api, 1)[1]
+assert(reagent.name == "Cloth" and reagent.quality == nil, "hidden reagent quality")
+assert(client.item_basics(api, 42).quality == nil)
+assert(client.read_item_usability_info(api, 42).quality == nil)
+print("Restricted game API checks passed")

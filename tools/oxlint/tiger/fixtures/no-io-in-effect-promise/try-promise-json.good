@@ -1,0 +1,8 @@
+import * as Effect from "effect/Effect";
+
+export function readBody(response: Response) {
+  return Effect.tryPromise({
+    try: () => response.json(),
+    catch: (cause) => new Error("json_failed", { cause }),
+  });
+}

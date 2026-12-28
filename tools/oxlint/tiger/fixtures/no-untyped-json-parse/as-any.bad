@@ -1,0 +1,3 @@
+export function readAny(raw: string) {
+  return JSON.parse(raw) as any;
+}

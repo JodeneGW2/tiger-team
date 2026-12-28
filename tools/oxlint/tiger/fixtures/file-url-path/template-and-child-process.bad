@@ -1,0 +1,8 @@
+import { execFileSync as runFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+const ROOT = new URL("../src/", import.meta.url).pathname;
+const script = new URL("../scripts/run.ts", import.meta.url).pathname;
+
+export const a = readFileSync(`${ROOT}index.ts`, "utf8");
+export const b = runFile(process.execPath, [script]);

@@ -1,0 +1,3 @@
+import { hasPostMarker } from "@tiger/core/discord";
+
+export const isPosted = (message: { id: string }, marker: string) => hasPostMarker(message, marker);

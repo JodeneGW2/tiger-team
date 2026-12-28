@@ -1,0 +1,10 @@
+import * as Schema from "effect/Schema";
+
+const PayloadSchema = Schema.Struct({ id: Schema.String });
+const decodePayload = Schema.decodeUnknownSync(PayloadSchema);
+
+export function readPayload(raw: string) {
+  const parsed: unknown = JSON.parse(raw);
+
+  return decodePayload(parsed);
+}

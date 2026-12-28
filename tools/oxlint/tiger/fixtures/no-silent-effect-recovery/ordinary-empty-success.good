@@ -1,0 +1,5 @@
+import * as Effect from "effect/Effect";
+
+export function run(empty: boolean) {
+  return empty ? Effect.succeed([]) : Effect.void;
+}

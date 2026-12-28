@@ -1,0 +1,7 @@
+declare function run(): void;
+
+try {
+  run();
+} catch (error) {
+  console.error(JSON.stringify({ event: "sync", error: error instanceof Error ? error.message : "unknown" }));
+}

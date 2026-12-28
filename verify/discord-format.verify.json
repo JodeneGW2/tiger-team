@@ -1,0 +1,16 @@
+{
+  "family": "discord-format",
+  "scope": "Offline checks of the text sent to Discord.",
+  "promises": [
+    "When a reply spans Discord messages, the splitter closes and reopens code blocks with the same language and keeps indentation.",
+    "The officer digest counts the same stalled jobs as the health check and excludes settlements that are still waiting.",
+    "Simple questions get plain answers. The bot can choose a card on any topic. The text gives the takeaway and the card carries the list or comparison. Code, macros and mentions keep their meaning.",
+    "The officer digest posts only in the 9:00 Central hour and only when something is in To do or Jobs. It holds To do, Jobs and the next raid, never a character name, and each field fits Discord.",
+    "The funnel report posts weekly with the counts of the last seven days and since launch. It leaves out empty decision rows and empty sections.",
+    "Long lists of held uploads and saved facts leave room for the instructions. Each visible source link and uploader row is complete.",
+    "Loot standings show the member's place before the full list. The board keeps every rank across pages."
+  ],
+  "checks": [
+    ["node", "--test", "apps/bot/test/discord-format.test.ts", "apps/bot/test/officer-digest.test.ts", "apps/bot/test/funnel-report.test.ts", "apps/bot/test/addon-api.test.ts", "apps/bot/test/loot-transparency.test.ts"]
+  ]
+}

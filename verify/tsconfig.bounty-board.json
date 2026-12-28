@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.json",
+  "include": [
+    "../apps/bot/src/bounty-board.ts",
+    "../apps/bot/test/bounty-board.test.ts",
+    "../apps/bot/src/cloudflare-workflows.d.ts"
+  ]
+}

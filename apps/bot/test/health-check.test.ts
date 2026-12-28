@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as Effect from "effect/Effect";
+import { JobsStore } from "../src/stores/jobs-store.ts";
+import { processAddonSettlementJob } from "../src/addon-api.ts";
+import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
+import { HEALTH_MESSAGES, runHealthCheck } from "../src/health-check.ts";
+import { run } from "./run-effect.ts";
+
+test("each pipeline problem is one console.error with a fixed message, and a healthy pipeline logs nothing", async (t) => {
+  const { database, d1 } = openMigratedDatabase();
+  const errors: string[] = [];
+
+  t.mock.method(console, "error", (message: string) => {
+    errors.push(message);
+  });
+
+  const now = "2026-10-01T12:00:00.000Z";
+  await run({ DB: d1 }, runHealthCheck(now));
+  assert.deepEqual(errors, [], "an empty pipeline is healthy");
+
+  const insertApplication = database.prepare(`
+    INSERT INTO applications (id, discord_user_id, discord_username, answers, followup, followup_source, posting_version, status, created_at, card_id, summary)
+    VALUES (?, ?, 'Applicant', '{}', 'Follow-up?', 'fallback', 'test', ?, ?, ?, ?)
+  `);
+
+  insertApplication.run(1, "500000000000000001", "open", "2026-10-01T11:40:00.000Z", null, null);
+  insertApplication.run(2, "500000000000000002", "open", "2026-10-01T11:00:00.000Z", "700000000000000002", "{}");
+  insertApplication.run(3, "500000000000000003", "open", "2026-10-01T11:58:00.000Z", null, null);
+
+  const insertJob = database.prepare(`
+    INSERT INTO jobs (id, job_key, kind, payload, state, attempts, created_at, updated_at)
+    VALUES (?, ?, 'apply_created', '{}', ?, 1, ?, ?)
+  `);
+
+  insertJob.run("job-stuck", "application:1:created", "running", "2026-10-01T11:00:00.000Z", "2026-10-01T11:00:00.000Z");
+  insertJob.run("job-failed", "application:9:created", "failed", "2026-10-01T11:57:00.000Z", "2026-10-01T11:57:00.000Z");
+  insertJob.run("job-old-failure", "application:8:created", "failed", "2026-10-01T09:00:00.000Z", "2026-10-01T09:00:00.000Z");
+  insertJob.run("job-done", "application:2:created", "done", "2026-10-01T11:00:00.000Z", "2026-10-01T11:00:00.000Z");
+
+  await run({ DB: d1 }, runHealthCheck(now));
+
+  assert.deepEqual(errors.toSorted(), [
+    HEALTH_MESSAGES.failedJob,
+    HEALTH_MESSAGES.noCard,
+    HEALTH_MESSAGES.noDraft,
+    HEALTH_MESSAGES.stuckJob,
+  ].toSorted(), "one error per problem; an old failure was reported by an earlier run");
+  await run({ DB: d1 }, runHealthCheck(now));
+  const logs = database.prepare("SELECT line FROM bot_log_events ORDER BY key").all().map(row => String(row.line));
+  assert.equal(logs.length, 5, "each problem has one bot log record; an older failure is recovered after an outage");
+  assert.ok(logs.some(line => line.includes("Application #1: officer card missing")));
+  assert.ok(logs.some(line => line.includes("Application #1: assistant draft missing")));
+  assert.ok(logs.some(line => /Background job [a-f0-9]+: failed after 1 attempt/u.test(line)));
+  assert.doesNotMatch(logs.join("\n"), /application:9:created|Applicant|Follow-up/u);
+
+  insertJob.run("log-failed", "bot-log:123", "failed", "2026-10-01T11:57:00.000Z", "2026-10-01T11:57:00.000Z");
+  await run({ DB: d1 }, runHealthCheck(now));
+  assert.equal(database.prepare("SELECT COUNT(*) AS n FROM bot_log_events").get()?.n, 5, "failed bot log posts do not cause a log loop");
+  database.close();
+});
+
+test("a D1 platform error logs a warning, and another read failure stays an error", async (t) => {
+  const { database, d1 } = openMigratedDatabase();
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  t.mock.method(console, "error", (message: string) => { errors.push(message); });
+  t.mock.method(console, "warn", (message: string) => { warnings.push(message); });
+
+  const failing = (message: string) => ({ ...d1, prepare(): never { throw new Error(message); } });
+
+  await run({ DB: failing("D1_ERROR: internal error; reference = e_private") }, runHealthCheck("2026-10-01T12:00:00.000Z"));
+  assert.deepEqual(errors, [], "a platform error is not a pipeline issue");
+  assert.equal(warnings.filter(line => line === "Health check: the check could not read D1").length, 4);
+
+  warnings.length = 0;
+  await run({ DB: failing("D1_ERROR: no such table: jobs: SQLITE_ERROR") }, runHealthCheck("2026-10-01T12:00:00.000Z"));
+  assert.equal(errors.filter(line => line === "Health check: the check could not read D1").length, 4);
+  database.close();
+});
+
+test("an addon settlement that waits for the raid's quiet period is not stuck, and a running one still is", async (t) => {
+  const { database, d1 } = openMigratedDatabase();
+  const errors: string[] = [];
+
+  t.mock.method(console, "error", (message: string) => {
+    errors.push(message);
+  });
+
+  const insertJob = database.prepare(`
+    INSERT INTO jobs (id, job_key, kind, payload, state, attempts, created_at, updated_at)
+    VALUES (?, ?, 'addon_settlement', '{"raid_id":6}', ?, 1, '2026-10-01T10:00:00.000Z', '2026-10-01T10:00:00.000Z')
+  `);
+
+  insertJob.run("settle-waiting", "addon-settle:6:kick-1", "created");
+  await run({ DB: d1 }, runHealthCheck("2026-10-01T12:00:00.000Z"));
+  assert.deepEqual(errors, []);
+
+  insertJob.run("settle-running", "addon-settle:6:kick-2", "running");
+  await run({ DB: d1 }, runHealthCheck("2026-10-01T12:00:00.000Z"));
+  assert.deepEqual(errors, [HEALTH_MESSAGES.stuckJob]);
+  database.close();
+});
+
+test("a delayed settlement is healthy until its scheduled wake and alerts if the message never arrives", async t => {
+  const { database, d1 } = openMigratedDatabase();
+  const errors: string[] = [];
+  const now = "2026-10-01T10:00:00.000Z";
+
+  t.after(() => database.close());
+  t.mock.method(console, "error", (message: string) => { errors.push(message); });
+  database.prepare("INSERT INTO raids (id, starts_at, ends_at, instance, size) VALUES (6, ?, ?, 'Test', 20)").run(now, "2026-10-01T12:00:00.000Z");
+  database.prepare("INSERT INTO addon_raid_settlements (raid_id, last_upload_at, updated_at) VALUES (6, ?, ?)").run(now, now);
+  const actor = { member_id: "test" };
+  const { job } = await run(d1, Effect.flatMap(JobsStore, store => store.create(actor, { id: "settle", job_key: "settle", kind: "addon_settlement", payload: '{"raid_id":6}', now })));
+  const delays: number[] = [];
+
+  await run(d1, processAddonSettlementJob(job, { JOBS: { async send(_item, options) { delays.push(options?.delaySeconds ?? 0); } } }, () => new Date(now)));
+  assert.deepEqual(delays, [7805]);
+  await run({ DB: d1 }, runHealthCheck("2026-10-01T11:00:00.000Z"));
+  await run({ DB: d1 }, runHealthCheck("2026-10-01T12:40:05.000Z"));
+  assert.deepEqual(errors, []);
+  await run({ DB: d1 }, runHealthCheck("2026-10-01T12:40:06.000Z"));
+  assert.deepEqual(errors, [HEALTH_MESSAGES.stuckJob]);
+});

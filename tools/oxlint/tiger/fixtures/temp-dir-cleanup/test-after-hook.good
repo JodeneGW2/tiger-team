@@ -1,0 +1,13 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("cleans up temp directory in t.after", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "tiger-after-"));
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  await writeFile(join(dir, "sample.txt"), "hello");
+});

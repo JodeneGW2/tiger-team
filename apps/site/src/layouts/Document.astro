@@ -1,0 +1,45 @@
+---
+import { displayFontPreloadHtml, fontPreloadHtml, iconLinksHtml, siteCssHref } from '@tiger/ui';
+import SiteFooter from '../components/SiteFooter.astro';
+import siteOverrides from '../styles/astra.css?url';
+import motionScript from '../scripts/motion-flag.js?raw';
+import { loadCopy, text } from '../lib/copy.ts';
+
+interface Props {
+  title: string;
+  description: string;
+  mainId: string;
+}
+
+const { title, description, mainId } = Astro.props;
+
+const copy = await loadCopy();
+
+const origin = 'https://tigerteam.gg';
+
+const socialCard = '/og.png?v=2';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0f0f0f" />
+    <Fragment set:html={iconLinksHtml} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={new URL(Astro.url.pathname.replace(/(index)?\.html$|\/index$/, ''), origin).href} />
+    <meta property="og:image" content={`${origin}${socialCard}`} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <Fragment set:html={fontPreloadHtml + displayFontPreloadHtml} />
+    <script is:inline set:html={motionScript.trim()}></script>
+    <link rel="stylesheet" href={siteCssHref} />
+    <link rel="stylesheet" href={siteOverrides} />
+  </head>
+  <body><a class="skip" href={`#${mainId}`}>{text(copy, 'ui.skip')}</a><slot /><SiteFooter /></body>
+</html>

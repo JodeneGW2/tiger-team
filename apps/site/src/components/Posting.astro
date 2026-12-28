@@ -1,0 +1,44 @@
+---
+import Section from '../layouts/Section.astro';
+import { loadCopy, text } from '../lib/copy.ts';
+import { roleGroups } from '../lib/roles.ts';
+import { questions } from '@tiger/core/application';
+
+interface Props {
+  readonly slug: (typeof roleGroups)[number][number];
+}
+
+const { slug } = Astro.props;
+
+const copy = await loadCopy();
+
+const groups = text(copy, 'ui.role.groups').split('|').map(value => value.trim());
+
+const prefix = `role.${slug}`;
+
+const title = text(copy, `${prefix}.title`);
+
+const position = questions.find(question => question.key === 'position')?.choices.find(choice => choice.value === slug);
+
+const sections = (['responsibilities', 'expect'] as const).filter(section => text(copy, `${prefix}.${section}`) !== '');
+---
+<Section id="posting" title={title} documentTitle={`${title} · ${text(copy, 'roles.title')}`} lede={text(copy, `${prefix}.summary`)} wide>
+  <div class="rolesplit">
+    <nav class="rolelist" aria-label={text(copy, 'roles.title')}>
+      <a class="all" href="/team">{text(copy, 'team.title')}</a>
+      {roleGroups.map((roles, index) => <Fragment>
+        <div class="grp">{groups[index]}</div>
+        {roles.map(role => <a href={`/roles/${role}`} class:list={{ active: role === slug }} aria-current={role === slug ? 'page' : undefined}><span>{text(copy, `role.${role}.title`)}</span>{role === 'reserve' && <span class="n">{text(copy, 'ui.role.part_time')}</span>}</a>)}
+      </Fragment>)}
+    </nav>
+    <article class="roledetail">
+      <p class="where">{text(copy, `${prefix}.where`)}</p>
+      {sections.map(section => <Fragment>
+        <h2>{text(copy, `ui.role.${section}`)}</h2>
+        <p>{text(copy, `${prefix}.${section}`)}</p>
+      </Fragment>)}
+      {position && <p><a class="apply" href={`/apply?role=${encodeURIComponent(position.value)}`}>Apply for {position.label}</a></p>}
+      <p class="note">{text(copy, 'roles.identity')} <a href="/raiding">{text(copy, 'raiding.title')}</a></p>
+    </article>
+  </div>
+</Section>

@@ -1,0 +1,10 @@
+---
+import Section from '../layouts/Section.astro';
+import { loadCopy, text } from '../lib/copy.ts';
+import { notFoundLinks } from '../lib/site-nav.ts';
+
+const copy = await loadCopy();
+---
+<Section id="notfound" rail={false} title={text(copy, 'notfound.title')} lede={text(copy, 'notfound.lede')} nav={notFoundLinks(copy)}>
+  <p><a href="/">{text(copy, 'notfound.home')}</a></p>
+</Section>

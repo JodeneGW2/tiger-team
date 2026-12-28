@@ -1,0 +1,14 @@
+---
+import { loadCopy, text } from '../lib/copy.ts';
+
+const copy = await loadCopy();
+
+const teamHref = Astro.url.pathname.replace(/\.html$/, '') === '/team' ? '/raiding' : '/team';
+
+const [days = '', hours = ''] = text(copy, 'facts.raids.value').split(', ');
+---
+<dl class="rail-facts">
+  <div><dt>{text(copy, 'facts.raids.label')}</dt><dd>{days}<br />{hours}</dd></div>
+</dl>
+<a class="apply" href="/apply">{text(copy, 'facts.apply.button')}</a>
+<p class="rail-links"><a href={teamHref}>{text(copy, teamHref === '/team' ? 'team.title' : 'raiding.title')}</a><a href="/loot-system">{text(copy, 'home.loot.link')}</a></p>

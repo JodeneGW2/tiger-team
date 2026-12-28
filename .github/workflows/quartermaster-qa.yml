@@ -1,0 +1,104 @@
+name: Nightly checks
+
+on:
+  schedule:
+    - cron: "27 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  raids:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3 (the v1 tag)
+        with:
+          persist-credentials: false
+      - name: Install Lua 5.1
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends lua5.1
+      # The history is a small file of numbers from earlier nights. A missing
+      # or damaged file only removes the trend from the summary.
+      - name: Restore the performance history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qa-history
+          key: qm-qa-perf-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: qm-qa-perf-
+      # Each command runs even when an earlier one failed. Any failure fails the job.
+      - name: Check the controls and run longer raids
+        run: |
+          mkdir -p "$RUNNER_TEMP/lua-bin"
+          ln -s "$(command -v lua5.1)" "$RUNNER_TEMP/lua-bin/lua"
+          export PATH="$RUNNER_TEMP/lua-bin:$PATH"
+          logs="$RUNNER_TEMP/qa-logs"
+          fail=0
+          step() { sh .github/scripts/qa-step.sh "$logs" "$@" || fail=1; }
+          step live lua addon/test/qa-live.test.lua
+          step pending-delivery lua addon/test/qa-pending-delivery.test.lua
+          step mutations sh addon/test/qa-mutations.sh
+          step perf lua addon/test/qa/run.lua --perf-only --perf-runs 5
+          step controls sh addon/test/qa-controls.sh
+          step handoff sh addon/test/qa/nightly.test.sh
+          for seed in 713941 "$GITHUB_RUN_NUMBER" "$((GITHUB_RUN_NUMBER + 1000000))"; do
+            step "raid-$seed" lua addon/test/qa/run.lua "$seed" 500 --sim-only
+          done
+          exit "$fail"
+      - name: Summarize the run
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/qa_nightly.py "$RUNNER_TEMP/qa-logs" --history "$RUNNER_TEMP/qa-history/perf.tsv" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the performance history
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/qa-history
+          key: qm-qa-perf-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Every verify family and every check in it, with nothing left out for another
+  # job. The pull request and push runs skip the checks that other CI jobs run
+  # (verify/run.sh --skip-covered). A failure here fails the nightly run.
+  verify:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 60
+    env:
+      CI: "true"
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3 (the v1 tag)
+        with:
+          path: tiger-team
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+      - name: Restore Nix node_modules
+        id: nix-node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            tiger-team/node_modules
+            tiger-team/apps/*/node_modules
+            tiger-team/packages/*/node_modules
+          key: nix-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tiger-team/flake.lock', 'tiger-team/package-lock.json', 'tiger-team/package.json', 'tiger-team/apps/*/package.json', 'tiger-team/packages/*/package.json') }}
+      - name: Restore Nix Coherence node_modules
+        id: nix-coherence-node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tiger-team/tools/coherence/node_modules
+          key: nix-coherence-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tiger-team/flake.lock', 'tiger-team/tools/coherence/package-lock.json', 'tiger-team/tools/coherence/package.json') }}
+      - name: Install packages
+        if: steps.nix-node-modules.outputs.cache-hit != 'true' || steps.nix-coherence-node-modules.outputs.cache-hit != 'true'
+        working-directory: tiger-team
+        run: nix develop --command npm run setup
+      - name: Run every verify family
+        working-directory: tiger-team
+        run: |
+          families=()
+          for spec in verify/*.verify.json; do
+            spec=${spec#verify/}
+            families+=("${spec%.verify.json}")
+          done
+          status=0
+          nix develop --command bash verify/run.sh --jobs 2 "${families[@]}" || status=$?
+          echo "verify took ${SECONDS} s" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

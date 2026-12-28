@@ -1,0 +1,13 @@
+-- Placeholder RecapData.lua. A tool that reads WoWCombatLog.txt replaces this file. The game loads it at login or reload.
+-- Schema 1, as the uploader writes it. Each entry of pulls has: boss, encounter_id, difficulty, group_size, result, started_at (unix seconds),
+-- duration_ms, raid_damage, raid_healing, and lists. Every t is in milliseconds from the start of the pull.
+--   deaths     {t, name, spell, source, amount, overkill, last_5s, heal_gap_ms?, trail = {{t, kind, spell, source, amount, over}}}
+--   taken      {spell, source, total, hits, max, targets}
+--   players    {name, taken, hits = {{t, spell, source, amount}}}
+--   interrupts {count, by = {{name, n}}, events = {{t, who, spell, target, extra}}, missed?, missed_events?}
+--   dispels    {count, by = {{name, n, avg_delay_ms?, max_delay_ms?}}, events = {{t, who, spell, target, extra, delay_ms?}}, avg_delay_ms?, max_delay_ms?}
+--   healing    {name, total, hps, over_pct}   damage {name, total, dps}
+--   cooldowns  {t, who, spell, kind}
+--   sustain?   {t, who, spell}   tank_spikes? {t, target, source, amount, kind}   parries? {t, who, target, fast_swing_ms?}
+-- The addon matches an entry to a saved pull and shows it as a log. See addon/SYNC.md.
+TigerQuartermasterRecapData = TigerQuartermasterRecapData or { schema = 1, pulls = {} }

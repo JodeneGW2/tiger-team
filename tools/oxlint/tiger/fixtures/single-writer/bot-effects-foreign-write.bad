@@ -1,0 +1,1 @@
+export const query = "DELETE FROM bot_effects WHERE reserved_at < ?";

@@ -1,0 +1,3 @@
+import { Rpc } from "effect/unstable/rpc";
+
+export const pingRpc = Rpc.make("ping");

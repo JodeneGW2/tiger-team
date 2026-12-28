@@ -1,0 +1,17 @@
+{
+  "family": "survey-preferences",
+  "scope": "Member settings and the final Discord delivery check.",
+  "promises": [
+    "Chat cannot change an old monthly answer, even with a saved invitation or a supplied member ID.",
+    "Chat and Discord validate the time zone and survey settings before one update for an active member. Chat, the tool API, Discord and the signed Surveys off button run the settings handler once per valid update. Malformed input and read requests skip the handler. The button keeps the time zone. A lost reply cannot claim a confirmed save. After a confirmed save, a later profile or calendar failure keeps the saved settings in the private reply.",
+    "Guild surveys are on by default. A member can turn them off or back on with /me settings or set_my_settings. A saved Off survives other profile changes and a rejoin.",
+    "The Worker checks membership and the current survey setting again before it delivers a queued survey invitation. Legacy invite jobs never send. The survey must still be open and the recipient approved. The bot discards queued monthly reminders, including replacements for a returning GM, without sending a DM.",
+    "Only the GM can start a member survey with /officer members survey. The private preview and signed approval stay in Discord.",
+    "set_my_settings returns typed per-setting outcomes (saved, unchanged or failed) by comparing previous profile values and goal mute write results. Mixed success and failure aggregate as partially_saved, committed settings survive a Discord failure and failed settings never appear as saved."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/test/operations-e2e.test.ts", "apps/bot/src/agent-parity-characters.ts", "apps/bot/src/capabilities/characters.ts", "apps/bot/src/member-commands.ts", "apps/bot/src/survey.ts", "apps/bot/src/capabilities/profile-settings.ts", "apps/bot/src/profile-settings-action.ts", "apps/bot/src/command-routes.ts", "apps/bot/src/commands.ts", "apps/bot/src/index.ts", "apps/bot/src/raid-commands.ts", "apps/bot/test/profile-settings-contract.test.ts", "apps/bot/test/effect/profile-settings-contract.effect.test.ts", "apps/bot/test/survey-preferences.test.ts", "apps/bot/test/agent-parity.test.ts", "apps/bot/src/domain/member-commands.ts"],
+    ["node", "--test", "apps/bot/test/profile-settings-contract.test.ts", "apps/bot/test/survey-preferences.test.ts", "apps/bot/test/agent-parity.test.ts", "apps/bot/test/command-menu.test.ts", "apps/bot/test/commands.test.ts", "apps/bot/test/chat-parity-coverage.test.ts", "apps/bot/test/operations-e2e.test.ts"],
+    ["node", "node_modules/vitest/vitest.mjs", "run", "--config", "tools/vitest.effect.config.ts", "apps/bot/test/effect/profile-settings-contract.effect.test.ts"]
+  ]
+}

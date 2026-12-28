@@ -1,0 +1,10 @@
+import { expect, it } from "vitest";
+
+it("self comparison in expect calls", () => {
+  const state = { count: 3 };
+  const count = state.count;
+
+  expect(state).toEqual(state);
+  expect(count, "custom message").not.toBe(count);
+  expect(count, "strict message").toStrictEqual(count);
+});

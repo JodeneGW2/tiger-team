@@ -1,0 +1,3 @@
+import { Schema } from "effect";
+
+export type WideValue = typeof Schema.Any["Type"];

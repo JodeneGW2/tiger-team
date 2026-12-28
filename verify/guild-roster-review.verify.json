@@ -1,0 +1,37 @@
+{
+  "family": "guild-roster-review",
+  "scope": "Focused checks for the officer guild roster review. Live Discord and in-game checks are separate.",
+  "promises": [
+    "Member talent scans and member name reports require a live update key. Officer roster reconciliation keeps its own authorization checks.",
+    "If the update key is revoked during a talent upload, the server returns 401. It keeps earlier authorized writes and saves no further talent rows or roster names.",
+    "A departure invalidates the roster once, even when a database trigger also writes history.",
+    "Recheck device and officer status before applying a scan or using its names or levels. Defer officer notices until the same scan completes its name check. After a failed read, retry without another upload.",
+    "A previous surname report cannot block a unique new surname confirmed by the member and the current scan. Competing claims block a rename. Future scans and reports for another member cannot supply a name.",
+    "The roster and Discord use the same accepted game names. Neither can use an officer scan after device revocation or loss of officer rank.",
+    "A class conflict or conflicting spellings block a rename. A class match or Discord alias cannot rename a main or alt to an unrelated name. A correction on that scan closes the missing-character flag before an officer alert.",
+    "The scan, flags and applied decision commit together. A second worker cannot replace the decision or repeat the changes.",
+    "The member and officer uploaders have different control addresses. Each stop request reaches only its own listener on isolated test ports.",
+    "Retained receipts do not block new scans. Maintenance retries pending scans without another upload. A rejected scan does not hide an earlier complete scan.",
+    "Only an officer's addon with a synced Tiger Team Data.lua and a complete offline roster queues a guild_roster event. The event has names and optional levels, waits while an earlier one is not acknowledged, and repeats only after a change or six hours.",
+    "The optional levels array has one entry for each name: 1 to 60, or 0 when the game gave no readable level. It is omitted when no level is known. A hidden, fractional or out-of-range level is 0.",
+    "The uploader sends the guild_roster event, with its levels, to the existing sync route unchanged.",
+    "A missing, malformed, misaligned or old-format levels array never changes the name review. Only the latest accepted scan gives a level. A roster name or character name that is not unique gives none, and so do archived characters, members who left Discord and an invalid or unaccepted scan. A roster level changes no character record.",
+    "The sync route stores a scan only for a device of a current officer or the GM, and the bot checks the rank again when it decides the scan.",
+    "A member who has no active linked character on a fresh, complete, newer scan of the Tiger Team roster is flagged once and announced once, in the officers channel only. An alt on the roster keeps the member off the list.",
+    "Wrong guild, stale, future, empty, partial, repeated, older and malformed scans change no flag. Archived characters, members who left Discord and members without linked characters are not checked. Recent recruits with linked characters are checked. Long notices show every mismatch across multiple pages.",
+    "A later scan that sees the member closes the flag and says so once. A later mismatch opens a new flag.",
+    "A scan changes no member, rank, archive, sign-up or loot record. It changes a character name only when the game name is certain: a folded name with the game's text, a first-name-only character that takes the one full name with its first name, or a new surname that the member's own report and the scan both show for the only character with that first name that the scan no longer has. First-name data never erases a surname, an old or unclear scan decides nothing, the row id stays, and a Discord nickname never renames a character, even after a scan expires."
+  ],
+  "checks": [
+    ["timeout", "600", "sh", "addon/test/crafts-roundtrip.test.sh"],
+    ["timeout", "600", "go", "-C", "tools/qm-uploader", "test", "./internal/app/", "-run", "^TestMemberAndOfficerHaveIndependentStopControls$"],
+    ["timeout", "600", "luac", "-p", "addon/TigerQuartermaster/ClientAdapter.lua", "addon/TigerQuartermaster/Store.lua", "addon/TigerQuartermaster/Main.lua", "addon/test/store.test.lua", "addon/test/client.test.lua"],
+    ["timeout", "600", "lua", "addon/test/store.test.lua"],
+    ["timeout", "600", "lua", "addon/test/client.test.lua"],
+    ["timeout", "600", "go", "-C", "tools/qm-uploader", "vet", "./internal/syncer/"],
+    ["timeout", "600", "go", "-C", "tools/qm-uploader", "test", "./internal/syncer/"],
+    ["node", "--test", "apps/bot/test/guild-roster.test.ts", "apps/bot/test/addon-talents-route.test.ts", "apps/bot/test/addon-api.test.ts", "apps/bot/test/core/addon-sync.test.ts", "apps/bot/test/core/addon-talents.test.ts", "apps/bot/test/core/addon-crafts.test.ts", "apps/bot/test/core/roster-names.test.ts", "apps/bot/test/roster-names-sync.test.ts", "apps/bot/test/member-sync.test.ts"],
+    ["node", "--test", "--test-name-pattern=numbered migrations create the complete D1 schema", "apps/bot/test/core/data.test.ts"],
+    ["npm", "run", "lint", "--", "apps/bot/src/guild-roster.ts", "apps/bot/src/addon-api.ts", "apps/bot/test/guild-roster.test.ts", "apps/bot/test/addon-talents-route.test.ts", "apps/bot/src/stores/member-key-store.ts", "apps/bot/src/domain/addon-sync.ts", "apps/bot/src/stores/talent-store.ts", "apps/bot/src/domain/addon-crafts.ts", "apps/bot/test/core/data.test.ts", "apps/bot/src/stores/roster-name-store.ts", "apps/bot/test/core/roster-names.test.ts", "apps/bot/src/member-sync.ts", "apps/bot/test/roster-names-sync.test.ts"]
+  ]
+}

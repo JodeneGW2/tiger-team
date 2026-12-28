@@ -1,0 +1,8 @@
+export interface Prepared<Row extends object> {
+  all(): Promise<readonly Row[]>;
+  first(): Promise<Row | null>;
+}
+
+export function count<Row extends object>(rows: readonly Row[]): number {
+  return rows.length;
+}

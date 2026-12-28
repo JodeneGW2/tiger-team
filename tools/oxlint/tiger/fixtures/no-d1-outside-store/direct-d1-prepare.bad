@@ -1,0 +1,1 @@
+export const readMember = (db: D1Database) => db.prepare("SELECT id FROM members").first();

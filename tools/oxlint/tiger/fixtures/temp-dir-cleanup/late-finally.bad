@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+test("assertion runs before try finally", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tiger-late-try-"));
+  assert.ok(dir.length > 0);
+
+  try {
+    assert.ok(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

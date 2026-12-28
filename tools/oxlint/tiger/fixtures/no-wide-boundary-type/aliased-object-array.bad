@@ -1,0 +1,6 @@
+type WideRow = object;
+type WideRows = readonly WideRow[];
+
+export function forward(rows: WideRows): WideRows {
+  return rows;
+}

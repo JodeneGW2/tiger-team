@@ -1,0 +1,3 @@
+export function collect(items: Array<object>): number {
+  return items.length;
+}

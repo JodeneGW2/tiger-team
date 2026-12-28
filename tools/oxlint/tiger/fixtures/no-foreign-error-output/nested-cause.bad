@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+export const run = Effect.fail({ cause: new Error("secret") }).pipe(
+  Effect.catch(failure => Effect.sync(() => {
+    console.warn(JSON.stringify({ event: "job", error: failure.cause instanceof Error ? failure.cause.message : "unknown" }));
+  })),
+);

@@ -1,0 +1,136 @@
+import type { D1Database, D1PreparedStatement, D1Result } from "@tiger/core/d1-types";
+import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import type * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Option from "effect/Option";
+
+export class D1Failed extends Data.TaggedError("D1Failed")<{ readonly operation: string; readonly cause: unknown }> {}
+
+export interface WaitUntilContext {
+  waitUntil(task: Promise<void>): void;
+}
+
+export type EntryRun<R> = <A>(program: Effect.Effect<A, D1Failed, R>) => Promise<A>;
+
+export const d1Failure = (operation: string, cause: unknown): D1Failed => new D1Failed({ operation, cause });
+
+export const failD1 = (operation: string, cause: D1Failed["cause"]): Effect.Effect<never, D1Failed> =>
+  Effect.fail(d1Failure(operation, cause));
+
+export const tryD1Sync = <A>(operation: string, run: () => A): Effect.Effect<A, D1Failed> =>
+  Effect.try({ try: run, catch: cause => d1Failure(operation, cause) });
+
+export const tryD1 = <A>(operation: string, run: () => Promise<A>): Effect.Effect<A, D1Failed> =>
+  Effect.tryPromise({ try: run, catch: cause => d1Failure(operation, cause) });
+
+export function likeLiteral(text: string): string {
+  return text.replaceAll(/[\\%_]/gu, "\\$&");
+}
+
+export function runD1Batch(
+  db: D1Database,
+  operation: string,
+  batchRequired: (operation: string) => D1Failed,
+  statements: readonly D1PreparedStatement[],
+): Effect.Effect<readonly D1Result[], D1Failed> {
+  const batch = db.batch?.bind(db);
+
+  if (batch === undefined) return Effect.fail(batchRequired(operation));
+
+  return tryD1(operation, () => batch(statements));
+}
+
+export function buildAndRunD1Batch(
+  db: D1Database,
+  operation: string,
+  batchRequired: (operation: string) => D1Failed,
+  build: () => readonly D1PreparedStatement[],
+): Effect.Effect<readonly D1Result[], D1Failed> {
+  return Effect.flatMap(tryD1(`${operation}.build`, async () => build()), statements => runD1Batch(db, operation, batchRequired, statements));
+}
+
+export const entryRuntime = { open: <R>(layer: Layer.Layer<R>) => ManagedRuntime.make(layer) };
+
+const isSettledExit = <A, E, R>(program: Effect.Effect<A, E, R>): program is Exit.Exit<A, E> => Exit.isExit(program);
+
+const unwrapStoreExit = <A>(exit: Exit.Exit<A, D1Failed>): A => {
+  if (Exit.isSuccess(exit)) return exit.value;
+  const found = Cause.findErrorOption(exit.cause);
+
+  throw Option.isSome(found) ? found.value.cause : Cause.squash(exit.cause);
+};
+
+export async function enterStores<R, A>(
+  layer: () => Layer.Layer<R>,
+  context: WaitUntilContext | undefined,
+  body: (run: EntryRun<R>, context: WaitUntilContext, handoff: () => (() => Promise<void>) | undefined) => Promise<A>,
+): Promise<A> {
+  let owned: ManagedRuntime.ManagedRuntime<R, never> | undefined;
+  let closed = false;
+  let handedOff = false;
+  const pending = new Set<Promise<void>>();
+
+  const run: EntryRun<R> = async program => {
+    if (closed) throw new Error("The store scope is closed.");
+
+    if (isSettledExit(program)) return unwrapStoreExit(program);
+    owned ??= entryRuntime.open(layer());
+
+    return unwrapStoreExit(await owned.runPromiseExit(program));
+  };
+
+  const scoped: WaitUntilContext = {
+    waitUntil(task) {
+      if (closed) throw new Error("The store scope is closed.");
+
+      const settled = task.then(() => undefined, () => undefined).finally(() => { pending.delete(settled); });
+
+      pending.add(settled);
+
+      try {
+        context?.waitUntil(settled);
+      } catch (error) {
+        pending.delete(settled);
+        throw error;
+      }
+    },
+  };
+
+  let drained: Promise<void> | undefined;
+
+  const drain = (): Promise<void> => drained ??= (async () => {
+    while (pending.size > 0) await Promise.allSettled(pending);
+    closed = true;
+    await owned?.dispose();
+  })();
+
+  try {
+    return await body(run, scoped, () => (owned === undefined ? undefined : (handedOff = true, drain)));
+  } finally {
+    if (!handedOff) {
+      if (context === undefined || pending.size === 0) await drain();
+      else {
+        const draining = drain();
+
+        try { context.waitUntil(draining); } catch { await draining; }
+      }
+    }
+  }
+}
+
+const scheduleDeferred = (context: WaitUntilContext, run: () => Promise<void>): void => {
+  let start = (): void => undefined;
+  const started = new Promise<void>(resolve => { start = resolve; });
+
+  context.waitUntil(started.then(run));
+  start();
+};
+
+export const deferWork = <R>(context: WaitUntilContext, work: Effect.Effect<void, never, R>): Effect.Effect<void, never, R> =>
+  Effect.flatMap(Effect.context<R>(), services => Effect.sync(() => scheduleDeferred(context, () => Effect.runPromiseWith(services)(work))));
+
+export const deferPlainWork = (context: WaitUntilContext, work: Effect.Effect<void>): void =>
+  scheduleDeferred(context, () => Effect.runPromise(work));

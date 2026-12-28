@@ -1,0 +1,15 @@
+{
+  "family": "d1-migrations",
+  "promises": [
+    "The numbered migrations create the complete D1 schema.",
+    "With foreign keys on and linked rows present, migration 197 drops only the 14 unused tables and their indexes. All other application tables keep their rows. No foreign key violations remain.",
+    "Migration 199 adds preparation_assignment_refreshes keyed by (raid_id, boss) with revision, lease and retry state, plus triggers on signups and members (left_at and rank) that enqueue affected posted bosses and increment revision.",
+    "Migration 201 rebuilds survey_forum_pages with CHECK (page >= 0), preserving all existing receipts (including null message IDs and hashes), foreign keys and post_once_attempts.",
+    "Migration 202 adds raid_member_responses keyed by (raid_id, member_id) with pending/confirmed/away states (backfilling explicit signups as confirmed/away and officer-only automatic seats as pending), legacy_raid_signup_receipts, raids.signup_closes_at, and signup_nudges delivery ledger columns while preserving legacy sending rows.",
+    "Every live D1 table created or altered across packages/core/migrations/*.sql with a status or state column is either registered in SINGLE_WRITER_TABLES in tools/oxlint/tiger/lifecycle-state.ts or explicitly exempted with a non-empty rationale, with no stale or redundant exemptions (apps/bot/test/lifecycle-table-coverage.test.ts)."
+  ],
+  "checks": [
+    ["node", "--test", "packages/core/test/drop-unused-tables-migration.test.ts", "packages/core/test/survey-forum-page-range-migration.test.ts", "packages/core/test/signup-nudge-delivery-and-responses-migration.test.ts", "apps/bot/test/lifecycle-table-coverage.test.ts"],
+    ["node", "--test", "--test-name-pattern=numbered migrations create the complete D1 schema", "apps/bot/test/core/data.test.ts"]
+  ]
+}

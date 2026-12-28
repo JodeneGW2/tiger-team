@@ -1,0 +1,2 @@
+// oxlint-disable-next-line no-console -- Temporary debug output
+console.log("debug");

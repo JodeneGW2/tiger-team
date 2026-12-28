@@ -1,0 +1,7 @@
+import { Effect } from "effect";
+
+export const poll = Effect.gen(function* () {
+  while (true) {
+    yield* Effect.sleep("1 second");
+  }
+});

@@ -1,0 +1,2 @@
+export const readPost = (ports: { ledger: { readResultRef(key: string): string | null } }) =>
+  ports.ledger.readResultRef("raid:1");

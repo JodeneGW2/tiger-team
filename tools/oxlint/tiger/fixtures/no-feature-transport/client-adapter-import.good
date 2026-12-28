@@ -1,0 +1,3 @@
+import { fetchEvents } from "../client/events.ts";
+
+export const loadEvents = () => fetchEvents();

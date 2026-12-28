@@ -1,0 +1,36 @@
+## Interface: 16001
+## AllowLoadGameType: camelot
+## Title: Tiger Team
+## Notes: Tiger Team guild hub for WoW Forever. Guild professions, raid loot claims, settings, and guide.
+## IconTexture: Interface\AddOns\TigerQuartermaster\Media\crest
+## Version: 0.15.4
+## SavedVariables: TigerQuartermasterDB
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+Rule.lua
+Crafts.lua
+Talents.lua
+Gear.lua
+WorkOrders.lua
+Calendar.lua
+Ledger.lua
+Strategy.lua
+Totems.lua
+Store.lua
+SyncBus.lua
+Demo.lua
+ClientAdapter.lua
+GuideData.lua
+UI.lua
+RaidTools.lua
+Data.lua
+CraftsData.lua
+StrategyData.lua
+CalendarData.lua
+RecapData.lua
+LedgerData.lua
+Main.lua

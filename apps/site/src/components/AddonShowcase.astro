@@ -1,0 +1,24 @@
+---
+import { addonShotsHtml, shotDialogHtml, shotDialogScript } from "@tiger/ui/addon-shots";
+import { ADDON_FEATURES } from '@tiger/core/addon-features';
+import { text } from '../lib/copy.ts';
+
+interface Props { copy: ReadonlyMap<string, string> }
+
+const { copy } = Astro.props;
+---
+<section class="addon-band" aria-labelledby="addon-title">
+  <h2 id="addon-title">{text(copy, 'home.addon.heading')}</h2>
+  <p class="addon-lede">{text(copy, 'home.addon.lede')}</p>
+  <div class="addon-tabs" role="tablist" aria-labelledby="addon-title" hidden>
+    {ADDON_FEATURES.map((feature, index) => <button type="button" role="tab" class="addon-tab" id={`addon-tab-${feature.id}`} aria-controls={`addon-${feature.id}`} aria-selected={index === 0} tabindex={index === 0 ? '0' : '-1'}>{feature.label}</button>)}
+  </div>
+  {ADDON_FEATURES.map(feature => <section class="addon-panel" id={`addon-${feature.id}`} aria-labelledby={`addon-${feature.id}-h`}>
+    <h3 id={`addon-${feature.id}-h`}>{feature.label}</h3>
+    <p class="addon-intro">{text(copy, `home.addon.tab.${feature.id}`)}</p>
+    <Fragment set:html={addonShotsHtml(feature.label, feature.shots)} />
+  </section>)}
+<Fragment set:html={shotDialogHtml} />
+</section>
+<script is:inline set:html={shotDialogScript}></script>
+<script src="../scripts/addon-tabs.ts"></script>

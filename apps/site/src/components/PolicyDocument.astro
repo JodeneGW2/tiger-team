@@ -1,0 +1,58 @@
+---
+import { compiledContent } from '../content/quartermaster-policy.md';
+import { policyNotes, splitPolicy } from '../lib/policy-sections.ts';
+
+const policy = splitPolicy(await compiledContent(), policyNotes);
+---
+<div class="qm-policy-tools">
+  <button type="button" data-policy-toggle hidden>Open all sections</button>
+  <span>{policy.sections.length} sections</span>
+</div>
+<article class="qm-policy-copy" data-policy-copy>
+  {policy.intro !== '' && <Fragment set:html={policy.intro} />}
+  {policy.sections.map(section => <details class="qm-policy-section" id={section.id}>
+    <summary><h2 set:html={section.headingHtml}></h2><small>{section.note}</small></summary>
+    <Fragment set:html={section.bodyHtml} />
+  </details>)}
+</article>
+
+<script src="../scripts/policy-document.ts"></script>
+
+<style is:global>
+  .qm-policy-tools, .qm-policy-copy { max-width: 64rem; }
+  .qm-policy-tools { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-6); padding: var(--space-10) 0 var(--space-6); color: var(--dim); font-size: var(--text-small); }
+  .qm-policy-tools button { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-link); text-underline-offset: 0.2em; }
+  .qm-policy-tools button:hover { text-decoration-color: var(--accent); }
+  /* The terms read as a glossary: one hairline row per term, two columns where there is room. */
+  .qm-policy-copy > h3 { margin: 0 0 var(--space-3); }
+  .qm-policy-copy > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); column-gap: var(--space-8); margin: 0 0 var(--space-10); padding: 0; list-style: none; }
+  .qm-policy-copy > ul li { padding: var(--space-3) 0; border-top: 1px solid var(--line); color: var(--dim); font-size: var(--text-small); line-height: 1.5; }
+  .qm-policy-copy > ul strong { color: var(--text); font-weight: 600; }
+  .qm-policy-section h3 { margin: var(--space-8) 0 var(--space-3); font-size: var(--text-body); }
+  .qm-policy-copy p { max-width: var(--measure); }
+  .qm-policy-copy p + p { margin-top: var(--space-4); }
+  .qm-policy-copy table { width: 100%; margin: var(--space-6) 0; border-collapse: collapse; font-size: var(--text-small); }
+  .qm-policy-copy th { white-space: nowrap; }
+  .qm-policy-copy pre { max-width: 100%; overflow-x: auto; margin: var(--space-6) 0; padding: var(--space-4); border-left: 1px solid var(--line); color: var(--text); font-size: var(--text-small); }
+  .qm-policy-copy code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .qm-policy-section { border-top: 1px solid var(--line); scroll-margin-top: 1rem; }
+  .qm-policy-section:last-child { border-bottom: 1px solid var(--line); }
+  .qm-policy-section > summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 17rem); gap: var(--space-6); padding: var(--space-4) 0; cursor: pointer; list-style: none; }
+  .qm-policy-section > summary::-webkit-details-marker { display: none; }
+  .qm-policy-section > summary h2 { font-size: var(--text-body); font-weight: 600; }
+  .qm-policy-section > summary h2::before { content: '+ '; color: var(--accent); }
+  .qm-policy-section[open] > summary h2::before { content: '\2212  '; }
+  .qm-policy-section > summary:hover h2 { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 0.2em; }
+  .qm-policy-section > summary small { color: var(--dim); font-size: var(--text-small); font-weight: 400; }
+  .qm-policy-section > :not(summary) { margin-inline: var(--space-4) 0; }
+  .qm-policy-section > :last-child { margin-bottom: var(--space-10); }
+  .qm-policy-section:target > summary h2 { color: var(--accent); }
+
+  @media (max-width: 860px) {
+    .qm-policy-section > summary { grid-template-columns: 1fr; gap: var(--space-1); min-height: 48px; }
+    .qm-policy-section > :not(summary) { margin-inline: 0; }
+    .qm-policy-copy { overflow-wrap: anywhere; }
+    .qm-policy-copy table { display: block; overflow-x: auto; }
+    .qm-policy-copy th { white-space: normal; }
+  }
+</style>

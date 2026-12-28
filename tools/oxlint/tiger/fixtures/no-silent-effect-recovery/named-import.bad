@@ -1,0 +1,5 @@
+import { ignore, type Effect } from "effect/Effect";
+
+export function run(work: Effect<void, Error>) {
+  return work.pipe(ignore);
+}

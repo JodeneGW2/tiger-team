@@ -1,0 +1,1 @@
+-- The member installer writes guild craft data to this file.

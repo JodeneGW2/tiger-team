@@ -1,0 +1,670 @@
+// Reminder cancel protocol for apps/bot/src/reminders.ts, apps/bot/src/agent-reminders.ts,
+// and packages/core/src/discord/post-once.ts.
+// Models atomic cancellation, delivery attempt fencing, receipts, lost replies, same-call retries,
+// separate calls, and other members. A Call atom represents one (request_id, call_id) pair.
+
+type Member;
+
+type Reminder;
+
+type Call;
+
+const OWNER: Member;
+const CHECK_OWNER: Bool;
+const CHECK_OPEN: Bool;
+const CHECK_NO_ATTEMPT_ON_CANCEL: Bool;
+const CHECK_NO_RECEIPT_ON_CANCEL: Bool;
+const CHECK_OPEN_ON_ATTEMPT: Bool;
+const RECORD_CANCEL_CALL: Bool;
+const CONFIRM_SAME_CALL: Bool;
+const CHECK_CONFIRM_CALL_MATCH: Bool;
+const CHECK_CONFIRM_OWNER: Bool;
+const CHECK_SINGLE_REMINDER_PER_CALL: Bool;
+const PRESERVE_UNKNOWN_ON_LOSS: Bool;
+
+type RowStatus =
+    | Open
+    | Cancelled(Option<Call>)
+    | Sent
+    | Failed
+
+type Delivery =
+    | Idle
+    | Attempted
+    | PostedWithAttempt
+    | Receipted
+
+type CancelOrigin =
+    | Keyed(Call)
+    | Legacy
+
+struct CancelFact {
+    actor: Member,
+    origin: CancelOrigin,
+}
+
+type Outcome =
+    | Confirmed
+    | Refused
+    | Unknown
+
+const FAILED_UPDATE_OUTCOME: Outcome;
+
+struct Observed {
+    actor: Member,
+    reminder: Reminder,
+    call: Call,
+    outcome: Outcome,
+    delivery_blocked: Bool,
+}
+
+struct PendingConfirm {
+    actor: Member,
+    reminder: Reminder,
+    call: Call,
+    delivery_blocked: Bool,
+}
+
+struct FailedOpen {
+    reminder: Reminder,
+    call: Call,
+}
+
+struct State {
+    row: Map<Reminder, RowStatus>,
+    // Delivery attempt, post, and receipt phase from post_once_attempts and channel_ref/dm_ref.
+    delivery: Map<Reminder, Delivery>,
+    // Ghost record of the actual transition that cancelled each reminder, independent of stored call columns.
+    actual: Map<Reminder, Option<CancelFact>>,
+    // At most one call paused between the zero-change UPDATE and the confirmation SELECT.
+    pending: Option<PendingConfirm>,
+    lost: Set<Call>,
+    recovered: Bool,
+    // At most one eligible owner call whose dispatched UPDATE failed before changing an open row.
+    failed_open: Option<FailedOpen>,
+    retried_after_fail: Bool,
+    last: Option<Observed>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            row: {r -> Open for r: Reminder},
+            delivery: {r -> Idle for r: Reminder},
+            actual: {r -> None for r: Reminder},
+            pending: None,
+            lost: {},
+            recovered: false,
+            failed_open: None,
+            retried_after_fail: false,
+            last: None,
+        }
+    }
+
+    fn delivery_has_attempt(self, r: Reminder) -> Bool {
+        self.delivery[r] == Attempted || self.delivery[r] == PostedWithAttempt
+    }
+
+    fn delivery_has_receipt(self, r: Reminder) -> Bool {
+        self.delivery[r] == Receipted
+    }
+
+    fn delivery_was_posted(self, r: Reminder) -> Bool {
+        self.delivery[r] == PostedWithAttempt || self.delivery[r] == Receipted
+    }
+
+    fn call_used_in_row(self, c: Call) -> Bool {
+        exists r: Reminder {
+            self.row[r] == Cancelled(Some(c))
+        }
+    }
+
+    fn call_used_in_actual(self, c: Call) -> Bool {
+        exists r: Reminder {
+            match self.actual[r] {
+                Some(fact) => fact.origin == Keyed(c),
+                None => false,
+            }
+        }
+    }
+
+    fn update_matches(self, actor: Member, r: Reminder, c: Call) -> Bool {
+        let owner_ok = !CHECK_OWNER || actor == OWNER;
+        let open_ok = !CHECK_OPEN || self.row[r] == Open;
+        let no_attempt_ok = !CHECK_NO_ATTEMPT_ON_CANCEL || !self.delivery_has_attempt(r);
+        let no_receipt_ok = !CHECK_NO_RECEIPT_ON_CANCEL || !self.delivery_has_receipt(r);
+        let unused_ok = !CHECK_SINGLE_REMINDER_PER_CALL || !self.call_used_in_row(c);
+        owner_ok && open_ok && no_attempt_ok && no_receipt_ok && unused_ok
+    }
+
+    fn confirm_matches(self, actor: Member, r: Reminder, c: Call) -> Bool {
+        let owner_ok = !CHECK_CONFIRM_OWNER || actor == OWNER;
+        let call_ok = match self.row[r] {
+            Cancelled(recorded) => !CHECK_CONFIRM_CALL_MATCH || recorded == Some(c),
+            Open => false,
+            Sent => false,
+            Failed => false,
+        };
+        owner_ok && call_ok
+    }
+
+    // Atomic UPDATE succeeds and returns true to the caller.
+    action cancel_commit(self, actor: Member, r: Reminder, c: Call) -> State {
+        require self.update_matches(actor, r, c);
+        let stored: Option<Call> = if RECORD_CANCEL_CALL { Some(c) } else { None };
+        let fact = CancelFact { actor, origin: Keyed(c) };
+        let retried = self.retried_after_fail
+        || (actor == OWNER && self.failed_open == Some(FailedOpen { reminder: r, call: c }));
+        let obs = Observed {
+            actor,
+            reminder: r,
+            call: c,
+            outcome: Confirmed,
+            delivery_blocked: false,
+        };
+        Self {
+            ..self,
+            row: self.row.update(r, Cancelled(stored)),
+            actual: self.actual.update(r, Some(fact)),
+            retried_after_fail: retried,
+            last: Some(obs),
+        }
+    }
+
+    // Atomic UPDATE commits, then the reply is lost before it reaches the caller.
+    action cancel_commit_lost_reply(self, actor: Member, r: Reminder, c: Call) -> State {
+        require self.update_matches(actor, r, c);
+        let stored: Option<Call> = if RECORD_CANCEL_CALL { Some(c) } else { None };
+        let fact = CancelFact { actor, origin: Keyed(c) };
+        let outcome = if PRESERVE_UNKNOWN_ON_LOSS { Unknown } else { Refused };
+        let obs = Observed { actor, reminder: r, call: c, outcome, delivery_blocked: false };
+        Self {
+            ..self,
+            row: self.row.update(r, Cancelled(stored)),
+            actual: self.actual.update(r, Some(fact)),
+            lost: self.lost | {c},
+            last: Some(obs),
+        }
+    }
+
+    // Dispatched UPDATE fails before it changes the row. The bot returns unknown_commit.
+    action cancel_update_failed(self, actor: Member, r: Reminder, c: Call) -> State {
+        let track = self.failed_open == None
+        && actor == OWNER
+        && self.row[r] == Open
+        && self.delivery[r] == Idle
+        && !self.call_used_in_actual(c);
+        let next_failed = if track {
+            Some(FailedOpen { reminder: r, call: c })
+        } else {
+            self.failed_open
+        };
+        let obs = Observed {
+            actor,
+            reminder: r,
+            call: c,
+            outcome: FAILED_UPDATE_OUTCOME,
+            delivery_blocked: false,
+        };
+        Self {
+            ..self,
+            failed_open: next_failed,
+            last: Some(obs),
+        }
+    }
+
+    // Atomic UPDATE changes zero rows and queues the confirmation SELECT when enabled.
+    action cancel_miss(self, actor: Member, r: Reminder, c: Call) -> State {
+        require !self.update_matches(actor, r, c);
+        require !CONFIRM_SAME_CALL || self.pending == None;
+        let delivery_blocked = self.delivery[r] != Idle;
+        if CONFIRM_SAME_CALL {
+            Self {
+                ..self,
+                pending: Some(PendingConfirm { actor, reminder: r, call: c, delivery_blocked }),
+                last: None,
+            }
+        } else {
+            let obs = Observed { actor, reminder: r, call: c, outcome: Refused, delivery_blocked };
+            Self {
+                ..self,
+                last: Some(obs),
+            }
+        }
+    }
+
+    // Confirmation SELECT completes after a zero-change UPDATE.
+    action cancel_confirm_reply(self) -> State {
+        require let Some(p) = self.pending;
+        let matched = self.confirm_matches(p.actor, p.reminder, p.call);
+        let outcome = if matched { Confirmed } else { Refused };
+        let obs = Observed {
+            actor: p.actor,
+            reminder: p.reminder,
+            call: p.call,
+            outcome,
+            delivery_blocked: p.delivery_blocked,
+        };
+        Self {
+            ..self,
+            pending: None,
+            recovered: self.recovered || (matched && p.call in self.lost),
+            last: Some(obs),
+        }
+    }
+
+    // Confirmation SELECT fails or loses its reply after a zero-change UPDATE.
+    action cancel_confirm_lost(self) -> State {
+        require let Some(p) = self.pending;
+        let outcome = if PRESERVE_UNKNOWN_ON_LOSS { Unknown } else { Refused };
+        let obs = Observed {
+            actor: p.actor,
+            reminder: p.reminder,
+            call: p.call,
+            outcome,
+            delivery_blocked: p.delivery_blocked,
+        };
+        Self {
+            ..self,
+            pending: None,
+            last: Some(obs),
+        }
+    }
+
+    // Unkeyed cancel that leaves cancel_request_id and cancel_call_id as NULL.
+    action cancel_legacy(self, r: Reminder) -> State {
+        require self.row[r] == Open;
+        require !CHECK_NO_ATTEMPT_ON_CANCEL || !self.delivery_has_attempt(r);
+        require !CHECK_NO_RECEIPT_ON_CANCEL || !self.delivery_has_receipt(r);
+        let fact = CancelFact { actor: OWNER, origin: Legacy };
+        Self {
+            ..self,
+            row: self.row.update(r, Cancelled(None)),
+            actual: self.actual.update(r, Some(fact)),
+            last: None,
+        }
+    }
+
+    // postOnce beginAttempt records a durable attempt in post_once_attempts before Discord POST.
+    action deliver_begin(self, r: Reminder) -> State {
+        require self.delivery[r] == Idle;
+        require !CHECK_OPEN_ON_ATTEMPT || self.row[r] == Open;
+        Self {
+            ..self,
+            delivery: self.delivery.update(r, Attempted),
+            last: None,
+        }
+    }
+
+    // Definite 4xx refusal (or pre-POST readResultRef error) clears post_once_attempts when open.
+    action deliver_refused_clear(self, r: Reminder) -> State {
+        require self.delivery[r] == Attempted && self.row[r] == Open;
+        Self {
+            ..self,
+            delivery: self.delivery.update(r, Idle),
+            last: None,
+        }
+    }
+
+    // Discord POST is accepted while post_once_attempts remains (lost reply, or fenced clearAttempt).
+    action deliver_post_lost(self, r: Reminder) -> State {
+        require self.delivery[r] == Attempted;
+        Self {
+            ..self,
+            delivery: self.delivery.update(r, PostedWithAttempt),
+            last: None,
+        }
+    }
+
+    // Discord POST (or recovery) stores channel_ref/dm_ref. Clearing attempt here is strictly weaker for safety.
+    action deliver_post_receipt(self, r: Reminder) -> State {
+        require self.delivery_has_attempt(r) && self.row[r] == Open;
+        Self {
+            ..self,
+            delivery: self.delivery.update(r, Receipted),
+            last: None,
+        }
+    }
+
+    // finish() marks an open receipted reminder as sent.
+    action deliver_finish_sent(self, r: Reminder) -> State {
+        require self.delivery[r] == Receipted && self.row[r] == Open;
+        Self {
+            ..self,
+            row: self.row.update(r, Sent),
+            last: None,
+        }
+    }
+
+    // failWithAttempts() marks an open unreceipted reminder as failed, keeping any attempt row.
+    action deliver_failed(self, r: Reminder) -> State {
+        require self.row[r] == Open && !self.delivery_has_receipt(r);
+        Self {
+            ..self,
+            row: self.row.update(r, Failed),
+            last: None,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any actor: Member {
+                any r: Reminder {
+                    any c: Call {
+                        self.cancel_commit(actor, r, c),
+                        self.cancel_commit_lost_reply(actor, r, c),
+                        self.cancel_update_failed(actor, r, c),
+                        self.cancel_miss(actor, r, c),
+                    }
+                }
+            },
+            self.cancel_confirm_reply(),
+            self.cancel_confirm_lost(),
+            any r: Reminder {
+                self.cancel_legacy(r),
+                self.deliver_begin(r),
+                self.deliver_refused_clear(r),
+                self.deliver_post_lost(r),
+                self.deliver_post_receipt(r),
+                self.deliver_finish_sent(r),
+                self.deliver_failed(r),
+            },
+        }
+    }
+
+    // Only the owner can cancel a reminder.
+    fn owner_only_cancel(self) -> Bool {
+        all r: Reminder {
+            match self.actual[r] {
+                Some(fact) => fact.actor == OWNER,
+                None => true,
+            }
+        }
+    }
+
+    // One keyed call can cancel at most one reminder.
+    fn one_call_at_most_one_reminder(self) -> Bool {
+        all ra: Reminder {
+            all rb: Reminder {
+                match (self.actual[ra], self.actual[rb]) {
+                    (Some(a), Some(b)) => (a.origin != Legacy && a.origin == b.origin) ==> ra == rb,
+                    _ => true,
+                }
+            }
+        }
+    }
+
+    // Stored cancel call metadata matches the actual transition.
+    fn stored_matches_actual(self) -> Bool {
+        all r: Reminder {
+            match (self.row[r], self.actual[r]) {
+                (Cancelled(Some(c)), Some(fact)) => fact.origin == Keyed(c),
+                (Cancelled(None), Some(fact)) => fact.origin == Legacy,
+                (Open, None) => true,
+                (Sent, None) => true,
+                (Failed, None) => true,
+                _ => false,
+            }
+        }
+    }
+
+    // A cancelled reminder is never posted to Discord.
+    fn cancelled_never_posted(self) -> Bool {
+        all r: Reminder {
+            !(self.actual[r] != None && self.delivery_was_posted(r))
+        }
+    }
+
+    // Strengthening invariant: a cancelled reminder has no delivery attempt or receipt.
+    fn cancelled_has_no_delivery(self) -> Bool {
+        all r: Reminder {
+            self.actual[r] != None ==> self.delivery[r] == Idle
+        }
+    }
+
+    // Strengthening invariant: a call awaiting confirmation missed at its UPDATE linearization point.
+    fn pending_implies_update_missed(self) -> Bool {
+        match self.pending {
+            Some(p) => (
+                p.actor != OWNER || self.row[p.reminder] != Open || self.call_used_in_actual(p.call)
+                || p.delivery_blocked
+            ),
+            None => true,
+        }
+    }
+
+    // A Confirmed reply is returned only to the owner for the exact call that cancelled an unposted reminder.
+    fn confirmed_is_truthful(self) -> Bool {
+        match self.last {
+            Some(obs) => obs.outcome == Confirmed
+            ==> (
+                obs.actor == OWNER && !self.delivery_was_posted(obs.reminder)
+                && match self.actual[obs.reminder] {
+                    Some(fact) => fact.origin == Keyed(obs.call),
+                    None => false,
+                }
+            ),
+            None => true,
+        }
+    }
+
+    // A Refused reply is returned only when the caller could not cancel an idle open owned reminder
+    // and did not already cancel it with this exact call.
+    fn refused_is_truthful(self) -> Bool {
+        match self.last {
+            Some(obs) => obs.outcome == Refused
+            ==> (
+                (
+                    obs.actor != OWNER
+                    || self.row[obs.reminder] != Open
+                    || self.delivery[obs.reminder] != Idle
+                    || obs.delivery_blocked
+                    || self.call_used_in_actual(obs.call)
+                )
+                && !(
+                    obs.actor == OWNER
+                    && match self.actual[obs.reminder] {
+                        Some(fact) => fact.origin == Keyed(obs.call),
+                        None => false,
+                    }
+                )
+            ),
+            None => true,
+        }
+    }
+
+    // A closed reminder (cancelled, sent, or failed) never changes status or recorded call.
+    fn closed_stays_closed(self, next: State) -> Bool {
+        all r: Reminder {
+            self.row[r] != Open ==> next.row[r] == self.row[r]
+        }
+    }
+
+    // Negation of retry recovery, used only by witness_retry_after_loss to prove reachability.
+    fn no_recovery_yet(self) -> Bool {
+        !self.recovered
+    }
+
+    // Negation of retry after a failed UPDATE, used only by witness_retry_after_failed_update.
+    fn no_retry_after_fail_yet(self) -> Bool {
+        !self.retried_after_fail
+    }
+}
+
+model safe {
+    type Member = {m1, m2};
+    type Reminder = {r1, r2};
+    type Call = {c1, c2};
+    const OWNER = m1;
+    const CHECK_OWNER = true;
+    const CHECK_OPEN = true;
+    const CHECK_NO_ATTEMPT_ON_CANCEL = true;
+    const CHECK_NO_RECEIPT_ON_CANCEL = true;
+    const CHECK_OPEN_ON_ATTEMPT = true;
+    const RECORD_CANCEL_CALL = true;
+    const CONFIRM_SAME_CALL = true;
+    const CHECK_CONFIRM_CALL_MATCH = true;
+    const CHECK_CONFIRM_OWNER = true;
+    const CHECK_SINGLE_REMINDER_PER_CALL = true;
+    const PRESERVE_UNKNOWN_ON_LOSS = true;
+    const FAILED_UPDATE_OUTCOME = Unknown;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::owner_only_cancel,
+        State::one_call_at_most_one_reminder,
+        State::stored_matches_actual,
+        State::cancelled_never_posted,
+        State::confirmed_is_truthful,
+        State::refused_is_truthful,
+    ];
+    inductive = [
+        State::owner_only_cancel,
+        State::one_call_at_most_one_reminder,
+        State::stored_matches_actual,
+        State::cancelled_never_posted,
+        State::cancelled_has_no_delivery,
+        State::pending_implies_update_missed,
+        State::confirmed_is_truthful,
+        State::refused_is_truthful,
+    ];
+    step_properties = [State::closed_stays_closed];
+    symmetry = [
+        Reminder,
+        Call,
+    ];
+    deadlock = false;
+}
+
+model no_owner_check {
+    ..safe;
+    const CHECK_OWNER = false;
+    invariants = [State::owner_only_cancel];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::owner_only_cancel);
+}
+
+model no_open_check {
+    ..safe;
+    const CHECK_OPEN = false;
+    invariants = [];
+    inductive = [];
+    step_properties = [State::closed_stays_closed];
+    expect = step_property(State::closed_stays_closed);
+}
+
+model no_attempt_check_on_cancel {
+    ..safe;
+    const CHECK_NO_ATTEMPT_ON_CANCEL = false;
+    invariants = [State::cancelled_never_posted];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::cancelled_never_posted);
+}
+
+model no_receipt_check_on_cancel {
+    ..safe;
+    const CHECK_NO_RECEIPT_ON_CANCEL = false;
+    invariants = [State::cancelled_never_posted];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::cancelled_never_posted);
+}
+
+model no_open_check_on_attempt {
+    ..safe;
+    const CHECK_OPEN_ON_ATTEMPT = false;
+    invariants = [State::cancelled_never_posted];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::cancelled_never_posted);
+}
+
+model no_cancel_call_recorded {
+    ..safe;
+    const RECORD_CANCEL_CALL = false;
+    invariants = [State::refused_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::refused_is_truthful);
+}
+
+model no_confirm_read {
+    ..safe;
+    const CONFIRM_SAME_CALL = false;
+    invariants = [State::refused_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::refused_is_truthful);
+}
+
+model no_confirm_call_match {
+    ..safe;
+    const CHECK_CONFIRM_CALL_MATCH = false;
+    invariants = [State::confirmed_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::confirmed_is_truthful);
+}
+
+model no_confirm_owner_check {
+    ..safe;
+    const CHECK_CONFIRM_OWNER = false;
+    invariants = [State::confirmed_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::confirmed_is_truthful);
+}
+
+model no_single_reminder_per_call {
+    ..safe;
+    const CHECK_SINGLE_REMINDER_PER_CALL = false;
+    invariants = [State::one_call_at_most_one_reminder];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::one_call_at_most_one_reminder);
+}
+
+model lost_reply_coerced_to_refused {
+    ..safe;
+    const PRESERVE_UNKNOWN_ON_LOSS = false;
+    invariants = [State::refused_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::refused_is_truthful);
+}
+
+model failed_update_coerced_to_refused {
+    ..safe;
+    const FAILED_UPDATE_OUTCOME = Refused;
+    invariants = [State::refused_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::refused_is_truthful);
+}
+
+model failed_update_coerced_to_confirmed {
+    ..safe;
+    const FAILED_UPDATE_OUTCOME = Confirmed;
+    invariants = [State::confirmed_is_truthful];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::confirmed_is_truthful);
+}
+
+model witness_retry_after_loss {
+    ..safe;
+    invariants = [State::no_recovery_yet];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::no_recovery_yet);
+}
+
+model witness_retry_after_failed_update {
+    ..safe;
+    invariants = [State::no_retry_after_fail_yet];
+    inductive = [];
+    step_properties = [];
+    expect = invariant(State::no_retry_after_fail_yet);
+}

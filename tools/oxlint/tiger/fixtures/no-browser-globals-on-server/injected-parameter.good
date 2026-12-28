@@ -1,0 +1,1 @@
+export const pageTitle = (doc: { readonly title: string }) => doc.title;

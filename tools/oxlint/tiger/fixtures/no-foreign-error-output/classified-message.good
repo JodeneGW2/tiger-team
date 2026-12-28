@@ -1,0 +1,9 @@
+import * as Effect from "effect/Effect";
+
+declare function fallbackReason(message: string): string;
+
+export const run = Effect.fail(new Error("429")).pipe(
+  Effect.catch(error => Effect.sync(() => {
+    console.warn(JSON.stringify({ event: "ai_fallback", error: fallbackReason(error.message) }));
+  })),
+);

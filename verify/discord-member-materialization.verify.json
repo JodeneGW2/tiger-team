@@ -1,0 +1,53 @@
+{
+  "family": "discord-member-materialization",
+  "promises": [
+    "A member history trigger can add a write during creation, promotion or undo. The final journal marker confirms success. A worker that lost its lock cannot change the roster.",
+    "The Discord audit post shows one detail per line. The saved entry keeps its original separators.",
+    "A current Discord member with no roster row can receive Member without a character or application. The role remains owned by the roster and follows normal reconciliation.",
+    "Member creation uses an absent-state plan and an atomic fenced insert, step marker, and journal. Repeated tool calls use the saved result.",
+    "Creation is explicitly not undoable. Existing reversible changes keep their current undo behavior.",
+    "Missing records for other roster roles, departed records, live roster-role conflicts, non-officers and Officer-rank changes receive clear safe refusals. Existing GM, Administrator, hierarchy and roster rules remain.",
+    "The roles skill reports the actual tool refusal and does not invent an application or character prerequisite."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/discord-admin-plan.ts",
+      "apps/bot/test/discord-admin-fixture.ts",
+      "apps/bot/src/discord-admin-http.ts",
+      "apps/bot/src/edit-distance.ts",
+      "apps/bot/src/discord-admin-snapshots.ts",
+      "apps/bot/src/agent-admin.ts",
+      "apps/bot/src/capabilities/admin.ts",
+      "apps/bot/src/capabilities/admin-contracts.ts",
+      "apps/bot/src/capabilities/admin-tools.ts",
+      "apps/bot/src/audit-outbox.ts",
+      "apps/bot/src/agent-skills-data.ts",
+      "apps/bot/test/operation-journal-review.test.ts",
+      "apps/bot/test/discord-admin-missing-roster.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.discord-member-materialization.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/operation-journal-review.test.ts",
+      "apps/bot/test/discord-admin-missing-roster.test.ts",
+      "apps/bot/test/operation-journal.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern=^the generated skill data is the Markdown files$",
+      "apps/bot/test/agent-skills.test.ts"
+    ]
+  ]
+}

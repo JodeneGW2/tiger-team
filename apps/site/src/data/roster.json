@@ -1,0 +1,31 @@
+{
+  "characters": [],
+  "classes_by_role": {
+    "tank": [
+      "warrior",
+      "paladin",
+      "druid"
+    ],
+    "healer": [
+      "priest",
+      "paladin",
+      "shaman",
+      "druid"
+    ],
+    "melee": [
+      "warrior",
+      "rogue",
+      "paladin",
+      "shaman",
+      "druid"
+    ],
+    "ranged": [
+      "hunter",
+      "mage",
+      "warlock",
+      "priest",
+      "shaman",
+      "druid"
+    ]
+  }
+}

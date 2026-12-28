@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+export function run(work: Effect.Effect<void, Error>, report: (defect: unknown) => void) {
+  return work.pipe(
+    Effect.catchDefect((defect) => Effect.sync(() => { report(defect); })),
+  );
+}

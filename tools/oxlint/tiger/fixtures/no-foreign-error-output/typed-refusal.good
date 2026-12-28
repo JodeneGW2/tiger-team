@@ -1,0 +1,9 @@
+class AdminPlanError extends Error {}
+
+declare function commandReply(content: string): Response;
+
+export function handle(error: unknown): Response {
+  if (error instanceof AdminPlanError) return commandReply(error.message);
+
+  return commandReply("Unable to apply changes.");
+}

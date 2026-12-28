@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+export function digest(input: string) {
+  return Effect.promise(() =>
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)),
+  );
+}

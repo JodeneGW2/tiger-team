@@ -1,0 +1,19 @@
+{
+  "reportData": {
+    "report": {
+      "summons": {
+        "data": [
+          { "timestamp": 12000, "targetID": 73, "targetInstance": 5 },
+          { "timestamp": 55000, "targetID": 73, "targetInstance": 6 }
+        ],
+        "nextPageTimestamp": null
+      },
+      "deaths": {
+        "data": [
+          { "timestamp": 32000, "targetID": 73, "targetInstance": 5 }
+        ],
+        "nextPageTimestamp": null
+      }
+    }
+  }
+}

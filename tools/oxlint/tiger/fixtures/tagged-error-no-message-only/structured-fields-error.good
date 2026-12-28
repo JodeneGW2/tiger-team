@@ -1,0 +1,5 @@
+import { Schema } from "effect";
+
+export class MissingRaidError extends Schema.TaggedError<MissingRaidError>()("MissingRaidError", {
+  raidId: Schema.String,
+}) {}

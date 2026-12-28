@@ -1,0 +1,18 @@
+---
+import { loadCopy, text } from '../lib/copy.ts';
+
+const copy = await loadCopy();
+
+const structure = Array.from(copy).flatMap(([key, value]) => {
+  if (!key.startsWith('roles.structure.') || !value.includes('::')) return [];
+
+  const separator = value.indexOf('::');
+
+  return [{ term: value.slice(0, separator).trim(), detail: value.slice(separator + 2).trim() }];
+});
+---
+<section class="structure-block" aria-labelledby="structure-title">
+  <h2 class="sub" id="structure-title">{text(copy, 'roles.structure.heading')}</h2>
+  <table class="structure"><tbody>{structure.map(row => <tr><th scope="row">{row.term}</th><td>{row.detail}</td></tr>)}</tbody></table>
+  <p class="note">{text(copy, 'roles.note')}</p>
+</section>

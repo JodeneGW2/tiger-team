@@ -1,0 +1,19 @@
+{
+  "family": "sentry-incident",
+  "scope": "Quartermaster diagnostics, Discord addon reports and Cloudflare alerts sent to Sentry as incidents. Focused offline checks with a fake network: no Sentry account, DSN or external call. Real delivery is checked by the owner against a Sentry project.",
+  "promises": [
+    "Only the exact text SENTRY_INCIDENTS_ENABLED=true turns the Sentry intake on. Then the Worker never calls the old automated issue triage webhook, also not after an error. Without a usable SENTRY_DSN (missing, not HTTPS, no key or no project) the intake is off and nothing is sent. With the switch off the direct route keeps its limits and duplicate checks. A temporary failure retries the batch. A permanent automated issue triage refusal retires the batch so newer reports can proceed.",
+    "An incident is one envelope with one event sent to the DSN's envelope endpoint with fetch. Only an HTTP 200 counts as sent. 429 is a retry. 408, 5xx, a timeout and a network failure are uncertain and are retried. Any other answer, a redirect and a 2xx other than 200 stop the send. Every answer body is cancelled. No Sentry package is loaded.",
+    "Each event has a fixed fingerprint and an event ID that comes from fixed values only, so Sentry groups by it and a repeated send is one event. The tags are incident_source (the source name of the old webhook), alert_type, and the fields of the incident.",
+    "Keep the original Quartermaster tags. Group detailed reports by addon version, category and operation or source location. Distinct samples have distinct event IDs. Retries retain the same ID. Use the addon release for addon errors. A report that Sentry took stays sent when a later one fails. A temporary failure stays pending. A permanent refusal retires only that report and the batch continues.",
+    "A Discord addon report is one issue with the tag report_key: the first 24 lowercase hex characters of the SHA-256 of the decimal message ID. Only cleaned report text accompanies the key. No message ID, author, channel, guild or attachment flag is added. The existing claim, lease, limit, retry and stop rules of the report hold.",
+    "A Cloudflare alert still queues the DM and the log fallback first, and a failed Sentry send requests a retry without a second DM. Sentry gets only the alert type (lowercase words and underscores, else unknown) and a hash of the delivery: no name, text or secret.",
+    "Only signed notifications for new and reopened issues from the two approved projects can enqueue automated issue triage work. Require an automated issue triage destination. Recover failed queue sends. Give each reopen a distinct name and use the same delivery key on retries, including after the five-minute grouping window. Forward only issue references. A permanent automated issue triage refusal ends the job.",
+    "The cloud session reads the report channel when the intake is on: Sentry with a usable DSN, or the fixer URL with the switch off."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/src/sentry-webhook.ts", "apps/bot/test/sentry-webhook.test.ts", "apps/bot/src/sentry-incident.ts", "apps/bot/src/alert-webhook.ts", "apps/bot/src/addon-report.ts", "apps/bot/src/discord-standby.ts", "apps/bot/test/sentry-incident.test.ts", "apps/bot/test/alert-webhook.test.ts", "apps/bot/test/addon-report.test.ts", "apps/bot/test/discord-standby.test.ts"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "-p", "verify/tsconfig.sentry-incident.json"],
+    ["node", "--test", "apps/bot/test/sentry-webhook.test.ts", "apps/bot/test/index.test.ts", "apps/bot/test/sentry-incident.test.ts", "apps/bot/test/alert-webhook.test.ts", "apps/bot/test/addon-report.test.ts", "apps/bot/test/addon-report-text.test.ts", "apps/bot/test/discord-standby.test.ts"]
+  ]
+}

@@ -1,0 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const DIR = new URL("../skills/", import.meta.url).pathname;
+
+export const text = readFileSync(join(DIR, "a.md"), "utf8");

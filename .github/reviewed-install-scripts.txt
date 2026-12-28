@@ -1,0 +1,6 @@
+package-lock.json core-js-pure
+package-lock.json esbuild
+package-lock.json fsevents
+package-lock.json protobufjs
+package-lock.json workerd
+tools/coherence/package-lock.json fsevents

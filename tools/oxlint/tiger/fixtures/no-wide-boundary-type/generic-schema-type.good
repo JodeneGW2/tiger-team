@@ -1,0 +1,1 @@
+export type DecodedOf<S extends { readonly Type: string | number }> = S["Type"];

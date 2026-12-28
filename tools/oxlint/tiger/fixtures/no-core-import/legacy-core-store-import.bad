@@ -1,0 +1,3 @@
+import { open } from "./stores/core/writes.ts";
+
+export const run = open;

@@ -1,0 +1,11 @@
+const Effect = {
+  catch: (fn: () => unknown) => fn(),
+  ignore: (value: unknown) => value,
+  void: 0,
+};
+
+export function run(work: unknown) {
+  Effect.ignore(work);
+
+  return Effect.catch(() => Effect.void);
+}

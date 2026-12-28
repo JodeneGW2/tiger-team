@@ -1,0 +1,5 @@
+{
+  "test": "go test ./internal/update ./internal/syncer -run '^{filter}$' -v",
+  "testMatch": "(^|\\n)--- PASS: ",
+  "testSkip": "(^|\\n)--- SKIP: "
+}

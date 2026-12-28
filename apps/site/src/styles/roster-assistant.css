@@ -1,0 +1,152 @@
+.roster-workspace, .roster-picker-disclosure, [data-roster-body], .group-board { min-width: 0; }
+.roster-picker-disclosure > summary { display: none; }
+body:has(.assistant-open) { --assistant-width: clamp(18rem, 21vw, 25rem); }
+.events-app [data-assistant][open] {
+  position: fixed;
+  z-index: 20;
+  inset: var(--events-viewport-top, 0px) 0 auto auto;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, var(--assistant-width));
+  max-width: none;
+  height: var(--events-viewport-height, 100dvh);
+  max-height: none;
+  padding: var(--events-safe-top) max(var(--space-4), var(--events-safe-right)) max(var(--space-4), var(--events-safe-bottom)) max(var(--space-4), var(--events-safe-left));
+  background: var(--raise);
+  color: var(--text);
+  border: 0;
+  border-left: 1px solid var(--line-strong);
+  overscroll-behavior: contain;
+  font-size: var(--text-small);
+  line-height: 1.45;
+}
+[data-assistant]::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .events-app [data-assistant][open] { animation: assistant-in 180ms var(--ease-out); }
+  @keyframes assistant-in { from { transform: translateX(100%); } }
+}
+[data-assistant] header { display: flex; align-items: center; justify-content: space-between; padding-block: var(--space-2); border-bottom: 1px solid var(--line); }
+[data-assistant] h2 { margin: 0; display: flex; align-items: center; gap: var(--space-2); }
+[data-assistant] h2::before { content: ""; width: 1.65rem; height: 2rem; background: url("/images/hero-strike-440.webp") center / contain no-repeat; mix-blend-mode: screen; }
+.events-app [data-assistant-close] { width: 2.5rem; font-size: var(--text-figure); }
+[data-assistant-starters] { display: grid; gap: var(--space-2); padding-top: var(--space-4); overflow-y: auto; }
+[data-assistant-starters] strong { font: 600 var(--text-lead)/1.25 var(--font-display); margin-bottom: var(--space-1); }
+.events-app [data-assistant-starters] button { display: flex; justify-content: space-between; align-items: center; text-align: left; font-size: var(--text-small); padding: var(--space-2) var(--space-3); }
+[data-assistant-starters] button::after { content: "↗"; color: var(--accent); }
+[data-assistant-log] { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; scrollbar-width: thin; }
+
+[data-assistant-log] article { padding-block: var(--space-3); margin: var(--space-3) 0; }
+[data-assistant-log] p { margin: 0; white-space: pre-wrap; }
+[data-assistant-log] p + p { margin-top: var(--space-2); }
+.chat-question { white-space: pre-wrap; justify-self: end; width: fit-content; max-width: 92%; margin-left: auto !important; padding-inline: var(--space-3); background: color-mix(in srgb, var(--accent) 13%, var(--raise)); border-radius: .8rem .8rem .1rem .8rem; }
+.chat-reply::before { content: "Raid assistant"; display: block; margin-bottom: var(--space-1); font: 600 var(--text-body)/1.3 var(--font-display); color: var(--focus-ring); }
+[data-assistant-log] .chat-reply h3 { font: 600 var(--text-body)/1.3 var(--font-display); margin: var(--space-3) 0 var(--space-1); }
+.chat-reply :is(ul,ol) { margin: var(--space-2) 0; padding-left: var(--space-5); list-style: revert; }
+.chat-reply li + li { margin-top: var(--space-1); }
+.chat-reply li::marker { color: var(--focus-ring); }
+.events-app [data-assistant-latest] { margin-left: auto; min-width: 2.5rem; padding: 0; color: var(--focus-ring); font-size: var(--text-lead); }
+.events-app [data-assistant-status] button { padding: var(--space-1) var(--space-2); color: var(--focus-ring); }
+.chat-question small { display: block; color: var(--dim); }
+[data-assistant-status] { margin: var(--space-2) 0; font-size: var(--text-small); color: var(--dim); }
+[data-assistant-status]:empty { display: none; }
+[data-thinking]::before { content: ""; display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); margin-right: var(--space-2); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-thinking]::before { animation: thinking 850ms ease-in-out alternate infinite; }
+  @keyframes thinking { to { opacity: .25; } }
+}
+.assistant-change { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; border-top: 2px solid var(--accent); padding: var(--space-3); margin-top: var(--space-4); background: var(--bg); font-size: var(--text-small); }
+.assistant-change summary { cursor: pointer; font-weight: 600; padding-block: var(--space-2); }
+.assistant-change summary::marker { color: var(--accent); }
+.events-app .assistant-change button { padding: var(--space-1) var(--space-2); }
+.assistant-change p { padding-top: var(--space-2); }
+.assistant-change p strong { display: block; }
+.assistant-moved { box-shadow: inset 3px 0 var(--accent); }
+.assistant-moved button:first-child::after { content: "•"; color: var(--accent); }
+[data-assistant-form] { flex: none; margin-top: var(--space-3); display: flex; padding: var(--space-2); background: var(--bg); border: 1px solid var(--line-strong); align-items: flex-end; gap: var(--space-2); border-radius: .6rem; }
+[data-assistant-dock]:not(:empty) {
+  --dock-gap: max(var(--space-3), var(--events-safe-right), var(--events-safe-left));
+  position: fixed;
+  z-index: 7;
+  inset-inline: var(--dock-gap);
+  margin-inline: auto;
+  bottom: calc(100dvh - var(--events-viewport-top, 0px) - var(--events-viewport-height, 100dvh) + var(--events-safe-bottom) + var(--space-3));
+  max-width: 35rem;
+}
+[data-assistant-dock] form {
+  margin: 0;
+  padding: var(--space-1);
+  gap: var(--space-1);
+  border-radius: 1.85rem;
+  background: color-mix(in srgb, var(--raise) 91%, var(--text));
+  box-shadow: 0 .25rem 1rem color-mix(in srgb, var(--bg) 75%, transparent);
+  font-size: var(--text-body);
+}
+.events-app [data-assistant-dock] [data-assistant-toggle] {
+  width: 2.5rem;
+  min-height: 2.5rem;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: url("/images/hero-strike-440.webp") center / 1.35rem auto no-repeat;
+  mix-blend-mode: screen;
+}
+[data-assistant] [data-assistant-toggle] { display: none; }
+.events-app [data-assistant-dock] textarea { padding: var(--space-2) 0; line-height: 1.5; }
+.events-app [data-roster-body] :focus { scroll-margin-bottom: 5rem; }
+[data-assistant-dock] textarea::placeholder { color: var(--dim); }
+.events-app [data-rosters]:has([data-assistant-dock]:not([hidden]):not(:empty)) [data-roster-notice]:not(:empty) { bottom: calc(5rem + var(--events-safe-bottom)); }
+[data-assistant-form]:focus-within { border-color: var(--accent); }
+.events-app [data-assistant-form] textarea { flex: 1; min-width: 0; min-height: 2.5rem; max-height: 8em; resize: none; color: var(--text); font: inherit; background: transparent; border: 0; outline: none; padding: var(--space-1); }
+.events-app [data-assistant-form] :is([data-assistant-send],[data-assistant-stop]) { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; border-radius: 50%; }
+.events-app [data-assistant-form] [data-assistant-send]:disabled { background: var(--raise); border-color: var(--line); color: var(--dim); }
+:is([data-assistant-send],[data-assistant-stop]) svg { width: 1.35rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-assistant] > small { font-size: var(--text-note); line-height: 1.35; color: var(--dim); margin-top: var(--space-3); }
+.events-app:is([data-layout="pip"], [data-layout="grid"]) :is([data-assistant-dock], [data-assistant]) { display: none; }
+@media (min-width: 68rem) {
+  body:has(.assistant-open) { padding-right: var(--assistant-width); }
+  .events-app[data-surface="website"]:has(.assistant-open) .events-header { right: max(calc(var(--assistant-width) + 1.5rem), (100% - 126rem + var(--assistant-width))/2); }
+}
+@media (min-width: 68rem) and (width < 105rem) {
+  .events-app .assistant-open .roster-layout { grid-template-columns: minmax(0,1fr); }
+  .assistant-open .roster-picker-disclosure { display: none; }
+}
+@media (min-width: 105rem) and (width < 116rem) {
+  .events-app [data-rosters].assistant-open { --rail: 18rem; }
+  .events-app .assistant-open .roster-seat .roster-name { font-size: var(--text-note); }
+  .events-app .assistant-open .roster-seat:not(.roster-away *) { gap: 0; }
+}
+@media (width < 68rem) {
+  html:has([data-assistant]:modal) { overflow: hidden; }
+  .events-app [data-assistant][open] { width: min(100%, 26rem); }
+}
+@media (max-height: 32rem) {
+  [data-assistant] > small { display: none; }
+}
+.chat-stream { white-space: pre-wrap; }
+.chat-stream::after { content: ""; display: inline-block; width: .4em; height: .9em; background: var(--accent); margin-left: var(--space-1); vertical-align: middle; }
+.raid-report { margin-top: var(--space-3); padding: var(--space-3); border-top: 2px solid var(--accent); background: var(--bg); font-size: var(--text-note); }
+.raid-report > strong { display: block; font: 700 var(--text-lead)/1.25 var(--font-display); margin-bottom: var(--space-2); }
+.raid-totals { display: grid; grid-template-columns: repeat(4,1fr); padding-block: var(--space-2); text-align: center; color: var(--dim); }
+.raid-totals strong { display: block; font: 700 var(--text-lead)/1.2 var(--font-display); color: var(--text); }
+.raid-report details { border-top: 1px solid var(--line); }
+.raid-report summary { cursor: pointer; padding-block: var(--space-2); }
+.raid-report details > p { padding-bottom: var(--space-2); }
+.raid-report [data-gain] { display: flex; gap: var(--space-2); align-items: center; }
+.raid-report [data-gain="false"] { color: var(--focus-ring); }
+.raid-report img { width: 1.25rem; height: 1.25rem; }
+.events-app .raid-report .buff-strip { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: var(--space-1); }
+.events-app .raid-report > .buff-panel .buff-strip { grid-template-columns: repeat(6, minmax(0,1fr)); }
+.raid-report > span { display: block; margin-block: var(--space-2); }
+.events-app .raid-report .buff-strip button { width: 100%; height: auto; min-width: 0; aspect-ratio: 1; }
+.events-app .raid-report > button { width: 100%; margin-top: var(--space-2); }
+[data-report="Metrics"].raid-totals { grid-template-columns: repeat(auto-fit, minmax(min(3.4rem, 100%), 1fr)); }
+.report-rows[data-report="Options"] > div { display: grid; gap: var(--space-1); }
+.report-rows[data-report="Options"] > div > span:first-child { font-weight: 600; }
+.report-rows[data-report="Options"] > div > span + span { text-align: left; }
+.report-rows > * { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2); }
+.report-rows > * + * { border-top: 1px solid var(--line); }
+.report-rows > div > span + span { color: var(--dim); text-align: right; }
+.report-rows > label { cursor: pointer; justify-content: start; }
+.report-rows input { accent-color: var(--accent); flex: none; width: 1rem; height: 1rem; }
+.report-rows input:checked + span { text-decoration: line-through; color: var(--dim); }

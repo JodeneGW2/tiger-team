@@ -1,0 +1,39 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+function makeTempFixture() {
+  const root = mkdtempSync(join(tmpdir(), "tiger-helper-"));
+
+  return { root };
+}
+
+function makeDisposableFixture() {
+  const root = mkdtempSync(join(tmpdir(), "tiger-disposable-"));
+
+  return {
+    root,
+    dispose() {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+const suiteRoot = mkdtempSync(join(tmpdir(), "tiger-suite-"));
+
+after(() => rmSync(suiteRoot, { recursive: true, force: true }));
+
+test("nested temp dir under cleaned suite root", () => {
+  const child = mkdtempSync(join(suiteRoot, "child-"));
+  const fixture = makeTempFixture();
+  const disposable = makeDisposableFixture();
+
+  try {
+    void child;
+    void fixture.root;
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+    disposable.dispose();
+  }
+});

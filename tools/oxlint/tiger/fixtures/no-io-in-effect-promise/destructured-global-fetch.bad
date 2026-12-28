@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+const { fetch: request } = globalThis;
+
+export function load(url: string) {
+  return Effect.promise(() => request(url));
+}

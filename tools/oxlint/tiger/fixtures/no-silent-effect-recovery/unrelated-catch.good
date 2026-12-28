@@ -1,0 +1,5 @@
+import * as Effect from "effect/Effect";
+
+export function run(promise: Promise<void>) {
+  return promise.catch(() => Effect.void);
+}

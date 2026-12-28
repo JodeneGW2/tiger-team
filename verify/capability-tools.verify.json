@@ -1,0 +1,45 @@
+{
+  "family": "capability-tools",
+  "scope": "Focused offline checks of the local capability CLI and stdio MCP server. Full repository checks run in hosted CI.",
+  "promises": [
+    "The catalog marks all three Legendary results private. Members get the list and their own actions. Only officers get the management tool. The offline catalog loads the Legendary schemas without the database implementation.",
+    "list_capabilities pages through every AGENT_TOOLS entry, sorted by name, with its exact row of the access table and a one-sentence summary, at most 50 entries a page.",
+    "The member audience lists only tools of the member toolbox. Officer admin tools stay out of it. The tools report the existing access rules and change none of them.",
+    "describe_capability returns the full description and JSON parameter schema of a registry tool. Every registered tool has a definition. The CLI and MCP server load contracts without the bot or its providers. Published schemas for Discord reads (including find_discord_member after continuation) and create_poll match their input validators.",
+    "project_report returns the result of the bot's projectReport for synthetic ah_price or craft_cost result texts, with every kind that those results support. Unusable text gives no report and no kinds.",
+    "Each tool is one contract and one handler. The CLI and the stdio MCP server call the Effect toolkit made from those contracts, with strict input decoding, and give the same JSON for the same input. The server accepts only contracts marked read-only, non-destructive, idempotent and closed-world. The contract supplies all four MCP hints and the name used to register the handler.",
+    "Malformed JSON, an unknown key, a value out of range, an unknown tool name, an unsupported source or kind, and inputs over the bounds are refused by the CLI (exit 2, no output) and by the MCP server, which keeps serving.",
+    "Responses stay bounded: a page, each description and the largest supported report stay under fixed sizes.",
+    "The Markdown reference has one row per registry tool from the same metadata as the list, and docs/agent-tool-access.md equals it.",
+    "The tools run no bot tool, read no credential or saved result, use no network, write no file and start no process. The tests run them in Node's permission model with read access to the checkout only."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "tools/capabilities/capabilities.ts",
+      "apps/bot/src/agent-definitions.ts",
+      "apps/bot/test/offline-imports.ts",
+      "apps/bot/test/capability-tools.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "tools/capabilities/tsconfig.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/capability-tools.test.ts"
+    ],
+    [
+      "npm",
+      "run",
+      "check:docs"
+    ]
+  ]
+}

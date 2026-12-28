@@ -1,0 +1,23 @@
+{
+  "coherence": {
+    "PostToolUse": [
+      {
+        "matcher": "^(?:write_file|edit_file|create_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=$PWD; while [ \"$d\" != / ] && [ ! -f \"$d/tools/coherence/hook.sh\" ]; do d=$(dirname \"$d\"); done; [ -f \"$d/tools/coherence/hook.sh\" ] && exec sh \"$d/tools/coherence/hook.sh\" hook-antigravity PostToolUse; echo 'Coherence hook wrapper tools/coherence/hook.sh was not found, so edit advice is off. Check that this is the full checkout.' >&2; exit 0",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "d=$PWD; while [ \"$d\" != / ] && [ ! -f \"$d/tools/coherence/hook.sh\" ]; do d=$(dirname \"$d\"); done; [ -f \"$d/tools/coherence/hook.sh\" ] && exec sh \"$d/tools/coherence/hook.sh\" hook-antigravity PreInvocation; echo 'Coherence hook wrapper tools/coherence/hook.sh was not found, so edit advice is off. Check that this is the full checkout.' >&2; printf '%s\\n' '{\"injectSteps\":[{\"systemMessage\":{\"systemMessage\":\"Coherence hook wrapper tools/coherence/hook.sh was not found, so edit advice is off. Check that this is the full checkout.\"}}]}'; exit 0",
+        "timeout": 60
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "family": "quartermaster-qa",
+  "scope": "Quartermaster client, installer and Worker. Use the addon development shell. The nightly handoff checks need Lua and Python: use the default development shell.",
+  "promises": [
+    "Only earlier passing or advisory samples of a scenario contribute to its performance baseline.",
+    "A local run measures frame delays, event time, messages, restricted values and total Lua memory. Stop freezes it. Reload ends it.",
+    "Sharing ends on reset or demo entry. The first repeat in each shared run replaces earlier counts. Later repeats keep that sample. Corrupt saved counts cannot block a report.",
+    "Search and scroll must change the recipe list. All credit changes match the eligible raiders, including manual awards. Hidden numbers and objects cannot reach the outbox.",
+    "Only a shared run with reports enabled can attach counts to new error evidence. Invalid counts do not remove valid error detail in the uploader.",
+    "QA counts reach Sentry as context. They do not change issue grouping or cause a second send.",
+    "Only known historical evidence can select a synthetic test. New and incomplete events give different failure codes.",
+    "The client records a deliberate error with a location. Each control must detect the specific fault in a temporary addon copy.",
+    "The same seed repeats raid actions. The simulator checks loot, messages, reloads and limits on work.",
+    "A raider who leaves and returns revives an earlier no-winner item. The simulator delivers it before the next item, so a pending delivery cannot hide the oracle's expected winner. Without that delivery the next item on the same ledger waits and the check fails.",
+    "Opening Overview 270 more times after 30 warmup cycles keeps less than 128 KiB of additional Lua memory.",
+    "The nightly run keeps every QA gate and runs each step even after a failure. A failed step puts the run link, commit, seed, profile, step count and a replay command that repeats the failure in the run summary. Only known runner lines reach it. Raw reports and live data do not.",
+    "The nightly summary shows each performance scenario with its share of every budget and its change from earlier nights. A rise of 10 points of budget is flagged. CPU time is shown and never fails the run. A passing performance step with no readable rows fails the run."
+  ],
+  "checks": [
+    ["lua", "addon/test/qa-live.test.lua"],
+    ["sh", "addon/test/qa-mutations.sh"],
+    ["sh", "addon/test/qa-controls.sh"],
+    ["lua", "addon/test/qa/run.lua", "713941", "120"],
+    ["lua", "addon/test/qa-pending-delivery.test.lua"],
+    ["lua", "addon/test/qa/run.lua", "1000088", "500", "--profile", "combat_lockdown_packets", "--stop-at", "318", "--sim-only", "--no-shrink"],
+    ["sh", "addon/test/diagnostics-roundtrip.test.sh"],
+    ["go", "-C", "tools/qm-uploader", "test", ".", "./internal/diagnostics", "./internal/api", "./internal/app", "./internal/installer"],
+    ["node", "--test", "apps/bot/test/qa-replay.test.ts", "apps/bot/test/addon-diagnostics-detail.test.ts", "apps/bot/test/addon-diagnostics-route.test.ts", "apps/bot/test/changelog.test.ts"],
+    ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster"],
+    ["sh", "addon/test/qa/nightly.test.sh"],
+    ["python3", "-m", "unittest", "discover", "-s", ".github/scripts", "-p", "test_qa_nightly.py"]
+  ]
+}

@@ -1,0 +1,3 @@
+import { postOnce } from "@tiger/core/discord";
+
+export const ensurePosted = (key: string) => postOnce(key);

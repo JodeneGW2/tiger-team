@@ -1,0 +1,44 @@
+name: Daily maintenance report
+
+on:
+  schedule:
+    - cron: "13 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  maintenance:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 20
+    env:
+      CI: "true"
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3 (the v1 tag)
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+      - name: Restore Nix node_modules
+        id: nix-node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            apps/*/node_modules
+            packages/*/node_modules
+          key: nix-root-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'package-lock.json', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}
+      - name: Restore Nix Coherence node_modules
+        id: nix-coherence-node-modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/coherence/node_modules
+          key: nix-root-coherence-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'tools/coherence/package-lock.json', 'tools/coherence/package.json') }}
+      - name: Install packages
+        if: steps.nix-node-modules.outputs.cache-hit != 'true' || steps.nix-coherence-node-modules.outputs.cache-hit != 'true'
+        run: nix develop --command npm run setup
+      - name: Run daily maintenance report
+        run: nix develop --command python3 -I .github/scripts/maintenance.py --summary-file "$GITHUB_STEP_SUMMARY"

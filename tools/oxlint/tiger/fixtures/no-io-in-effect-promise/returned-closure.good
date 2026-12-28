@@ -1,0 +1,5 @@
+import * as Effect from "effect/Effect";
+
+export function deferLoad(url: string) {
+  return Effect.promise(async () => () => fetch(url));
+}

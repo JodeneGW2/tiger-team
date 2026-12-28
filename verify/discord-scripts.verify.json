@@ -1,0 +1,47 @@
+{
+  "family": "discord-scripts",
+  "scope": "Offline checks for the Discord administration scripts.",
+  "promises": [
+    "The audit checks the configured review channel before it reports access to all required channels.",
+    "Each script checks the bot identity before it reads or changes guild data. The audit only reads data.",
+    "Role changes and channel permissions use the expected paths and request bodies. Check mode sends no changes.",
+    "Role icons must have a PNG signature and a size of 256 KiB or less.",
+    "The report reply finds the exact production report by its key, pings only the author and sends each kind of reply (question, update, fixed) once. A wrong issue, a missing report or a bad message sends nothing."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/scripts/discord-script.ts",
+      "apps/bot/scripts/discord-audit.ts",
+      "apps/bot/scripts/discord-overwrites.ts",
+      "apps/bot/scripts/member-roles.ts",
+      "apps/bot/scripts/rank-icons.ts",
+      "apps/bot/scripts/reply-to-report.ts",
+      "apps/bot/scripts/role-colors.ts",
+      "apps/bot/test/discord-audit.test.ts",
+      "apps/bot/test/discord-overwrites.test.ts",
+      "apps/bot/test/reply-to-report.test.ts",
+      "apps/bot/test/role-scripts.test.ts",
+      "apps/bot/test/member-role-setup.test.ts",
+      "apps/bot/test/discord-fetch-callers.test.ts"
+    ],
+    [
+      "npm",
+      "run",
+      "typecheck"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/discord-audit.test.ts",
+      "apps/bot/test/discord-overwrites.test.ts",
+      "apps/bot/test/reply-to-report.test.ts",
+      "apps/bot/test/role-scripts.test.ts",
+      "apps/bot/test/member-role-setup.test.ts",
+      "apps/bot/test/discord-fetch-callers.test.ts"
+    ]
+  ]
+}

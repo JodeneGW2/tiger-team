@@ -1,0 +1,23 @@
+{
+  "family": "sentry-telemetry",
+  "scope": "Focused offline checks of the Sentry hooks in both Workers. No Sentry account, DSN or network is used. Real event checks run locally against a Sentry project by the owner.",
+  "promises": [
+    "Without SENTRY_DSN a Worker sends nothing and behaves as before. Both bot workflows and both active Durable Object classes use the Worker telemetry settings. The Node tests never load the Sentry package: only the production entries do.",
+    "Every error, span, breadcrumb and log is rebuilt from strict scrubbing rules before it leaves the Worker. A raw message, request, URL, header, cookie, user, Discord ID, member name, binding name, SQL text, prompt or AI answer never passes, whatever the SDK or an integration added.",
+    "An error keeps its standard Error class, its stack (file base name, function and position), its trace link, sanitized operational breadcrumbs and safe values for area, step, failure and fingerprint. Its message becomes the operational failure code or the class name. Both Worker release ID formats survive filtering.",
+    "A span keeps its timing and status. A step of this code and a camelCase or snake_case RPC method keep their names; every other span is named by its operation. Database spans are dropped.",
+    "A log passes when its event name is a registered event or a multi-segment snake_case/dotted operational identifier and keeps only safe structured operational labels, booleans, bounded integers and validated Sentry metadata. Free text, single-word member names, bindings, secrets and snowflakes are dropped. The trace header of an envelope names no transaction.",
+    "Every trace is kept on a local run and one in ten in production. Each event carries the release and the environment. Nothing propagates to another service.",
+    "Scheduled steps, queue jobs, queue lookup retries, maintenance failures, schedule state failures, suppressed transient runs and agent runs report failures or structured events without duplicate exceptions. Transient and final failures share the same issue key. A failed step raises no second issue for the cron summary. The automated issue triage relay does not report a failed delivery back to itself. Step times and run summaries are numbers.",
+    "A telemetry failure never changes the work.",
+    "The agent worker sends a failed RPC event, fallback decision logs with fixed codes and bounded elapsed ms, a run summary log and no secret, model ID or gateway name from the prompt, the reply, the request ID, the bindings or the conversation."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "packages/core/src/telemetry.ts", "packages/core/src/sentry-sink.ts", "packages/core/test/telemetry.test.ts", "apps/bot/src/main.ts", "apps/bot/src/index.ts", "apps/bot/src/bot-runner.ts", "apps/bot/src/e2e-stage.ts", "apps/bot/sentry-env.ts", "apps/bot/alchemy.run.ts", "apps/agent/src", "apps/agent/alchemy.run.ts", "apps/agent/test"],
+    ["npm", "run", "typecheck"],
+    ["npm", "run", "typecheck", "--workspace", "@tiger/agent"],
+    ["node", "--test", "packages/core/test/telemetry.test.ts", "apps/bot/test/scheduled.test.ts", "apps/bot/test/queue-policy.test.ts", "apps/bot/test/bot-runner.test.ts", "apps/bot/test/index.test.ts"],
+    ["npm", "run", "build", "--workspace", "@tiger/agent"],
+    {"argv": ["node", "--test", "test/*.test.ts"], "cwd": "apps/agent"}
+  ]
+}

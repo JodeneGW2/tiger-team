@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { expect } from "vitest";
+
+let counter = 0;
+const nextId = () => ++counter;
+
+const state = {
+  get id() {
+    return nextId();
+  },
+};
+
+test("independent expected values, getters, and distinct calls", () => {
+  const actual = { count: 1, items: ["a"] };
+  const expected = { count: 1, items: ["a"] };
+
+  assert.equal(actual.count, expected.count);
+  assert.deepEqual(actual.items, ["a"]);
+  assert.notEqual(nextId(), nextId());
+  assert.notEqual(state.id, state.id);
+  expect(actual.count).toBe(1);
+});

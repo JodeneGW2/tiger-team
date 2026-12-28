@@ -1,0 +1,17 @@
+{
+  "testJson": [
+    "node", "../../tools/coherence/test-json.mjs", "{out}", "{filter}", "--node",
+    "test/agent-parity.test.ts", "test/addon-api.test.ts", "test/addon-diagnostics-detail.test.ts", "test/addon-strategy-edits.test.ts", "test/index.test.ts",
+    "test/addon-report.test.ts", "test/sentry-webhook.test.ts", "test/role-reconciliation-nickname.test.ts",
+    "test/warcraftlogs-live-fallback.test.ts", "test/raid-events.test.ts", "test/events-post-time.test.ts", "test/changelog.test.ts",
+    "test/discord-format.test.ts", "test/officer-digest.test.ts", "test/role-reconciliation.test.ts",
+    "test/loot-transparency.test.ts", "test/raid-roster-text.test.ts", "test/warcraftlogs-pull.test.ts", "test/raid-jobs.test.ts",
+    "test/queue-policy.test.ts", "test/health-check.test.ts",
+    "test/run-log.test.ts", "test/agent-catalog.test.ts", "test/capability-contract.test.ts", "test/bot-runner.test.ts",
+    "test/core/raid-roster-named.test.ts", "test/core/addon-settlement-timing.test.ts", "test/core/addon-trade-report.test.ts", "test/core/addon-raid-binding.test.ts",
+    "test/job-lifecycle-sql.test.ts", "test/work-order-lifecycle-sql.test.ts", "test/admin-operation-lifecycle-sql.test.ts", "test/lifecycle-fault-replays.test.ts",
+    "test/agent-tools-api.test.ts", "test/chat-parity-coverage.test.ts",
+    "--effect",
+    "apps/bot/test/effect/warcraftlogs-service.effect.test.ts"
+  ]
+}

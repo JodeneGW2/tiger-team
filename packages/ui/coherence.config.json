@@ -1,0 +1,6 @@
+{
+  "testJson": [
+    "node", "../../tools/coherence/test-json.mjs", "{out}", "{filter}", "--node",
+    "test/card-schema.test.ts"
+  ]
+}

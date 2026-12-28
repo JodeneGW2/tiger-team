@@ -1,0 +1,5 @@
+import { Schema } from "effect";
+
+export class OpaqueError extends Schema.TaggedError<OpaqueError>()("OpaqueError", {
+  message: Schema.String,
+}) {}

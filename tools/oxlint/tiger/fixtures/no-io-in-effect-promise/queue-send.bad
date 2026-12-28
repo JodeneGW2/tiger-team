@@ -1,0 +1,9 @@
+import * as Effect from "effect/Effect";
+
+interface Env {
+  readonly JOBS: { send(message: { readonly id: string }): Promise<void> };
+}
+
+export function enqueue(env: Env, id: string) {
+  return Effect.promise(() => env.JOBS.send({ id }));
+}

@@ -1,0 +1,11 @@
+---
+import Posting from '../../components/Posting.astro';
+import { roleGroups } from '../../lib/roles.ts';
+
+export function getStaticPaths() {
+  return roleGroups.flat().map(slug => ({ params: { slug }, props: { slug } }));
+}
+
+const { slug } = Astro.props;
+---
+<Posting slug={slug} />

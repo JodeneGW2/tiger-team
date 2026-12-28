@@ -1,0 +1,31 @@
+{
+  "family": "addon-diagnostics",
+  "scope": "Quartermaster error reporting, uploader delivery and the private T3 handoff.",
+  "promises": [
+    "A failed diagnostic write logs the operation and failure class without the uploaded data.",
+    "The uploader and bot accept every registered addon event as a fixed error label, including PLAYER_LOGOUT. The reports exclude message text.",
+    "Raid Tools skips restricted health and power values. It can read normal values again when the game lifts the restriction.",
+    "The addon keeps at most eight distinct live errors. It omits names, messages and raw errors. Turning off reports clears the list without changing local diagnostics.",
+    "Raid Tools, UI callbacks, failed script registrations and startup failures use fixed labels. A failed startup timer respects the saved opt-out. Combat errors stay silent. The uninstall test stops only its own test uploader.",
+    "Linked uploaders skip disabled or unchanged reports. Reporting failures do not stop normal sync. The uploader honors Retry-After across account files.",
+    "The Worker accepts only known errors from authenticated devices. It limits request size and rate and keeps one row per version, code and context for plain reports.",
+    "Older uploaders can still read the three-field records. Matching detail adds a fixed category, trigger, operation, optional client and game state, up to six addon frames and eight recent events. Opt-out clears both tables.",
+    "Every supported trigger, category, site and addon file passes through all three readers. Nested failures cannot start another report. Long callbacks retain stacks. Deferred startup reports keep the trigger and category. A synthetic saved report crosses Lua, Go, the authenticated Worker and a simulated Sentry endpoint. Two uploads yield one event. Detailed batches have a 16384 byte limit. No names, raw errors, paths or arbitrary labels are accepted.",
+    "New call paths, game builds, combat states and hit milestones can produce fresh evidence. Replays reuse the event ID without adding cumulative hits. Each detailed batch covers at most three issues. Automated issue triage receives a distinct replay key for each reopen.",
+    "A temporary delivery failure stays pending. Permanent refusals do not block other reports. A successful delivery sends only the validated fields, uses a separate source tag and creates no Discord message.",
+    "Only detailSchema in apps/bot/src/domain/addon-diagnostics.ts uses qaSchema. QA counters never change the sample key, shape, issue, row, or fingerprint."
+  ],
+  "checks": [
+    ["sh", "addon/test/diagnostics-roundtrip.test.sh"],
+    ["lua", "addon/test/store.test.lua"],
+    ["lua", "addon/test/raidtools.test.lua"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "-p", "verify/tsconfig.addon-diagnostics.json"],
+    ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster"],
+    ["go", "-C", "tools/qm-uploader", "vet", "./internal/diagnostics", "./internal/api", "./internal/installer", "./internal/app"],
+    ["go", "-C", "tools/qm-uploader", "test", "-run", "TestVersionChangesWithTheCode", "."],
+    ["go", "-C", "tools/qm-uploader", "test", "./internal/diagnostics", "./internal/api", "./internal/installer", "./internal/app"],
+    ["node", "scripts/build-loot-guide.ts", "--check"],
+    ["node", "--test", "apps/bot/test/addon-diagnostics-detail.test.ts", "apps/bot/test/addon-diagnostics-route.test.ts", "apps/bot/test/alert-webhook.test.ts", "apps/bot/test/scheduled.test.ts", "apps/bot/test/addon-web.test.ts", "apps/bot/test/loot-guide.test.ts"],
+    ["npm", "run", "lint", "--", "apps/bot/src/addon-web.ts", "apps/bot/test/addon-web.test.ts", "apps/bot/src/bot-history.ts", "apps/bot/src/addon-api.ts", "apps/bot/src/alert-webhook.ts", "apps/bot/src/index.ts", "apps/bot/src/tick-schedule.ts", "apps/bot/test/addon-diagnostics-detail.test.ts", "apps/bot/test/addon-diagnostics-route.test.ts", "apps/bot/test/alert-webhook.test.ts", "apps/bot/src/domain/addon-diagnostics.ts", "apps/bot/src/domain/addon-sync.ts"]
+  ]
+}

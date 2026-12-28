@@ -1,0 +1,36 @@
+{
+  "family": "trial-review",
+  "scope": "Offline checks for trial scores and decisions.",
+  "promises": [
+    "A missing Discord member does not stop staff invitations or score delivery. The review omits unsupported notes. Only eligible officers count toward the button limit. Buttons identify the officer. A new score replaces expired controls or controls for a different set of deciders. Old controls and an empty decider list do not cause a second context post.",
+    "Trial review evidence counts attendance at official raids only. Attendance at an optional raid is not counted.",
+    "An action stays with the same officer, review, purpose and decision. A retry keeps the original 30-minute expiry.",
+    "The bot checks access again before it saves a score or decision. A repeated action cannot apply a second change.",
+    "A committed trial decision records its owed thread notice and member outcome in the same batch, and defaults keep rollout decisions written by the prior Worker pending. Maintenance delivers both once with postOnce receipts, and moves an unconfirmed notice attempt to failed at the attempt limit.",
+    "A role delivery re-checks the member rank and latest decision before each try, stops on change or operator stop, backs off after the attempt limit, and writes one bot-log alert that does not repeat after cleanup."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/discord-rest.ts",
+      "apps/bot/src/domain/review-commands.ts",
+      "apps/bot/src/review-commands.ts",
+      "apps/bot/test/review-commands.test.ts",
+      "apps/bot/test/operation-journal-review.test.ts"
+    ],
+    [
+      "npm",
+      "run",
+      "typecheck"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/review-commands.test.ts",
+      "apps/bot/test/operation-journal-review.test.ts"
+    ]
+  ]
+}

@@ -1,0 +1,14 @@
+CREATE TABLE calls (
+  seq    INTEGER PRIMARY KEY AUTOINCREMENT,
+  method TEXT NOT NULL,
+  path   TEXT NOT NULL,
+  body   TEXT,
+  status INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE state (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+INSERT INTO state (key, value) VALUES ('oauth_user', '500000000000000001');

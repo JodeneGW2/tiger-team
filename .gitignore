@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.direnv/
+.wrangler/
+.tear/
+.tear-failures/
+.cloudflare/
+.alchemy/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.envrc
+.agent/
+
+# Made by `npm run types --workspace @tiger/agent` (npm run typecheck --workspace @tiger/agent).
+apps/agent/worker-configuration.d.ts
+
+# Made by addon/build-downloads.sh in the deploy; the Worker serves it to officers only.
+apps/site/public/downloads/
+
+# Made by Coherence hooks and checks (tools/coherence); runs and journals stay local.
+.coherence/
+
+# Made by TLA-ts on invariant violations when trace export is enabled.
+Program_TTrace_*

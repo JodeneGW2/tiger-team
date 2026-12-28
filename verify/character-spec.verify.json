@@ -1,0 +1,96 @@
+{
+  "family": "character-spec",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "The spec tool accepts the old stored role dps in a signed read. It saves a current role and retains the previous value in the receipt. A caller cannot set dps.",
+    "Only set_my_character_spec can change the spec or role of an active character in the same class through chat. A class correction needs a current signed receipt and a live run lease at the write.",
+    "If the run closes, its lease expires or another worker takes over before the database write, the HTTP tool returns 409. The character, role choices, receipt and audit log stay unchanged.",
+    "Chat and the HTTP tool API use one spec handler. Invalid input cannot reach the writer. The HTTP reply distinguishes a failure before dispatch from a lost reply after dispatch.",
+    "A failed character insert reports the database fault. An existing main does not cause a second insert attempt.",
+    "Only the owner can read or edit a current away draft. Confirmation closes it. A second confirmation returns the existing outcome.",
+    "set_my_character_spec is a member write tool in the write family of the tool API and in the tool registry. The read family refuses it, an invalid token is refused, and unknown arguments, including a model-supplied member or an expected value, are refused before any write.",
+    "The caller comes only from the verified run. A member, or an officer, changes only an own active character. A character of another member, an archived one and an unknown ID are not found, and nothing changes. A member who is not active now changes nothing.",
+    "A change needs the signed read receipt that my_characters gave this caller, in this run, for this character. An invented receipt, one of another caller, run or character, and a changed receipt are refused before any write.",
+    "A spec must belong to the class of the character. Class, name and main status never change. The raid role follows the spec. A feral druid needs an explicit tank or melee role, also for a change of the role alone. A role that conflicts with the spec is refused.",
+    "For a required raid that is not cancelled, the main character, class, spec and role lock 30 minutes before the planned start. The lock ends when loot is settled or six hours after the planned end if no settlement is collecting. Chat and /me character can still change alts or keep the same values.",
+    "The receipt names the version (first and last name, class, spec, role and main status) of the character as read, and the write transaction guards the same fields and the level. A change after that read, including a rename and a change of the class with the same spec and role, and a change between the check and the write, changes no row, leaves no receipt, and returns stale.",
+    "The change and the receipt of the call are one transaction, and no #bot-log line is written. A lost reply, a second call with the same ID that saves first, and a replay after the character changed back (Fury, Arms, Fury, replay) return the saved result and apply nothing twice. The same call ID with other arguments or another caller is refused. A failed change leaves no receipt, and the same call saves once it works.",
+    "The result of a save is the snapshot that the same transaction wrote, never a read after the commit. A later change by another call stays separate.",
+    "A main character change retires old Discord role choices in the same transaction, as /me character set does. An alt change keeps them. Receipts older than 30 days are pruned.",
+    "my_characters returns the character ID and its signed read receipt. find_member returns the class, spec and role of each character, within the existing visibility of the guild roster, and no character ID or receipt.",
+    "The raid-and-roster skill owns the tool, teaches the read, the choice of the character, the receipt, the feral rule, the result handling and the replay rules, and the generated skill data stays canonical."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/stores/stored-strings.ts",
+      "packages/core/src/duties.ts",
+      "apps/bot/src/agent-specs.ts",
+      "apps/bot/src/capabilities/specs.ts",
+      "apps/bot/src/bot-history.ts",
+      "apps/bot/src/bot-log.ts",
+      "apps/bot/src/character-read-token.ts",
+      "apps/bot/src/agent-tools-api.ts",
+      "apps/bot/src/agent-tools.ts",
+      "apps/bot/src/agent-tool-registry.ts",
+      "apps/bot/src/planner-tools.ts",
+      "apps/bot/src/capabilities/planner.ts",
+      "apps/bot/src/capabilities/planner-contracts.ts",
+      "apps/bot/src/member-commands.ts",
+      "apps/bot/test/character-spec-contract.test.ts",
+      "apps/bot/test/effect/character-spec-contract.effect.test.ts",
+      "apps/bot/test/member-commands.test.ts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/src/agent-skills-data.ts",
+      "apps/bot/test/changelog.test.ts",
+      "apps/bot/src/domain/member-commands.ts",
+      "apps/bot/src/stores/actor.ts",
+      "apps/bot/test/core/character-spec-data.test.ts",
+      "apps/bot/test/agent-tools-api.test.ts",
+      "apps/bot/test/core/data.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.character-spec.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/core/character-spec-data.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/planner-tools.test.ts",
+      "apps/bot/test/character-spec-contract.test.ts",
+      "apps/bot/test/member-commands.test.ts",
+      "apps/bot/test/changelog.test.ts",
+      "apps/bot/test/changelog-recovery.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/character-spec-contract.effect.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "character spec|spec change|spec of an own character|saved call returns its saved result|change and its receipt|spec of another class|officer changes only own characters|named player|spec receipts|rename of the character",
+      "apps/bot/test/agent-tools-api.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "numbered migrations create the complete D1 schema",
+      "apps/bot/test/core/data.test.ts"
+    ]
+  ]
+}

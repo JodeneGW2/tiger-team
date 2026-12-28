@@ -1,0 +1,22 @@
+{
+  "family": "sentry-sourcemaps",
+  "scope": "Focused offline checks of the source map upload for both Workers. No Sentry account, token or network is used. A real upload and a real event are checked by the owner after the first production deploy.",
+  "promises": [
+    "The upload accepts the generated Rolldown runtime without a source map. Each application chunk must have a source map.",
+    "A debug ID is made from the bytes of a bundle, so one ID names one exact bundle. The ID sits in the bundle, in a registration the Sentry SDK reads at run time, and in the source map. A map of another build, or a bundle without an ID, is refused.",
+    "The stamp goes after the code, so no mapped position moves. The source map comment stays the last line.",
+    "The agent Worker is stamped in apps/agent/scripts/build-output.ts, before agentBuildId reads the bundle. The release ID of the Worker covers the stamped bytes, and the files that are uploaded are the files that were deployed.",
+    "The bot Worker is stamped inside the Alchemy build of every stage. The production build is written to apps/bot/dist/worker-bundle, and the upload reads those files.",
+    "The installed CLI resolves through its public entry and reads the stamped debug IDs. It names the organization and the project of each Worker, uses only the token of the job, fails if the CLI changed a file, discards CLI stdout and stderr, and keeps raw exception text and causes out of logs and summaries, recording only fixed messages with the Worker name and exit code or signal. Without a token, the upload runs nothing, exits 2, and reports status unknown.",
+    "The upload runs in its own non-blocking step after the production deploy, with the token in that step only. CLI success records status submitted (submitted, assembly unconfirmed) with a notice because the installed sentry CLI does not wait for artifact bundle assembly to finish. A missing token or an upload step that ends without recording a status reports status unknown; a failed upload reports status failed. None of these fail the deploy, and each writes its state to the job summary and emits a warning annotation. No source map is served to the public."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/sentry-debug-id.ts", "apps/bot/scripts/upload-sourcemaps.ts", "apps/bot/test/sentry-debug-id.test.ts", "apps/bot/alchemy.run.ts", "apps/agent/scripts/build-output.ts", "apps/agent/test/sentry-sourcemaps.test.ts"],
+    ["actionlint", "-config-file", ".github/actionlint.yaml", ".github/workflows/deploy.yml"],
+    ["npm", "run", "typecheck"],
+    ["npm", "run", "typecheck", "--workspace", "@tiger/agent"],
+    ["node", "--test", "apps/bot/test/sentry-debug-id.test.ts", "apps/bot/test/deploy-order.test.ts"],
+    ["npm", "run", "build", "--workspace", "@tiger/agent"],
+    {"argv": ["node", "--test", "test/*.test.ts"], "cwd": "apps/agent"}
+  ]
+}

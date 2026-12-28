@@ -1,0 +1,12 @@
+import { it } from "@effect/vitest";
+import { Effect, Exit } from "effect";
+
+declare const expect: (value: unknown) => { toBe(expected: unknown): void };
+
+it.effect("bare expect", () =>
+  Effect.gen(function* () {
+    const result = yield* Effect.exit(Effect.fail("boom"));
+
+    expect(Exit.isFailure(result)).toBe(true);
+  }),
+);

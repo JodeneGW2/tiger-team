@@ -1,0 +1,2 @@
+export const buildQuery = (target: string, sources: string) =>
+  `UPDATE jobs SET state = ${target} WHERE state IN (${sources})`;

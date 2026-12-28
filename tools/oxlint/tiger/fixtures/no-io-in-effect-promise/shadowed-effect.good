@@ -1,0 +1,7 @@
+const Effect = {
+  promise: <A>(thunk: () => Promise<A>) => thunk(),
+};
+
+export function load(url: string) {
+  return Effect.promise(() => fetch(url));
+}

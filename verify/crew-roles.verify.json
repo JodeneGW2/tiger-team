@@ -1,0 +1,20 @@
+{
+  "family": "crew-roles",
+  "scope": "Local checks for crew commands and role reconciliation.",
+  "promises": [
+    "After a lost rank update reply, the next role check uses the saved rank. It removes the old role without adding the new role twice.",
+    "The role summary keeps its last member or overflow count after the post marker is added.",
+    "Role corrections show one member per line and count any entries that do not fit.",
+    "A conflicting current scan blocks a nickname. Conflicting same-first personal reports require a fresh unambiguous full scan and do not change a nickname when the scan is absent, expired, bare, or ambiguous. A unique first name can support an exact personal report. It cannot supply a surname. Departed members cannot block a name. Application acceptance does not set a nickname.",
+    "If a Discord crew role update fails, the guild record keeps the crew that the officer set, and the role check pushes it again for 45 minutes.",
+    "After that time, a manual crew role change in Discord updates the guild record.",
+    "The role check sets a member's nickname to the main's game name only when the addon proves it: the member's own addon reported the exact name without conflicting surnames for that first name, or the newest accepted roster scan of an officer's active device is fresh and has the full name once. Old scans, unaccepted scans, revoked devices, names that two sources write differently, names that another member or character could hold, and a class that does not match give no change.",
+    "The proof, the member record and the lease are checked again before the nickname write. The bot checks scan age again after role updates, using the current time.",
+    "A second mismatch waits one hour after success. After a Discord refusal the same name waits one day. A repeat refusal adds no duplicate notice. A rate limit uses the Discord delay. A different verified name can sync immediately.",
+    "A confirmed surname change keeps the main character ID and updates Discord once. A nickname that was set also becomes the display name, only when the record did not change meanwhile. A name without proof changes no nickname. Only a refusal by Discord writes a #bot-log line."
+  ],
+  "checks": [
+    ["node", "--test", "--test-name-pattern=an applicant accepted before", "apps/bot/test/application-jobs.test.ts"],
+    ["node", "--test", "apps/bot/test/crew.test.ts", "apps/bot/test/role-reconciliation.test.ts", "apps/bot/test/role-reconciliation-nickname.test.ts"]
+  ]
+}

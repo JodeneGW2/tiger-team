@@ -1,0 +1,3 @@
+export function wrap(cause: unknown): Error {
+  return new Error("wrapped", { cause });
+}

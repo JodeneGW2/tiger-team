@@ -1,0 +1,3 @@
+import { Ref } from "effect";
+
+export const makeCount = () => Ref.make(0);

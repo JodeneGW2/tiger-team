@@ -1,0 +1,70 @@
+---
+import Section from '../layouts/Section.astro';
+import { loadCopy, text } from '../lib/copy.ts';
+import { publicData, raidDate } from '../lib/build-data.ts';
+
+const copy = await loadCopy();
+
+type Row = { term: string; detail: string };
+
+const parts = (detail: string) => detail.split(' · ');
+
+type Content = { kind: 'paragraph'; value: string } | { kind: 'list'; rows: Row[] };
+
+type Block = Content | { kind: 'section'; heading: string; content: Content[] };
+
+function appendRow(target: Block[], value: string): void {
+  const separator = value.indexOf('::');
+  const row = { term: value.slice(0, separator).trim(), detail: value.slice(separator + 2).trim() };
+  const previous = target.at(-1);
+
+  if (previous?.kind === 'list') previous.rows.push(row);
+  else target.push({ kind: 'list', rows: [row] });
+}
+
+function buildBlocks(entries: ReadonlyMap<string, string>): Block[] {
+  const blocks: Block[] = [];
+  let currentSection: Extract<Block, { kind: 'section' }> | undefined;
+
+  for (const [key, value] of entries) {
+    if (!key.startsWith('raiding.')) continue;
+    const rest = key.slice('raiding.'.length);
+
+    if (rest.endsWith('.heading')) {
+      currentSection = { kind: 'section', heading: value, content: [] };
+      blocks.push(currentSection);
+    } else if (rest.includes('.para.') || rest.startsWith('para.')) {
+      if (currentSection) currentSection.content.push({ kind: 'paragraph', value });
+      else blocks.push({ kind: 'paragraph', value });
+    } else if (!rest.startsWith('more.') && value.includes('::')) {
+      const target = currentSection?.content ?? blocks;
+      appendRow(target, value);
+    }
+  }
+
+  return blocks;
+}
+
+const blocks = buildBlocks(copy);
+---
+<Section id="raiding" title={text(copy, 'raiding.title')} lede={text(copy, 'raiding.lede')}>
+  {blocks.map(block => block.kind === 'section'
+    ? <section class="sec">
+        <h2 class="sub">{block.heading}</h2>
+        <div class="sec-body">
+          {block.content.map(content => content.kind === 'list'
+            ? <dl>{content.rows.map(row => <div><dt>{row.term}</dt><dd>{parts(row.detail).length > 1 ? <ul class="answer">{parts(row.detail).map(part => <li>{part}</li>)}</ul> : row.detail}</dd></div>)}</dl>
+            : <p>{content.value}</p>)}
+        </div>
+      </section>
+    : block.kind === 'list'
+      ? <dl>{block.rows.map(row => <div><dt>{row.term}</dt><dd>{parts(row.detail).length > 1 ? <ul class="answer">{parts(row.detail).map(part => <li>{part}</li>)}</ul> : row.detail}</dd></div>)}</dl>
+      : <p>{block.value}</p>)}
+  <details class="more"><summary>{text(copy, 'raiding.more.summary')}</summary><p>{text(copy, 'raiding.more.text')}</p></details>
+  {publicData.progress.data.raids.filter(raid => raid.bosses.length > 0).map(raid => <section class="sec">
+    <h2 class="sub">{raid.instance}</h2>
+    <div class="sec-body">
+      <dl>{raid.bosses.map(boss => <div><dt>{boss.boss}</dt><dd>{boss.killed_at === null ? '—' : <time datetime={boss.killed_at}>{raidDate.format(new Date(boss.killed_at))}</time>}</dd></div>)}</dl>
+    </div>
+  </section>)}
+</Section>

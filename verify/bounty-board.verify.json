@@ -1,0 +1,48 @@
+{
+  "family": "bounty-board",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "Run posts and direct messages show each recruit on a separate line and keep the tank and healer together.",
+    "A Discord departure frees a volunteer or recruit spot on open runs. A run with fewer than two recruits closes and the remaining recruit can match again.",
+    "The audience is the active trials and the active members that joined in the last 14 days, each once. A member who left is never in it. The migration, the deploy and the tick send no invite by themselves.",
+    "An invite goes out only after an officer reads the preview and presses the signed Send button, or after an operator inserts a bounty_campaigns row with explicit member ids. Each recipient is checked again at send time, and a queued invite or DM to a member who left in the meantime is never sent. One member gets one invite DM, however often either path runs.",
+    "The form is private to the member. It tells them that the character name and the goal show in the #lfg run post. The goals are free text. Two recruits match when the folded words match, or when both goals are on the same route.",
+    "Two matching recruits make one run in #lfg without a ping. A third recruit joins it. A fourth waits for the next group. A repeat tick makes no second run. Edits never ping. Recruits can swap or remove goals. Common Forever item and quest names match across spellings.",
+    "A claim needs a real tank or healer character. A role is held once, a person is once in a run, and a conflict is refused with a plain reply. Release and done change the same post. A ready run sends each recruit one DM.",
+    "A recruit who clears or changes a goal leaves the run. A run with fewer than 2 recruits is called off, and its recruits wait for a match.",
+    "A missing or failed run job recovers with the same key. Queued posts and DMs use current goals and skip cancelled runs. Concurrent saves cannot take the same third spot. A cancelled run recovers a lost post ID to clear the card. Each run DM names the run and says what changed: a new run, a join or a full group.",
+    "Without a #lfg channel the goals wait and nothing posts.",
+    "A stale finish on a closed run leaves the run row, member rows, and recruit goals unchanged, and replies that the run is closed.",
+    "A claim whose run closes before its batch adds no member row, leaves the run revision unchanged, and replies that the run is closed.",
+    "A claim whose batch fails with a storage error before any write replies that the claim could not be saved and asks the member to try again. It reports the spot as taken only when committed rows show another holder.",
+    "A stale recruit drop after a run closes or a concurrent drop ends the row leaves the run revision and updated_at unchanged."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/bounty-board.ts",
+      "apps/bot/src/bounty-messages.ts",
+      "apps/bot/src/raid-commands.ts",
+      "apps/bot/test/bounty-board.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.bounty-board.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/bounty-board.test.ts",
+      "apps/bot/test/commands.test.ts",
+      "apps/bot/test/command-menu.test.ts",
+      "apps/bot/test/chat-parity-coverage.test.ts",
+      "apps/bot/test/core/data.test.ts"
+    ]
+  ]
+}

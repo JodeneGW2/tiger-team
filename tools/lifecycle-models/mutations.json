@@ -1,0 +1,210 @@
+[
+  {
+    "name": "post-once-noDoublePost",
+    "model": "post-once.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/post-once.ts",
+    "target": "  beginning: {\n    on: {\n      begun: { target: \"rechecking\" },",
+    "replacement": "  beginning: {\n    on: {\n      begun: { target: \"creating\" },",
+    "expectedInvariant": "noDoublePost"
+  },
+  {
+    "name": "post-once-refMeansPosted",
+    "model": "post-once.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/post-once.ts",
+    "target": "  if (event.type === \"recentScanned\") {\n    return {\n      tableEvent: event.matchedId !== null ? \"recentMatched\" : \"recentUnmatched\",\n      context: {\n        ...context,\n        matchedId: event.matchedId,",
+    "replacement": "  if (event.type === \"recentScanned\") {\n    return {\n      tableEvent: \"recentMatched\",\n      context: {\n        ...context,\n        matchedId: event.matchedId ?? \"1\",",
+    "expectedInvariant": "refMeansPosted"
+  },
+  {
+    "name": "post-once-refusalLeavesNoAttempt",
+    "model": "post-once.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/post-once.ts",
+    "target": "  creating: {\n    on: {\n      created: { target: \"saving\" },\n      refused: { target: \"clearingFailed\" },",
+    "replacement": "  creating: {\n    on: {\n      created: { target: \"saving\" },\n      refused: { target: \"failed\" },",
+    "expectedInvariant": "refusalLeavesNoAttempt"
+  },
+  {
+    "name": "job-oneLiveLease",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "export function canClaimStaleJob(state: JobState, stale: boolean): boolean {\n  return stale && next(jobStates, state, \"claimStale\") !== null;\n}",
+    "replacement": "export function canClaimStaleJob(state: JobState, _stale: boolean): boolean {\n  return next(jobStates, state, \"claimStale\") !== null;\n}",
+    "expectedInvariant": "oneLiveLease"
+  },
+  {
+    "name": "job-staleWriteRefused",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "export function matchesAttempt(currentFence: number, expectedAttempt: number): boolean {\n  return currentFence === expectedAttempt;\n}",
+    "replacement": "export function matchesAttempt(_currentFence: number, _expectedAttempt: number): boolean {\n  return true;\n}",
+    "expectedInvariant": "staleWriteRefused"
+  },
+  {
+    "name": "job-staleWriteRefused-deferOwner",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "  return canFailJob(state, currentFence, expectedAttempt) && state !== \"enqueued\";",
+    "replacement": "  return canFailJob(state, currentFence, expectedAttempt);",
+    "expectedInvariant": "staleWriteRefused"
+  },
+  {
+    "name": "job-terminalSettles",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "  return canFailJob(state, currentFence, expectedAttempt) && state !== \"enqueued\";",
+    "replacement": "  return canFailJob(state, currentFence, expectedAttempt) && !isUnclaimedJobState(state);",
+    "expectedInvariant": "terminalSettles"
+  },
+  {
+    "name": "job-staleWriteRefused-rowIdentity",
+    "model": "job.tla.ts",
+    "targetFile": "spec/lifecycle/job.tla.ts",
+    "target": "  return slot.rowId === rowId && applyStep(event, false);",
+    "replacement": "  return applyStep(event, false);",
+    "expectedInvariant": "staleWriteRefused"
+  },
+  {
+    "name": "job-fenceMonotonic",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "  if (event.type === \"defer\") return context.attemptBase + 1;",
+    "replacement": "  if (event.type === \"defer\") return context.attemptBase;",
+    "expectedInvariant": "fenceMonotonic"
+  },
+  {
+    "name": "job-retryBound",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "  return job.deadLetter === true || job.attempts >= MAX_JOB_ATTEMPTS;",
+    "replacement": "  return job.deadLetter === true || job.attempts >= MAX_JOB_ATTEMPTS + 2;",
+    "expectedInvariant": "retryBound"
+  },
+  {
+    "name": "job-endStateNeedsReopen",
+    "model": "job.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/job.ts",
+    "target": "  done: {\n    on: {\n      reopenDone: { target: \"created\" },\n    },\n  },",
+    "replacement": "  done: {\n    on: {\n      reopenDone: { target: \"created\" },\n      claim: { target: \"running\" },\n    },\n  },",
+    "expectedInvariant": "endStateNeedsReopen"
+  },
+  {
+    "name": "work-order-oneCrafter",
+    "model": "work-order.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/work-order.ts",
+    "target": "  claimed: {\n    on: {\n      ready: { target: \"ready\" },",
+    "replacement": "  claimed: {\n    on: {\n      claim: { target: \"claimed\" },\n      ready: { target: \"ready\" },",
+    "expectedInvariant": "oneCrafter"
+  },
+  {
+    "name": "work-order-endStatesFinal",
+    "model": "work-order.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/work-order.ts",
+    "target": "  cancelled: {},",
+    "replacement": "  cancelled: {\n    on: {\n      claim: { target: \"claimed\" },\n    },\n  },",
+    "expectedInvariant": "endStatesFinal"
+  },
+  {
+    "name": "work-order-crafterMatchesState",
+    "model": "work-order.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/work-order.ts",
+    "target": "export function canClaimWorkOrder(by: WorkOrderActor, expired: boolean): boolean {\n  return by !== \"requester\" && !expired;\n}",
+    "replacement": "export function canClaimWorkOrder(_by: WorkOrderActor, expired: boolean): boolean {\n  return !expired;\n}",
+    "expectedInvariant": "crafterMatchesState"
+  },
+  {
+    "name": "event-delivery-noSecondCard",
+    "model": "event-delivery.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/event-delivery.ts",
+    "target": "  if (cardUnconfirmedVersion(keys) !== null) return \"unconfirmed\";",
+    "replacement": "  if (cardUnconfirmedVersion(keys) === -1) return \"unconfirmed\";",
+    "expectedInvariant": "noSecondCard"
+  },
+  {
+    "name": "event-delivery-removedIsFinal",
+    "model": "event-delivery.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/event-delivery.ts",
+    "target": "  removed: {},",
+    "replacement": "  removed: {\n    on: {\n      beginRemoval: { target: \"removing\" },\n    },\n  },",
+    "expectedInvariant": "removedIsFinal"
+  },
+  {
+    "name": "event-delivery-wakeNotLost",
+    "model": "event-delivery.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/event-delivery.ts",
+    "target": "  running: {\n    on: {\n      wake: { target: \"rerunQueued\" },\n      passDone: { target: \"idle\" },",
+    "replacement": "  running: {\n    on: {\n      passDone: { target: \"idle\" },",
+    "expectedInvariant": "wakeNotLost"
+  },
+  {
+    "name": "event-delivery-pendingWorkHasAlarm",
+    "model": "event-delivery.tla.ts",
+    "targetFile": "spec/lifecycle/event-delivery.tla.ts",
+    "target": "  if (pendingSignup && deletion === null) {\n    alarmSet = true;\n  }",
+    "replacement": "  if (pendingSignup && deletion === \"complete\") {\n    alarmSet = true;\n  }",
+    "expectedInvariant": "pendingWorkHasAlarm"
+  },
+  {
+    "name": "signup-obligation-dischargedOnce",
+    "model": "signup-obligation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/signup-obligation.ts",
+    "target": "  if (row === null || row.status !== SIGNUP_OBLIGATION_PENDING) {\n    return { action: \"noop\", outcome: null };\n  }",
+    "replacement": "  if (row === null) {\n    return { action: \"noop\", outcome: null };\n  }",
+    "expectedInvariant": "dischargedOnce"
+  },
+  {
+    "name": "signup-obligation-outcomeStable",
+    "model": "signup-obligation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/signup-obligation.ts",
+    "target": "  const outcome: DischargedWithdrawalOutcome = row.hadPlace || released ? \"released\" : \"unchanged\";",
+    "replacement": "  const outcome: DischargedWithdrawalOutcome = released ? \"released\" : \"unchanged\";",
+    "expectedInvariant": "outcomeStable"
+  },
+  {
+    "name": "admin-operation-appliedIsFinal",
+    "model": "admin-operation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/admin-operation.ts",
+    "target": "  applied: {\n    on: {\n      takePrepared: { target: \"prepared\" },",
+    "replacement": "  applied: {\n    on: {\n      settleFailureFailed: { target: \"failed\" },\n      takePrepared: { target: \"prepared\" },",
+    "expectedInvariant": "appliedIsFinal"
+  },
+  {
+    "name": "admin-operation-oneSender",
+    "model": "admin-operation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/admin-operation.ts",
+    "target": "  return context.done === 0 && lockHeld && state === expectedState && context.fence === expectedFence;",
+    "replacement": "  return context.done === 0 && state === expectedState && context.fence === expectedFence;",
+    "expectedInvariant": "oneSender"
+  },
+  {
+    "name": "admin-operation-noSecondChange",
+    "model": "admin-operation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/admin-operation.ts",
+    "target": "  if (liveMatch === \"matches_after\") {\n    return \"complete_from_live\";\n  }",
+    "replacement": "  if (liveMatch === \"matches_after\") {\n    return \"take_prepared\";\n  }",
+    "expectedInvariant": "noSecondChange"
+  },
+  {
+    "name": "admin-operation-cancelOrConfirm",
+    "model": "admin-operation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/admin-operation.ts",
+    "target": "  applying: {\n    on: {\n      append: { target: \"applying\" },",
+    "replacement": "  applying: {\n    on: {\n      cancel: { target: \"cancelled\" },\n      append: { target: \"applying\" },",
+    "expectedInvariant": "cancelOrConfirm"
+  },
+  {
+    "name": "admin-operation-settledStateStable",
+    "model": "admin-operation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/admin-operation.ts",
+    "target": "  failed: {\n    on: {\n      append: { target: \"applying\" },\n    },\n  },",
+    "replacement": "  failed: {\n    on: {\n      append: { target: \"applying\" },\n      settleApplied: { target: \"applied\" },\n    },\n  },",
+    "expectedInvariant": "settledStateStable"
+  },
+  {
+    "name": "admin-operation-doneMeansLiveAfter",
+    "model": "admin-operation.tla.ts",
+    "targetFile": "packages/core/src/lifecycle/admin-operation.ts",
+    "target": "  if (liveMatch === \"matches_before\") {\n    return \"take_prepared\";\n  }",
+    "replacement": "  if (liveMatch === \"matches_before\") {\n    return \"complete_from_live\";\n  }",
+    "expectedInvariant": "doneMeansLiveAfter"
+  }
+]

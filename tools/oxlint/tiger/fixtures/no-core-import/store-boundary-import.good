@@ -1,0 +1,3 @@
+import type { D1Database } from "@tiger/core/d1-types";
+
+export type StoreDb = D1Database;

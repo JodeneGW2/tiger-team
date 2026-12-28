@@ -1,0 +1,310 @@
+// Package ledgerdata turns the loot lists reply of the server into LedgerData.lua. The file holds what every
+// member may read: the three loot lists of the season and its awards. The writer copies only the fields that
+// the contract names, so a field that the server adds later (or a private one) never reaches the game. The
+// server doubles each "|" sign of each text. This package checks it again, and writes every string with the
+// safe Lua writer, so a name cannot carry a WoW escape sequence and cannot add Lua code.
+package ledgerdata
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"tigerteam.gg/qm-uploader/internal/lua"
+)
+
+const (
+	// Assignment is the global that the addon reads. It is not Data.lua's global: a valid Data.lua turns raider mode off.
+	Assignment = "TigerQuartermasterLedgerData"
+	// File is the name of the generated file in the addon folder.
+	File = "LedgerData.lua"
+	// MaxFile is the largest file that the writers produce. A reply of the most rows, awards and claimants that the
+	// checks allow stays under it.
+	MaxFile = 16 * 1024 * 1024
+
+	maxRows      = 500
+	maxAwards    = 600
+	maxClaimants = 60
+	maxStrings   = 120_000
+	// maxExact is the largest whole number that a Lua number holds exactly. The addon compares an id with ==, so an id above it
+	// would read back as another id.
+	maxExact = 1 << 53
+)
+
+var (
+	errReply = errors.New("invalid loot lists reply")
+
+	revisionPattern = regexp.MustCompile(`^l1-[0-9a-f]{64}$`)
+	creditPattern   = regexp.MustCompile(`^(0|[+-][0-9]+(/[0-9]+)?)$`)
+	// The top level of the file has two spaces of indent, and no text can hold a line break.
+	revisionLine    = regexp.MustCompile(`(?m)^  \["revision"\] = "(l1-[0-9a-f]{64})",$`)
+	generatedAtLine = regexp.MustCompile(`(?m)^  \["generated_at"\] = ([0-9]{1,12}),$`)
+
+	ledgerNames = []string{"ordinary", "prized", "offspec"}
+	kinds       = map[string]bool{"need": true, "offspec": true, "prized": true, "assigned": true, "chain": true, "free": true}
+	ledgerSet   = map[string]bool{"ordinary": true, "prized": true, "offspec": true}
+	groups      = map[string]bool{"main": true, "offspec": true, "qualified main": true, "recruit main": true, "qualified offspec": true, "recruit offspec": true}
+	claims      = map[string]bool{"main": true, "offspec": true, "pass": true}
+)
+
+type row struct {
+	MemberID    string   `json:"member_id"`
+	Position    int      `json:"position"`
+	Name        string   `json:"name"`
+	Class       *string  `json:"class"`
+	DisplayName string   `json:"display_name"`
+	Credit      string   `json:"credit"`
+	CreditDec   *float64 `json:"credit_dec"`
+	Turn        int      `json:"turn"`
+	Wins        *int     `json:"wins"`
+	Qualified   *bool    `json:"qualified"`
+	New         *bool    `json:"new"`
+}
+
+type claimant struct {
+	MemberID     string  `json:"member_id"`
+	Name         string  `json:"name"`
+	Claim        string  `json:"claim"`
+	InGroup      *bool   `json:"in_group"`
+	CreditBefore *string `json:"credit_before"`
+	TurnBefore   *int    `json:"turn_before"`
+	Reason       string  `json:"reason"`
+}
+
+type award struct {
+	ID          int64      `json:"id"`
+	At          int64      `json:"at"`
+	Raid        string     `json:"raid"`
+	Boss        string     `json:"boss"`
+	ItemID      *int64     `json:"item_id"`
+	ItemName    string     `json:"item_name"`
+	Quality     *int       `json:"quality"`
+	WinnerID    *string    `json:"winner_id"`
+	Winner      string     `json:"winner"`
+	WinnerClass *string    `json:"winner_class"`
+	Kind        string     `json:"kind"`
+	Ledger      *string    `json:"ledger"`
+	Group       *string    `json:"group"`
+	N           int        `json:"n"`
+	Change      *string    `json:"change"`
+	ChangeDec   *float64   `json:"change_dec"`
+	Reason      string     `json:"reason"`
+	Claimants   []claimant `json:"claimants"`
+}
+
+type season struct {
+	Name string `json:"name"`
+}
+
+type reply struct {
+	Schema      int              `json:"schema"`
+	Revision    string           `json:"revision"`
+	You         *string          `json:"you"`
+	Season      *season          `json:"season"`
+	PrizedItems int              `json:"prized_items"`
+	Ledgers     map[string][]row `json:"ledgers"`
+	Awards      []award          `json:"awards"`
+	AwardsTotal int              `json:"awards_total"`
+}
+
+// checker counts the strings, so a reply cannot be larger than the addon accepts.
+type checker struct{ strings int }
+
+// text accepts a text that holds only doubled "|" signs. It turns each control character, such as the line break of
+// a raid title, into a space, so the written Lua has no line break inside a string.
+func (c *checker) text(value *string, maxBytes int) bool {
+	c.strings++
+	if c.strings > maxStrings || len(*value) > maxBytes {
+		return false
+	}
+	*value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, *value)
+	return !strings.Contains(strings.ReplaceAll(*value, "||", ""), "|")
+}
+
+func (c *checker) optional(value *string, maxBytes int) bool {
+	return value == nil || c.text(value, maxBytes)
+}
+
+// credit accepts an exact fraction of any length up to 80 characters. The sum of many 1/n grows past 9 digits.
+func credit(value string) bool {
+	return len(value) <= 80 && creditPattern.MatchString(value)
+}
+
+func inSet(value *string, set map[string]bool) bool {
+	return value == nil || set[*value]
+}
+
+func finite(value float64) bool {
+	return math.Abs(value) <= 1e6
+}
+
+// The byte limits are twice the character limits of the server, because "|" can double.
+func (c *checker) valid(r *reply) bool {
+	if r.Schema != 1 || !revisionPattern.MatchString(r.Revision) || !c.optional(r.You, 64) || r.Awards == nil || len(r.Awards) > maxAwards ||
+		r.PrizedItems < 0 || r.PrizedItems > 100_000 || r.AwardsTotal < len(r.Awards) || r.AwardsTotal > 10_000_000 || len(r.Ledgers) != len(ledgerNames) {
+		return false
+	}
+	if r.Season != nil && (r.Season.Name == "" || !c.text(&r.Season.Name, 320)) {
+		return false
+	}
+	for _, ledger := range ledgerNames {
+		rows, found := r.Ledgers[ledger]
+		if !found || rows == nil || len(rows) > maxRows {
+			return false
+		}
+		for i := range rows {
+			item := &rows[i]
+			if !c.text(&item.MemberID, 64) || item.MemberID == "" || !c.text(&item.Name, 160) || item.Name == "" || !c.text(&item.DisplayName, 320) ||
+				!c.optional(item.Class, 40) || item.Position < 1 || item.Position > maxRows || item.Turn < 1 || item.Turn > maxRows ||
+				item.Wins == nil || *item.Wins < 0 || *item.Wins > 100_000 || !credit(item.Credit) ||
+				item.CreditDec == nil || !finite(*item.CreditDec) || item.Qualified == nil || item.New == nil {
+				return false
+			}
+		}
+	}
+	for i := range r.Awards {
+		a := &r.Awards[i]
+		if a.ID <= 0 || a.ID > maxExact || a.At < 0 || a.At > maxExact || !c.text(&a.Raid, 640) || !c.text(&a.Boss, 320) || !c.text(&a.ItemName, 640) || a.ItemName == "" ||
+			(a.ItemID != nil && (*a.ItemID < 0 || *a.ItemID > maxExact)) || (a.Quality != nil && (*a.Quality < 0 || *a.Quality > 7)) ||
+			!c.optional(a.WinnerID, 64) || !c.text(&a.Winner, 160) || !c.optional(a.WinnerClass, 40) || !kinds[a.Kind] || !inSet(a.Ledger, ledgerSet) ||
+			!inSet(a.Group, groups) || a.N < 0 || a.N > 1000 || (a.Change != nil && !credit(*a.Change)) ||
+			(a.ChangeDec != nil && !finite(*a.ChangeDec)) || !c.text(&a.Reason, 1200) || a.Claimants == nil || len(a.Claimants) > maxClaimants {
+			return false
+		}
+		for j := range a.Claimants {
+			k := &a.Claimants[j]
+			if !c.text(&k.MemberID, 64) || !c.text(&k.Name, 160) || !claims[k.Claim] || k.InGroup == nil || (k.CreditBefore != nil && !credit(*k.CreditBefore)) ||
+				(k.TurnBefore != nil && (*k.TurnBefore < 0 || *k.TurnBefore > 1_000_000)) || !c.text(&k.Reason, 1200) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func optionalString(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func optionalInt(value *int) any {
+	if value == nil {
+		return nil
+	}
+	return int64(*value)
+}
+
+func optionalFloat(value *float64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func (r *reply) value(generatedAt int64) map[string]any {
+	ledgers := map[string]any{}
+	for _, name := range ledgerNames {
+		rows := make([]any, len(r.Ledgers[name]))
+		for i, item := range r.Ledgers[name] {
+			rows[i] = map[string]any{
+				"member_id": item.MemberID, "position": int64(item.Position), "name": item.Name, "class": optionalString(item.Class),
+				"display_name": item.DisplayName, "credit": item.Credit, "credit_dec": *item.CreditDec, "turn": int64(item.Turn),
+				"wins": int64(*item.Wins), "qualified": *item.Qualified, "new": *item.New,
+			}
+		}
+		ledgers[name] = rows
+	}
+	awards := make([]any, len(r.Awards))
+	for i, a := range r.Awards {
+		claimants := make([]any, len(a.Claimants))
+		for j, k := range a.Claimants {
+			claimants[j] = map[string]any{
+				"member_id": k.MemberID, "name": k.Name, "claim": k.Claim, "in_group": *k.InGroup,
+				"credit_before": optionalString(k.CreditBefore), "turn_before": optionalInt(k.TurnBefore), "reason": k.Reason,
+			}
+		}
+		var itemID any
+		if a.ItemID != nil {
+			itemID = *a.ItemID
+		}
+		awards[i] = map[string]any{
+			"id": a.ID, "at": a.At, "raid": a.Raid, "boss": a.Boss, "item_id": itemID, "item_name": a.ItemName, "quality": optionalInt(a.Quality),
+			"winner_id": optionalString(a.WinnerID), "winner": a.Winner, "winner_class": optionalString(a.WinnerClass), "kind": a.Kind,
+			"ledger": optionalString(a.Ledger), "group": optionalString(a.Group), "n": int64(a.N), "change": optionalString(a.Change),
+			"change_dec": optionalFloat(a.ChangeDec), "reason": a.Reason, "claimants": claimants,
+		}
+	}
+	var seasonValue any
+	if r.Season != nil {
+		seasonValue = map[string]any{"name": r.Season.Name}
+	}
+	return map[string]any{
+		"schema": int64(1), "revision": r.Revision, "generated_at": generatedAt, "you": optionalString(r.You), "season": seasonValue,
+		"prized_items": int64(r.PrizedItems), "ledgers": ledgers, "awards": awards, "awards_total": int64(r.AwardsTotal),
+	}
+}
+
+// Render checks the reply of the server and returns the revision and the text of LedgerData.lua. generated_at is
+// the time of the check: it is when this PC last knew the lists, and the addon shows its age.
+func Render(raw []byte, now time.Time) (revision string, file []byte, err error) {
+	if !utf8.Valid(raw) {
+		return "", nil, errReply
+	}
+	var r reply
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if err := decoder.Decode(&r); err != nil {
+		return "", nil, fmt.Errorf("%w: %v", errReply, err)
+	}
+	if decoder.More() {
+		return "", nil, errReply
+	}
+	var c checker
+	if !c.valid(&r) {
+		return "", nil, errReply
+	}
+	file, err = lua.Marshal(Assignment, r.value(now.Unix()))
+	if err != nil {
+		return "", nil, err
+	}
+	if len(file) > MaxFile {
+		return "", nil, errors.New("the loot lists file is too large")
+	}
+	return r.Revision, file, nil
+}
+
+// FileRevision is the revision that a written LedgerData.lua holds, or "" when it holds none.
+func FileRevision(file []byte) string {
+	match := revisionLine.FindSubmatch(file)
+	if match == nil {
+		return ""
+	}
+	return string(match[1])
+}
+
+// FileGeneratedAt is the time stamp of a written LedgerData.lua, or the zero time when it holds none.
+func FileGeneratedAt(file []byte) time.Time {
+	match := generatedAtLine.FindSubmatch(file)
+	if match == nil {
+		return time.Time{}
+	}
+	seconds, err := strconv.ParseInt(string(match[1]), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0)
+}

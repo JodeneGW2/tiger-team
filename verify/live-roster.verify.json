@@ -1,0 +1,13 @@
+{
+  "family": "live-roster",
+  "scope": "Offline checks of the public roster and its update time.",
+  "promises": [
+    "A successful refresh displays the time from the new roster. If the new roster has no valid time, the previous time disappears.",
+    "A failed refresh keeps the existing roster and its update time."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/site/src/scripts/live-roster.ts", "apps/site/src/lib/live-roster.ts", "apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/updated.ts"],
+    ["npm", "run", "typecheck", "--workspace", "@tiger/site"],
+    ["node", "--test", "apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/public-data.test.ts"]
+  ]
+}

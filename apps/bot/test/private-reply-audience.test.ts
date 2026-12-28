@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { looseStruct } from "@tiger/core/schema";
+import { runPersistentRequest } from "../src/bot-requests.ts";
+import { createDiscordGlobalLimit, withDiscordGlobalLimit } from "@tiger/core/discord";
+import { resolveChannelAudience, resolveChannelAudienceStrict } from "../src/channel-posts.ts";
+import { D1Failed } from "../src/stores/d1.ts";
+import { run } from "./run-effect.ts";
+import { LeaseLost } from "../src/capabilities/lease.ts";
+import { DEFAULT_RUN_BUDGET } from "../src/bot-run-state.ts";
+import { PrivacyLedger } from "../src/privacy-ledger.ts";
+import { NOW, OFFICER, loopFixture, type LoopFixture } from "./bot-loop-fixture.ts";
+
+const OFFICER_CHAT = "300000000000000077";
+
+const PUBLIC_CHAT = "300000000000000078";
+
+const DM_CHANNEL = "300000000000000079";
+
+const REQUEST = "900000000000000077";
+
+const VIEW = 1n << 10n;
+
+const ANSWER = "Created the optional raid for Wednesday.";
+
+interface Post { readonly channel: string; readonly content: string }
+
+interface Control { readonly failReads: () => boolean; readonly posts: Post[] }
+
+const decodeRoles = Schema.decodeUnknownSync(Schema.Struct({ officer: Schema.String }));
+
+const decodeBody = Schema.decodeUnknownSync(looseStruct({ content: Schema.String }));
+
+function guild(f: LoopFixture, control: Control): typeof fetch {
+  const guildId = f.env.DISCORD_GUILD_ID;
+  assert.ok(f.env.DISCORD_RANK_ROLE_IDS);
+  const { officer } = decodeRoles(JSON.parse(f.env.DISCORD_RANK_ROLE_IDS));
+  const gm = f.env.DISCORD_GM_ROLE_ID;
+  assert.ok(gm);
+  const hidden = { id: guildId, type: 0, allow: "0", deny: String(VIEW) };
+
+  const channels = [
+    { id: OFFICER_CHAT, type: 0, name: "officers", permission_overwrites: [hidden, { id: officer, type: 0, allow: String(VIEW), deny: "0" }, { id: gm, type: 0, allow: String(VIEW), deny: "0" }] },
+    { id: PUBLIC_CHAT, type: 0, name: "general", permission_overwrites: [] },
+  ];
+
+  const roles = [
+    { id: guildId, permissions: String(VIEW), managed: false },
+    { id: officer, permissions: "0", managed: false },
+    { id: gm, permissions: "0", managed: false },
+  ];
+
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const path = url.pathname.replace("/api/v10", "");
+
+    if (request.method === "GET" && path === `/guilds/${guildId}/roles`) return control.failReads() ? new Response("{}", { status: 500 }) : Response.json(roles);
+
+    if (request.method === "GET" && path === `/guilds/${guildId}/channels`) return Response.json(channels);
+
+    if (request.method === "GET" && path === `/guilds/${guildId}`) return Response.json({ id: guildId, owner_id: "400000000000000099" });
+
+    if (request.method === "POST" && path === "/users/@me/channels") return Response.json({ id: DM_CHANNEL });
+
+    if (request.method === "POST" && path.endsWith("/messages")) {
+      const body = decodeBody(await request.json());
+      control.posts.push({ channel: path.split("/")[2] ?? "", content: body.content });
+
+      return Response.json({ id: String(800000000000000200n + BigInt(control.posts.length)) });
+    }
+
+    return f.transport(input, init);
+  };
+}
+
+async function start(f: LoopFixture, channel: string, tools: readonly ("read" | "write")[] = ["read"], privacy: "member" | "officer" = "member") {
+  f.database.prepare("INSERT INTO bot_requests(message_id, requester_id, requester_tag, channel_id, request_text, created_at, request_day, state, reason, conversation_text) VALUES (?, ?, 'Officer', ?, 'create the optional raid', ?, ?, 'gated', 'answer', ?)")
+    .run(REQUEST, OFFICER, channel, NOW, NOW.slice(0, 10), ANSWER);
+
+  for (const [index, tool] of tools.entries()) {
+    const ledger = new PrivacyLedger();
+    ledger.hold(JSON.stringify({ name: "summit" }), privacy);
+    await run(f.env, ledger.save(REQUEST, `call-${index}`, false, tool === "write"));
+  }
+}
+
+const limited = (transport: typeof fetch) => withDiscordGlobalLimit(transport, createDiscordGlobalLimit());
+
+const finish = (f: LoopFixture, transport: typeof fetch) => run(f.env, runPersistentRequest(f.env, limited(transport), REQUEST, { start: Date.now(), budget: DEFAULT_RUN_BUDGET, around: work => work }));
+
+const strict = (f: LoopFixture, transport: typeof fetch, channel: string) => run(f.env, resolveChannelAudienceStrict(f.env, limited(transport), channel).pipe(Effect.mapError(cause => cause instanceof LeaseLost ? cause : new D1Failed({ operation: "test.audience", cause }))));
+
+const fallback = (f: LoopFixture, transport: typeof fetch, channel: string) => run(f.env, resolveChannelAudience(f.env, limited(transport), channel));
+
+const failedWith500 = { message: "Discord returned HTTP 500.", status: 500 };
+
+test("an officers channel answer stays in the channel when the audience read works", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await start(f, OFFICER_CHAT);
+  const control: Control = { failReads: () => false, posts: [] };
+
+  assert.equal(await finish(f, guild(f, control)), "done");
+  assert.deepEqual(control.posts.map(post => post.channel), [OFFICER_CHAT]);
+  assert.ok(control.posts[0]?.content.endsWith(ANSWER));
+});
+
+test("a member answer stays in a public channel, and needs no audience read", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await start(f, PUBLIC_CHAT, ["write", "read"]);
+  const control: Control = { failReads: () => true, posts: [] };
+
+  assert.equal(await finish(f, guild(f, control)), "done");
+  assert.deepEqual(control.posts.map(post => post.channel), [PUBLIC_CHAT]);
+  assert.ok(control.posts[0]?.content.endsWith(ANSWER));
+});
+
+test("a reply that rests only on write tools is posted in the public channel", async t => {
+  for (const privacy of ["member", "officer"] as const) {
+    const f = loopFixture();
+    t.after(f.close);
+    await start(f, PUBLIC_CHAT, ["write"], privacy);
+    const control: Control = { failReads: () => false, posts: [] };
+
+    assert.equal(await finish(f, guild(f, control)), "done", privacy);
+    assert.deepEqual(control.posts.map(post => post.channel), [PUBLIC_CHAT], `${privacy} write: one post, in the channel`);
+    assert.ok(control.posts[0]?.content.endsWith(ANSWER), privacy);
+  }
+});
+
+test("a write reply posts in the channel without reading the channel audience", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await start(f, OFFICER_CHAT, ["write"]);
+  const control: Control = { failReads: () => true, posts: [] };
+
+  assert.equal(await finish(f, guild(f, control)), "done");
+  assert.deepEqual(control.posts.map(post => post.channel), [OFFICER_CHAT]);
+});
+
+test("an officer read in a public channel is refused, with a write beside it", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await start(f, PUBLIC_CHAT, ["write", "read"], "officer");
+  const control: Control = { failReads: () => false, posts: [] };
+
+  assert.equal(await finish(f, guild(f, control)), "done");
+  assert.deepEqual(control.posts.map(post => post.channel), [PUBLIC_CHAT]);
+  assert.match(control.posts[0]?.content ?? "", /can't post that here/u);
+  assert.ok(!(control.posts[0]?.content ?? "").endsWith(ANSWER));
+});
+
+test("an officer read in an officers channel answers there, and a failed audience read retries it", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await start(f, OFFICER_CHAT, ["read"], "officer");
+  let failing = true;
+  const control: Control = { failReads: () => failing, posts: [] };
+  const transport = guild(f, control);
+
+  await assert.rejects(finish(f, transport), failedWith500);
+  assert.equal(control.posts.length, 0);
+  failing = false;
+  assert.equal(await finish(f, transport), "done");
+  assert.deepEqual(control.posts.map(post => post.channel), [OFFICER_CHAT]);
+  assert.ok(control.posts[0]?.content.endsWith(ANSWER));
+});
+
+test("an officer read in a public channel is refused after a failed audience read recovers", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await start(f, PUBLIC_CHAT, ["read"], "officer");
+  let failing = true;
+  const control: Control = { failReads: () => failing, posts: [] };
+  const transport = guild(f, control);
+
+  await assert.rejects(finish(f, transport), failedWith500);
+  assert.equal(control.posts.length, 0, "no direct message or refusal while the audience is unknown");
+  failing = false;
+  assert.equal(await finish(f, transport), "done");
+  assert.deepEqual(control.posts.map(post => post.channel), [PUBLIC_CHAT]);
+  assert.match(control.posts[0]?.content ?? "", /can't post that here/u);
+});
+
+test("the strict audience reader throws on a Discord HTTP failure, a thread lookup failure and a lost lease", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  const control: Control = { failReads: () => true, posts: [] };
+  const down = guild(f, control);
+
+  await assert.rejects(strict(f, down, OFFICER_CHAT), failedWith500);
+  assert.equal(await fallback(f, down, OFFICER_CHAT), "public", "the shared resolver keeps its public fallback");
+
+  const working = guild(f, { failReads: () => false, posts: [] });
+  const threadId = "300000000000000090";
+
+  const threadDown: typeof fetch = async (input, init) => new URL(new Request(input, init).url).pathname.endsWith(`/channels/${threadId}`) ? new Response("{}", { status: 500 }) : working(input, init);
+
+  await assert.rejects(strict(f, threadDown, threadId), failedWith500);
+  assert.equal(await strict(f, working, OFFICER_CHAT), "officers");
+
+  const lost: typeof fetch = async () => { throw new LeaseLost("lease lost"); };
+
+  await assert.rejects(strict(f, lost, OFFICER_CHAT), LeaseLost);
+  await assert.rejects(fallback(f, lost, OFFICER_CHAT), LeaseLost);
+});

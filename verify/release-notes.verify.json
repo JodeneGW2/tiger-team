@@ -1,0 +1,21 @@
+{
+  "family": "release-notes",
+  "scope": "Focused offline checks of the changelog posts and the product versions. Full repository checks run in hosted CI.",
+  "promises": [
+    "A release has a product: the bot, the addon, or both in one post. The post title names each product and its own version, as in Tiger Team addon 0.14.13.",
+    "A release without a product is a bot release. Its ID, title and text stay as they were, so a post that is already saved is never posted again, even when its lines tell about the addon.",
+    "The ID of a bot release is its bot version. The ID of an addon release is addon- and its version, so the two cannot collide. Saved rows, pins, revisions and post markers use the ID.",
+    "Posts go out oldest first in the order of the list, once each, for every product. A raised revision edits only the post of that ID, one time.",
+    "The bot version and the addon version each go up from one release to the next, and the addon versions in the lines of earlier bot releases stay older than every addon release.",
+    "Discord history can name an earlier addon version. It cannot name a version newer than the addon manifest. The in-game notes must match the manifest.",
+    "The loot board follows the bot version only. An addon release does not refresh it.",
+    "An addon release has no product lead-in in its lines. A bot release or a post for both starts each line with the place.",
+    "The changelog, the channel guides, the welcome board and the loot board use one run lease for each run key. A second run for the same time, or a run inside the four-minute lease, does nothing. A maintenance settings write keeps the actor that the row already has.",
+    "The changelog derives pre-upgrade legacy status at read time from bot_changelog_run and skips an unconfirmed pre-upgrade release with an alert and separate record so newer releases still post."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/src/release-notes.ts", "apps/bot/src/changelog.ts", "apps/bot/src/maintenance-post.ts", "apps/bot/src/discord-rest.ts", "apps/bot/src/channel-guide.ts", "apps/bot/src/loot-board.ts", "apps/bot/src/welcome-board.ts", "apps/bot/test/changelog.test.ts", "apps/bot/test/changelog-recovery.test.ts", "apps/bot/test/loot-transparency.test.ts", "apps/bot/test/maintenance-post.test.ts", "apps/bot/test/raid-tools-guide.test.ts", "apps/bot/test/professions-guide.test.ts", "apps/bot/test/welcome-board.test.ts"],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "verify/tsconfig.release-notes.json"],
+    ["node", "--test", "apps/bot/test/changelog.test.ts", "apps/bot/test/changelog-recovery.test.ts", "apps/bot/test/loot-transparency.test.ts", "apps/bot/test/maintenance-post.test.ts", "apps/bot/test/raid-tools-guide.test.ts", "apps/bot/test/professions-guide.test.ts", "apps/bot/test/welcome-board.test.ts"]
+  ]
+}

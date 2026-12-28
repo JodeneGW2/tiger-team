@@ -1,0 +1,11 @@
+declare function commandReply(content: string): Response;
+
+export async function run(): Promise<Response> {
+  try {
+    await fetch("https://example.com");
+
+    return commandReply("ok");
+  } catch {
+    return commandReply("That did not go through.");
+  }
+}

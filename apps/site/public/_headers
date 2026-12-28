@@ -1,0 +1,20 @@
+/*
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; font-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; form-action 'self' https://discord.com
+  Referrer-Policy: same-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+
+# Astro puts a content hash in every file name under /_astro, so a changed
+# file gets a new name. Fonts and images keep their names; browsers recheck
+# them after a day, or a week for the font, and stale copies refresh in the background.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/fonts/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/images/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/styles/*
+  Cache-Control: public, max-age=31536000, immutable

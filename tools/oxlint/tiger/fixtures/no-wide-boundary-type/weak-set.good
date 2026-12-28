@@ -1,0 +1,9 @@
+export const seen = new WeakSet<object>();
+
+export function first<T extends object>(): Promise<T | null> {
+  return Promise.resolve(null);
+}
+
+export function scalar(): Promise<object> {
+  return Promise.resolve({});
+}

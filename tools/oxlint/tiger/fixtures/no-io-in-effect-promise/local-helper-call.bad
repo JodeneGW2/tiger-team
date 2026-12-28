@@ -1,0 +1,7 @@
+import * as Effect from "effect/Effect";
+
+export function readBody(response: Response) {
+  const load = async () => response.json();
+
+  return Effect.promise(() => load());
+}

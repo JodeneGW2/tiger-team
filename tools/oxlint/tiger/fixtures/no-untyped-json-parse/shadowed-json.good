@@ -1,0 +1,11 @@
+interface Payload {
+  readonly id: string;
+}
+
+const JSON = {
+  parse: (raw: string): Payload => ({ id: raw }),
+};
+
+export function readPayload(raw: string): Payload {
+  return JSON.parse(raw);
+}

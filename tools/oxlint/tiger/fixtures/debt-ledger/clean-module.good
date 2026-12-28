@@ -1,0 +1,1 @@
+export const formatReady = (name: string) => `${name}: ready`;

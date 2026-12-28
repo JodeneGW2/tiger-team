@@ -1,0 +1,6 @@
+import { Effect } from "effect";
+
+export const resource = Effect.acquireRelease(
+  Effect.sync(() => openHandle()),
+  () => Effect.void,
+);

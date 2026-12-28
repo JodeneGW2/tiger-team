@@ -1,0 +1,600 @@
+---
+import Document from '../layouts/Document.astro';
+import StepReadout from '../components/StepReadout.astro';
+import CheckSteps from '../components/CheckSteps.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import { loadCopy, text } from '../lib/copy.ts';
+import { publicData } from '../lib/build-data.ts';
+import { siteLinks } from '../lib/site-nav.ts';
+import { sectionHeaderHtml } from '@tiger/ui';
+import { dropSeries, ledgerStartReadout, seasonReadout, waterfallReadout } from '../lib/loot-system-steps.ts';
+import { formatCredit, fraction, type Ledger } from '../lib/quartermaster.ts';
+import { LOOT_EXPLAINER_LEDE } from '../lib/loot-copy.ts';
+
+const copy = await loadCopy();
+
+const stages = [
+  ['Check who can claim', 'You claim in the raid: when the item drops, click Need (main spec) or Offspec in the 30-second claim window. No answer counts as Pass. You must be in the raid group when the boss dies. A disconnect does not cost you loot: a claim you sent counts, and the item waits until you are back. Main-spec claims go before offspec. On prized items, qualified members go first within each group.'],
+  ['Compare credit', 'If two or more claims are left in that group, the highest credit wins. If only one person claims it, it\'s free: no credit spent, no turn used.'],
+  ['Resolve a tie', 'If credit is tied, the earlier turn wins. Turns are a saved order, not a fresh roll every drop.'],
+  ['Deliver the item', 'On a contested item, we confirm delivery before credit changes or the winner moves to the back of the turn order. If the winner leaves the group before delivery, the next valid claimant gets the item.'],
+  ['Record the result', 'We log the claims, the winner, the reason, the delivery, and the credit and turn changes. A mistake found later, such as an item given to the wrong player, is a visible incident, not a silent change to the books.'],
+] as const;
+
+const scenarios = [
+  {
+    id: 'ordinary',
+    label: 'An ordinary item',
+    note: 'Four people click Need for their main spec, and Erin clicks Offspec. Alex and Blair are tied for the most credit, so it comes down to turns.',
+    people: [
+      { name: 'Alex', claim: 'Need', credit: '+1/2', turn: '2', out: 0, reason: 'Wins: equal credit, earlier turn' },
+      { name: 'Blair', claim: 'Need', credit: '+1/2', turn: '4', out: 3, reason: 'Equal credit, later turn' },
+      { name: 'Casey', claim: 'Need', credit: '0', turn: '1', out: 2, reason: 'Lower credit' },
+      { name: 'Drew', claim: 'Need', credit: '−1/3', turn: '3', out: 2, reason: 'Lower credit' },
+      { name: 'Erin', claim: 'Offspec', credit: '—', turn: '—', out: 1, reason: 'Main-spec claims exist' },
+      { name: 'Finn', claim: 'Pass', credit: '—', turn: '—', out: 1, reason: 'Passed' },
+    ],
+  },
+  {
+    id: 'offspec',
+    label: 'Nobody needs it for main-spec',
+    note: 'Nobody needs it for main spec, so the offspec claims are the group that counts. Credit and turns come from the offspec category.',
+    people: [
+      { name: 'Alex', claim: 'Pass', credit: '—', turn: '—', out: 1, reason: 'Passed' },
+      { name: 'Blair', claim: 'Offspec', credit: '+2/3', turn: '3', out: 0, reason: 'Wins: highest credit' },
+      { name: 'Casey', claim: 'Offspec', credit: '0', turn: '1', out: 2, reason: 'Lower credit' },
+      { name: 'Drew', claim: 'Offspec', credit: '−1/2', turn: '2', out: 2, reason: 'Lower credit' },
+      { name: 'Erin', claim: 'Pass', credit: '—', turn: '—', out: 1, reason: 'Passed' },
+      { name: 'Finn', claim: 'Pass', credit: '—', turn: '—', out: 1, reason: 'Passed' },
+    ],
+  },
+  {
+    id: 'prized',
+    label: 'A prized item',
+    note: 'Prized items check qualified members first. Alex has the most credit, but Alex is a recruit, so the qualified claims are checked first.',
+    people: [
+      { name: 'Alex', claim: 'Recruit', credit: '+1', turn: '2', out: 1, reason: 'Qualified claims exist' },
+      { name: 'Blair', claim: 'Qualified', credit: '+1/3', turn: '3', out: 3, reason: 'Equal credit, later turn' },
+      { name: 'Casey', claim: 'Qualified', credit: '+1/3', turn: '1', out: 0, reason: 'Wins: equal credit, earlier turn' },
+      { name: 'Drew', claim: 'Recruit', credit: '0', turn: '4', out: 1, reason: 'Qualified claims exist' },
+      { name: 'Erin', claim: 'Pass', credit: '—', turn: '—', out: 1, reason: 'Passed' },
+      { name: 'Finn', claim: 'Pass', credit: '—', turn: '—', out: 1, reason: 'Passed' },
+    ],
+  },
+] as const;
+
+const DROPS = 3;
+
+const claimants = ['Alex', 'Blair', 'Casey'] as const;
+
+const setup = [
+  { name: 'Alex', credit: { num: 0, den: 1 }, turn: 1 },
+  { name: 'Blair', credit: { num: 0, den: 1 }, turn: 2 },
+  { name: 'Casey', credit: { num: 0, den: 1 }, turn: 3 },
+] as const;
+
+const ledgers: readonly (Ledger & { readonly title: string; readonly body: string })[] = [
+  {
+    id: 'ordinary',
+    title: 'Ordinary main-spec',
+    body: 'Items for your approved main role that are not on the prized list. Legendary items and items on a Legendary chain have separate rules.',
+    claimants: [
+      { name: 'Alex', credit: fraction(0, 1), turn: 1 },
+      { name: 'Blair', credit: fraction(0, 1), turn: 2 },
+      { name: 'Casey', credit: fraction(0, 1), turn: 3 },
+      { name: 'Drew', credit: fraction(0, 1), turn: 4 },
+    ],
+  },
+  {
+    id: 'prized',
+    title: 'Prized main-spec',
+    body: 'A short, published list of items with their own main-spec priority. Recruits use this ledger too. Weapons and trinkets are not prized by default. Items of Legendary quality are always prized.',
+    claimants: [
+      { name: 'Blair', credit: fraction(0, 1), turn: 1 },
+      { name: 'Alex', credit: fraction(0, 1), turn: 2 },
+      { name: 'Casey', credit: fraction(0, 1), turn: 3 },
+      { name: 'Drew', credit: fraction(0, 1), turn: 4 },
+    ],
+  },
+  {
+    id: 'offspec',
+    title: 'Offspec',
+    body: 'Items for an approved secondary role, checked after main-spec claims. Ordinary and prized offspec items share this ledger.',
+    claimants: [
+      { name: 'Casey', credit: fraction(0, 1), turn: 1 },
+      { name: 'Alex', credit: fraction(0, 1), turn: 2 },
+      { name: 'Blair', credit: fraction(0, 1), turn: 3 },
+      { name: 'Drew', credit: fraction(0, 1), turn: 4 },
+    ],
+  },
+];
+
+const members = ['Alex', 'Blair', 'Casey', 'Drew'] as const;
+
+const season = [
+  { oldTurn: 1, name: 'Alex', credit: '−5/6', newTurn: 4 },
+  { oldTurn: 2, name: 'Blair', credit: '+1/2', newTurn: 1 },
+  { oldTurn: 3, name: 'Casey', credit: '+1/3', newTurn: 2 },
+  { oldTurn: 4, name: 'Drew', credit: '0', newTurn: 3 },
+] as const;
+
+
+const checkNames = stages.map(([title]) => title);
+
+const checkShort = ['Claim', 'Credit', 'Tie', 'Delivery', 'Record'] as const;
+
+const dropReadout = waterfallReadout(scenarios[0].people, checkNames, checkNames.length);
+
+const contestStart = dropSeries(setup, DROPS)[0];
+
+const ledgerReadout = ledgerStartReadout(ledgers.length);
+
+const closingReadout = seasonReadout(0);
+
+const prizedData = publicData.prized.data;
+
+const prizedSource = publicData.prized.source;
+
+const prizedVersionTemplate = text(copy, 'prized.items.version');
+
+const prizedEmptyText = text(copy, 'prized.items.empty');
+
+const prizedUnavailableText = text(copy, 'prized.items.unavailable');
+---
+<Document title={`Quartermaster · ${text(copy, 'site.name')}`} description={LOOT_EXPLAINER_LEDE} mainId="p-quartermaster">
+  <main class="page qm-page" id="p-quartermaster">
+    <div class="qm-shell">
+      <Fragment set:html={sectionHeaderHtml(text(copy, 'hero.headword'), text(copy, 'ui.back'), 'section', siteLinks(copy, Astro.url.pathname))} />
+
+      <section class="qm-hero" aria-labelledby="qm-title">
+        <h1 id="qm-title">Quartermaster</h1>
+        <p class="qm-lede">{LOOT_EXPLAINER_LEDE}</p>
+      </section>
+
+      <nav class="qm-nav" aria-label="Loot policy page">
+        <a href="#how-it-works">How it works</a>
+        <a href="#one-drop">One drop</a>
+        <a href="#contest-example">Three claimants</a>
+        <a href="#ledgers">Categories</a>
+        <a href="#prized-list">{text(copy, 'prized.nav')}</a>
+        <a href="#season">New season</a>
+        <a href="/loot-system/rules">Full rules</a>
+        <button class="qm-motion-toggle" type="button" data-motion aria-pressed="false" hidden>Pause motion</button>
+      </nav>
+
+      <section class="calc" aria-label="Loot calculator">
+        <div class="calc-head"><h2>Who gets the drop?</h2><button id="reset" type="button">Reset</button></div>
+        <p>Try three drops with the same raiders. Change a claim, move a turn or adjust starting credit by a third.</p>
+        <div class="modes" role="group" aria-label="Loot category"><button type="button" data-mode="ordinary">Ordinary</button><button type="button" data-mode="prized">Prized</button><button type="button" data-mode="offspec">Offspec</button></div>
+        <p id="category"></p><div class="players"></div>
+        <div class="strip" role="group" aria-label="Select a drop"></div>
+        <div id="answer" aria-live="polite"></div>
+        <div class="calc-bottom"><a href="/loot-system/rules">Read the loot rules</a><button id="advance" type="button">Next drop →</button></div>
+      </section>
+      <script src="../scripts/loot-calculator.js"></script>
+      <section class="qm-block" id="how-it-works" data-reveal aria-labelledby="how-title">
+        <SectionHeading titleId="how-title" title="How we award loot">
+          An item is contested when two or more people in the same priority group want it. Main-spec is checked before offspec, so a single main-spec claim beats any number of offspec claims, no contest needed.
+        </SectionHeading>
+        <CheckSteps
+          deciding={stages.slice(0, 3).map(([title, body]) => ({ title, body }))}
+          completing={stages.slice(3).map(([title, body]) => ({ title, body }))}
+          consequence="Everyone who claims a contested item gets an equal share of one credit. The winner spends one credit and goes to the back of the turn order. So your credit builds while you wait and drops when you win, and over a few drops the items go around to the people who need them. If only one person claims an item, it costs nothing."
+        />
+      </section>
+
+      <section class="qm-block" id="one-drop" data-reveal aria-labelledby="drop-title">
+        <SectionHeading titleId="drop-title" title="One drop, start to finish">
+          Six raiders, one drop. Watch it go through the checks until only the winner is left.
+        </SectionHeading>
+        <script type="application/json" data-scenarios-json set:html={JSON.stringify(scenarios)}></script>
+        <div class="qm-scenarios" data-scenarios hidden>
+          <p id="qm-scenario-label">This drop is</p>
+          <div class="qm-scenario-picker" role="group" aria-labelledby="qm-scenario-label">
+            {scenarios.map((scenario, index) => <button type="button" data-scenario={index} aria-pressed={index === 0 ? 'true' : 'false'} class:list={{ 'is-picked': index === 0 }}>{scenario.label}</button>)}
+          </div>
+          <p class="qm-scenario-note" data-scenario-note aria-live="polite">{scenarios[0].note}</p>
+        </div>
+        <table class="qm-waterfall" data-waterfall>
+          <caption data-waterfall-caption>{scenarios[0].note}</caption>
+          <thead><tr>
+            <th scope="col">Raider</th><th scope="col" class="qm-claim-head">Claim</th><th scope="col" class="qm-num-head">Credit</th><th scope="col" class="qm-num-head qm-turn-head">Turn</th>
+            {stages.map(([title], index) => <th scope="col" class="qm-check-head"><span class="qm-check-number" aria-hidden="true">{index + 1}</span><span class="qm-check-word" aria-hidden="true">{checkShort[index]}</span><span class="qm-sr">{title}</span></th>)}
+            <th scope="col" class="qm-reach-head">Checks</th>
+            <th scope="col">Outcome</th>
+          </tr></thead>
+          <tbody data-waterfall-rows>
+            {scenarios[0].people.map(person => <tr class:list={{ 'is-winner': person.out === 0 }}>
+              <th scope="row">{person.name}<span class="qm-sub">{person.claim}</span></th>
+              <td class="qm-claim">{person.claim}</td>
+              <td class="qm-num">{person.credit}<span class="qm-sub">{person.turn === '—' ? '' : `turn ${person.turn}`}</span></td>
+              <td class="qm-num qm-turn-cell">{person.turn}</td>
+              {stages.map((_stage, index) => <td class:list={['qm-cell', { 'is-in': person.out === 0 || index + 1 <= person.out }]}>
+                <span class="qm-track" aria-hidden="true"></span>
+              </td>)}
+              <td class="qm-reach"><span class="qm-sr">Passed {person.out === 0 ? stages.length : person.out} of {stages.length} checks.</span><span class="qm-track is-in" aria-hidden="true" style={`transform:scaleX(${(person.out === 0 ? stages.length : person.out) / stages.length})`}></span></td>
+              <td class="qm-reason">{person.reason}</td>
+            </tr>)}
+          </tbody>
+        </table>
+        <StepReadout name="drop" label={dropReadout.label} result={dropReadout.result} />
+      </section>
+
+      <section class="qm-block qm-split" id="contest-example" data-reveal aria-labelledby="contest-title">
+        <div class="qm-copy">
+          <SectionHeading titleId="contest-title" title="What credit does over several drops">
+          Alex, Blair, and Casey all want the same kind of item, and three of them drop over a few raids. Every drop uses the same rule and picks up where the last one left off.
+        </SectionHeading>
+          <p>Each claimant gets a third of a credit. The winner spends one and goes to the back of the turn order. Step through the drops, or change someone's credit or turn first.</p>
+          <div class="qm-ask" data-ask hidden>
+            <p id="qm-ask-label" data-ask-label>Who do you think gets drop 1?</p>
+            <div class="qm-names" role="group" aria-labelledby="qm-ask-label">
+              {claimants.map(name => <button type="button" data-pick={name} aria-pressed="false">{name}</button>)}
+            </div>
+            <p class="qm-verdict" data-verdict aria-live="polite">Pick a name, then press Next step.</p>
+          </div>
+        </div>
+        <div class="qm-contest" id="contest-board" data-contest>
+          <p class="qm-sr" data-contest-status aria-live="polite"></p>
+          <div class="qm-colhead" aria-hidden="true"><span>Turn</span><span></span><span>Credit</span></div>
+          <ol class="qm-claimants" role="list" data-rows>
+            {setup.map((claimant, index) => <li data-member={claimant.name}>
+              <button class="qm-lift" type="button" data-lift={index} hidden aria-label={`Give ${claimant.name} an earlier turn`}>↑</button>
+              <span class="qm-turn">{claimant.turn}</span>
+              <strong>{claimant.name}</strong>
+              <span class="qm-nudge" hidden>
+                <button type="button" data-step-credit={index} data-direction="-1" aria-label={`Lower ${claimant.name}'s credit`}>−</button>
+                <button type="button" data-step-credit={index} data-direction="1" aria-label={`Raise ${claimant.name}'s credit`}>+</button>
+              </span>
+              <span class="qm-credit">{formatCredit(claimant.credit)}</span>
+            </li>)}
+          </ol>
+          <StepReadout name="contest" label={contestStart?.label ?? ''} result={contestStart?.result ?? ''} />
+          <p class="qm-step" data-step hidden><button type="button" data-next>Next step</button></p>
+          <div class="qm-equation"><span data-sum-claims>3 eligible claims</span><span data-sum-share>Each gains 1/3</span><span>Winner spends 1</span><span>Total change: 0</span></div>
+        </div>
+        <script type="application/json" data-contest-setup set:html={JSON.stringify(setup)}></script>
+      </section>
+
+      <section class="qm-block" id="ledgers" data-reveal aria-labelledby="ledgers-title">
+        <SectionHeading titleId="ledgers-title" title="Credit stays in its category">
+          Each category keeps its own credit and turn order, called a ledger. Winning in one category doesn't touch your priority in another.
+        </SectionHeading>
+        <script type="application/json" data-ledger-setup set:html={JSON.stringify(ledgers)}></script>
+        <div class="qm-awards-scroll" role="region" aria-label="Loot category ledgers" tabindex="0">
+          <table class="qm-awards" data-awards>
+            <caption>Four members, three categories. Every balance starts at zero.</caption>
+            <thead><tr>
+              <th scope="col"><span class="qm-member-head">Member</span></th>
+              {ledgers.map(ledger => <th scope="col" data-ledger-head={ledger.id}>
+                <span class="qm-ledger-title">{ledger.title}</span><span class="qm-ledger-body">{ledger.body}</span>
+              </th>)}
+            </tr></thead>
+            <tbody>
+              {members.map(name => <tr data-award-row={name}>
+                <th scope="row">{name}</th>
+                {ledgers.map(ledger => {
+                  const claimant = ledger.claimants.find(entry => entry.name === name);
+
+                  return <td data-ledger-cell={ledger.id}>
+                    <span class="qm-count" data-credit data-count={claimant?.credit.num === 0 ? '0' : '1'}>{claimant ? formatCredit(claimant.credit) : '0'}</span>
+                    <span class="qm-ledger-turn" data-turn>{claimant ? `Turn ${claimant.turn}` : 'Not listed'}</span>
+                  </td>;
+                })}
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+        
+        <div class="qm-award-tools" data-award-tools hidden>
+          <p id="qm-award-label">Award one contested item in:</p>
+          <div class="qm-award-picker" role="group" aria-labelledby="qm-award-label">
+            {ledgers.map(ledger => <button type="button" data-award={ledger.id}>{ledger.title}</button>)}
+            <button type="button" data-award-reset>Reset example</button>
+          </div>
+          <StepReadout name="ledger" label={ledgerReadout.label} result={ledgerReadout.result} />
+          <p class="qm-sr" data-award-status aria-live="polite"></p>
+        </div>
+        <dl class="qm-ledger-notes">
+          {ledgers.map(ledger => <div><dt>{ledger.title}</dt><dd>{ledger.body}</dd></div>)}
+        </dl>
+      </section>
+
+      <section class="qm-block" id="prized-list" data-reveal aria-labelledby="prized-title">
+        <SectionHeading titleId="prized-title" title={text(copy, 'prized.title')}>
+          {text(copy, 'prized.rule')}
+        </SectionHeading>
+        <div class="qm-prized-grid" data-prized-live data-prized-source={prizedSource} data-version-template={prizedVersionTemplate} data-empty-text={prizedEmptyText} data-unavailable-text={prizedUnavailableText}>
+          <div class="qm-prized-col">
+            <div class="qm-prized-head">
+              <h3>{text(copy, 'prized.items.heading')}</h3>
+              <span class="qm-prized-rev" data-prized-rev>{prizedSource === 'live' ? prizedVersionTemplate.replace('{revision}', String(prizedData.revision)) : ''}</span>
+            </div>
+            <p class="qm-prized-empty" data-prized-items-empty hidden={prizedSource === 'live' && prizedData.prized.length > 0}>{prizedSource === 'live' ? prizedEmptyText : prizedUnavailableText}</p>
+            <ul class="qm-prized-items" data-prized-items hidden={prizedSource !== 'live' || prizedData.prized.length === 0}>
+              {prizedData.prized.map(item => <li>
+                <span class="qm-prized-name">{item.name}</span>
+                {item.season != null && <span class="qm-prized-season">{item.season}</span>}
+                {item.item_id !== null && <span class="qm-prized-id">ID {item.item_id}</span>}
+              </li>)}
+            </ul>
+          </div>
+        </div>
+        <p class="qm-prized-note">{text(copy, 'prized.note')}</p>
+      </section>
+
+      <section class="qm-block qm-season" id="season" data-reveal aria-labelledby="season-title">
+        <SectionHeading titleId="season-title" title="What changes in a new season?">
+          A loot season is a gearing period the guild announces. Credit starts at zero in the new season. Your old credit and turn set your starting turn in each new ledger. Old-season records never change. An old item that drops in a raid goes to the officers; nothing is booked.
+        </SectionHeading>
+        <div class="qm-season-scroll" role="region" aria-label="Season ledger example" tabindex="0">
+          <table class="qm-season-table">
+            <caption>One category at the season change. The closing standings, sorted by credit and then by old turn, become the new turn order.</caption>
+            <thead><tr>
+              <th scope="col">Closing turn</th><th scope="col">Member</th>
+              <th scope="col">Closing credit</th><th scope="col">New turn</th><th scope="col">New credit</th>
+            </tr></thead>
+            <tbody>
+              {season.map(entry => <tr data-season-row={entry.name}>
+                <td class="qm-turn">{entry.oldTurn}</td><th scope="row">{entry.name}</th>
+                <td class="qm-old">{entry.credit}</td>
+                <td class="qm-newturn">{entry.newTurn}</td><td class="qm-new">0</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+        
+        <p class="qm-season-run" data-season hidden><button type="button" data-season-run>Sort by closing credit</button></p>
+        <StepReadout name="season" label={closingReadout.label} result={closingReadout.result} />
+        <p class="qm-season-note">Old-season records stay as they are. Nobody with positive credit starts behind someone with negative credit just because that person had an earlier old turn.</p>
+      </section>
+
+      <section class="qm-block qm-rules" aria-labelledby="rules-title">
+        <SectionHeading titleId="rules-title" title="The full rules">
+          The full policy includes worked examples, answers to common questions, Legendary lists and record keeping.
+        </SectionHeading>
+        <p><a href="/loot-system/rules">Read the full loot rules</a></p>
+      </section>
+
+      <section class="qm-footer" aria-label="Apply">
+        <p>Read the <a href="/loot-system/rules">full rules</a> before you apply. The application asks you to confirm you understand the policy and agree to it.</p>
+        <a class="apply" href="/apply">Apply to Tiger Team</a>
+      </section>
+    </div>
+  </main>
+
+  <script src="../scripts/loot-system.ts"></script>
+</Document>
+
+<style is:global>
+  /*
+   * One pace for the whole page. A diagram step must outlast the transition it
+   * starts, so these two values stay below the step lengths in `loot-system.ts`.
+   */
+  .qm-page { overflow-x: clip; --step-fade: 420ms; --step-move: 560ms; }
+  .qm-shell { max-width: var(--max); margin-inline: auto; padding: 0 var(--gutter) var(--space-section); }
+  .qm-hero { padding: var(--space-band) 0 var(--space-block); background: var(--cut) left bottom / 100% 6px no-repeat; }
+  .qm-hero h1 { font-family: var(--font-display); font-weight: 700; font-size: var(--text-display); letter-spacing: 0; line-height: 1.02; }
+  .qm-lede { max-width: 34ch; padding-top: var(--space-6); font-size: var(--text-lede); line-height: 1.4; }
+  .qm-nav { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-links); padding: var(--space-5) 0; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .qm-block { scroll-margin-top: 4.5rem; }
+  .qm-nav a { color: var(--dim); text-decoration: none; }
+  .qm-nav a:hover { color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); }
+  .qm-motion-toggle { margin-left: auto; color: var(--dim); text-decoration: underline; text-decoration-color: var(--line-link); text-underline-offset: 0.2em; }
+  .qm-motion-toggle:hover { color: var(--text); text-decoration-color: var(--accent); }
+  .qm-block { padding: var(--space-section) 0; border-bottom: 1px solid var(--line); }
+
+  .qm-scenarios { padding-bottom: var(--space-block); }
+  .qm-scenarios > p { color: var(--dim); font-size: var(--text-small); }
+  .qm-scenario-picker { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-8); padding-top: var(--space-2); }
+  /* Choices are text, like the site's links: dim until chosen, and the chosen one carries the cut underline. */
+  .qm-scenario-picker button, .qm-award-picker button, .qm-names button, .qm-step button { position: relative; min-height: 44px; padding: var(--space-2) 0; color: var(--dim); text-decoration: underline; text-decoration-color: var(--line-link); text-underline-offset: 0.2em; transition: color 120ms ease; }
+  .qm-scenario-picker button:hover, .qm-award-picker button:hover, .qm-names button:hover, .qm-step button:hover { color: var(--text); text-decoration-color: var(--accent); }
+  .qm-scenario-picker button.is-picked, .qm-names button.is-picked { color: var(--text); text-decoration: none; }
+  .qm-scenario-picker button.is-picked::after, .qm-names button.is-picked::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0.35rem; height: 3px; background: var(--cut) left center / 200px 3px repeat-x; }
+  .qm-step button, .qm-award-picker button { color: var(--text); }
+  .qm-scenario-note { max-width: 62ch; padding-top: var(--space-4); color: var(--dim); font-size: var(--text-small); }
+
+  /* A row runs from the left until the check that removed that raider. */
+  .qm-waterfall { width: 100%; border-collapse: collapse; }
+  .qm-waterfall caption { max-width: 62ch; padding-bottom: var(--space-5); color: var(--dim); font-size: var(--text-small); text-align: left; }
+  .qm-scenarios + .qm-waterfall caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .qm-waterfall thead tr { background: var(--cut) left bottom / 100% 6px no-repeat; }
+  .qm-waterfall th { font-weight: 500; text-align: left; }
+  .qm-waterfall thead th { padding: 0 var(--space-4) var(--space-4) 0; color: var(--dim); font-size: var(--text-small); font-weight: 400; vertical-align: bottom; }
+  .qm-check-head { width: 4.5rem; }
+  .qm-check-number { display: block; color: var(--dim); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
+  .qm-check-word { display: block; color: var(--text); font-size: var(--text-note); }
+  /* The check that is running lights, so the reader knows which column to watch. */
+  .qm-check-head .qm-check-number, .qm-check-head .qm-check-word { transition: color var(--step-fade) ease; }
+  .qm-check-head.is-current .qm-check-number, .qm-check-head.is-current .qm-check-word { color: var(--accent); }
+  .qm-num-head { text-align: right !important; }
+  .qm-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .qm-turn-cell { color: var(--dim); }
+  .qm-waterfall td.qm-num { padding-right: var(--space-6); }
+  .qm-sub { display: none; }
+  .qm-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .qm-waterfall tbody th, .qm-waterfall td { padding: var(--space-4) var(--space-4) var(--space-4) 0; border-bottom: 1px solid var(--line); }
+  .qm-claim { color: var(--dim); font-size: var(--text-small); white-space: nowrap; }
+  .qm-cell { width: 4.5rem; padding-right: 0 !important; }
+  .qm-track { display: block; height: 3px; background: var(--track); transition: background var(--step-fade) ease; }
+  .qm-cell.is-in .qm-track { background: var(--text); }
+  .qm-waterfall tr.is-winner .qm-cell.is-in .qm-track, .qm-waterfall tr.is-winner .qm-reach .qm-track { background: var(--accent); }
+
+  .qm-reason { padding-left: var(--space-6) !important; color: var(--dim); font-size: var(--text-small); }
+  .qm-waterfall.is-animated .qm-reason { opacity: 0; transition: opacity var(--step-fade) ease; }
+  .qm-waterfall.is-animated tr.is-done .qm-reason { opacity: 1; }
+  .qm-reach .qm-track { width: 100%; transform-origin: left; transform: scaleX(0); transition: transform var(--step-move) ease; }
+  .qm-reach, .qm-reach-head { display: none; }
+  .qm-reach { background: linear-gradient(var(--track), var(--track)) left center / 100% 3px no-repeat; }
+  .qm-reach .qm-track { background: var(--text); }
+
+  /*
+   * Where the diagram is, then what that step decided. `min-height` holds three
+   * lines so a longer step does not push the rest of the section down.
+   */
+  .qm-readout { max-width: 62ch; min-height: 5.5rem; margin: var(--space-6) 0 0; padding: var(--space-4) 0 0 var(--space-4); border-left: 2px solid var(--line); }
+  .qm-readout-label { color: var(--text); font-size: var(--text-body); font-weight: 600; font-variant-numeric: tabular-nums; margin-bottom: var(--space-1); }
+  /* One mark per step: done marks dim, the current one in the accent, the count at the end. */
+  .qm-progress { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-3); }
+  .qm-progress i { flex: 1 1 0; max-width: var(--space-12); height: var(--space-1); background: var(--track); transition: background var(--step-fade) ease; }
+  .qm-progress i.is-done { background: var(--dim); }
+  .qm-progress i.is-current { background: var(--accent); }
+  .qm-progress span { flex: none; margin-left: var(--space-2); color: var(--dim); font-size: var(--text-note); font-variant-numeric: tabular-nums; }
+  .qm-progress:empty { display: none; }
+  .qm-readout-result { padding-top: var(--space-1); line-height: 1.5; }
+
+  .qm-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(20rem, 3fr); gap: var(--space-columns); align-items: start; }
+  .qm-copy > p { max-width: var(--measure-narrow); color: var(--text); }
+  .qm-ask { padding-top: var(--space-6); }
+  .qm-ask > p { font-weight: 500; }
+  .qm-names { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-8); padding-top: var(--space-2); }
+  .qm-verdict { max-width: 44ch; min-height: 4.5rem; padding-top: var(--space-5); color: var(--dim); }
+  .qm-contest { background: var(--cut) left top / 100% 6px no-repeat; padding-top: calc(var(--space-1) + var(--space-4)); }
+  .qm-claimants { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+  .qm-colhead, .qm-claimants li { display: grid; grid-template-columns: 1.75rem 1.75rem minmax(0, 1fr) auto 5.5rem; align-items: center; gap: var(--space-3); }
+  .qm-colhead span:first-child { grid-column: 2; }
+  .qm-colhead span:last-child { grid-column: 5; }
+  .qm-lift, .qm-nudge button { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border: 1px solid var(--dim); color: var(--text); font-size: var(--text-small); line-height: 1; transition: color 120ms ease, border-color 120ms ease; }
+  .qm-lift:not(:disabled):hover, .qm-nudge button:not(:disabled):hover { color: var(--accent); border-color: var(--accent); }
+  .qm-lift[disabled], .qm-nudge button[disabled] { opacity: 0.35; cursor: default; }
+  .qm-nudge { display: flex; gap: var(--space-2); }
+  .qm-colhead { padding-bottom: var(--space-2); color: var(--dim); font-size: var(--text-small); }
+  .qm-colhead span:last-child { text-align: right; }
+  .qm-claimants li { padding: var(--space-4) 0; border-top: 1px solid var(--line); transition: transform var(--step-move) ease, color var(--step-fade) ease; }
+  .qm-step { padding-top: var(--space-4); }
+  .qm-claimants strong { font-weight: 500; }
+  .qm-turn { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .qm-credit { min-width: 4rem; text-align: right; font-variant-numeric: tabular-nums; font-size: var(--text-lead); }
+  .qm-claimants li.is-winner { color: var(--accent); }
+  .qm-equation { display: grid; grid-template-columns: repeat(4, 1fr); padding-top: var(--space-4); margin-top: var(--space-5); border-top: 1px solid var(--line); color: var(--dim); font-size: var(--text-note); text-align: center; }
+  .qm-awards { width: 100%; border-collapse: collapse; }
+  .qm-awards caption { max-width: 62ch; padding-bottom: var(--space-8); color: var(--dim); font-size: var(--text-small); text-align: left; }
+  .qm-awards th { font-weight: 500; text-align: left; }
+  .qm-awards thead tr { background: var(--cut) left bottom / 100% 6px no-repeat; }
+  .qm-awards thead th { padding: 0 var(--space-links) var(--space-6) 0; vertical-align: top; font-weight: 400; }
+  .qm-awards thead th:last-child { padding-right: 0; }
+  .qm-awards thead th:first-child { vertical-align: bottom; }
+  .qm-ledger-notes { display: none; }
+  .qm-member-head { color: var(--dim); font-size: var(--text-small); }
+  .qm-ledger-title { display: block; font-size: var(--text-lead); font-weight: 600; }
+  .qm-ledger-body { display: block; max-width: 34ch; padding-top: var(--space-2); color: var(--dim); font-size: var(--text-small); line-height: 1.5; }
+  .qm-awards tbody th, .qm-awards td { padding: var(--space-4) var(--space-links) var(--space-4) 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .qm-awards td:last-child { padding-right: 0; }
+  .qm-awards thead th + th, .qm-awards tbody td { width: 24%; }
+  .qm-count { display: block; font-size: var(--text-figure); font-variant-numeric: tabular-nums; transition: color var(--step-fade) ease, transform var(--step-fade) ease; }
+  .qm-count[data-count='0'] { color: var(--dim); }
+  .qm-count.is-new { color: var(--accent); transform: translateY(-0.15em); }
+  .qm-ledger-turn { display: block; padding-top: var(--space-2); color: var(--dim); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
+  .qm-season-scroll { max-width: 100%; overflow-x: auto; }
+  .qm-awards-scroll { max-width: 100%; overflow-x: auto; }
+  .qm-awards .qm-ledger-title, .qm-season-table thead th { white-space: nowrap; }
+  .qm-award-tools { padding-top: var(--space-block); }
+  .qm-award-tools > p { color: var(--dim); font-size: var(--text-small); }
+  .qm-award-picker { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-8); padding-top: var(--space-2); }
+  .qm-award-picker [data-award-reset] { color: var(--dim); }
+  .qm-prized-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-columns); align-items: start; }
+  .qm-prized-col { background: var(--cut) left top / 100% 6px no-repeat; padding-top: var(--space-5); }
+  .qm-prized-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); margin-bottom: var(--space-4); }
+  .qm-prized-head h3 { font-size: var(--text-lead); font-weight: 600; }
+  .qm-prized-rev { color: var(--dim); font-size: var(--text-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .qm-prized-empty { color: var(--dim); font-size: var(--text-small); }
+  .qm-prized-items { list-style: none; margin: 0; padding: 0; }
+  .qm-prized-items li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+  .qm-prized-items li:last-child { border-bottom: 1px solid var(--line); }
+  .qm-prized-name { font-weight: 500; margin-right: auto; }
+  .qm-prized-season { color: var(--dim); font-size: var(--text-note); white-space: nowrap; }
+  .qm-prized-id { color: var(--dim); font-size: var(--text-note); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .qm-prized-note { max-width: 62ch; padding-top: var(--space-6); color: var(--dim); font-size: var(--text-small); }
+  .qm-season-table { width: 100%; max-width: 44rem; border-collapse: collapse; }
+  .qm-season-table caption { max-width: 62ch; padding-bottom: var(--space-5); color: var(--dim); font-size: var(--text-small); text-align: left; }
+  .qm-season-table thead tr { background: var(--cut) left bottom / 100% 6px no-repeat; }
+  .qm-season-table thead th { padding: 0 0 var(--space-4) var(--space-5); color: var(--dim); font-size: var(--text-small); font-weight: 400; text-align: right; }
+  .qm-season-table thead th:first-child { padding-left: 0; }
+  .qm-season-table thead th:nth-child(-n+2) { text-align: left; }
+  .qm-season-table tbody th, .qm-season-table td { padding: var(--space-4) 0; border-bottom: 1px solid var(--line); }
+  .qm-season-table tbody th { padding-left: var(--space-5); font-weight: 500; text-align: left; }
+  .qm-season-table .qm-turn { width: 6.5rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .qm-season-table .qm-old, .qm-season-table .qm-new { width: 7rem; text-align: right; font-variant-numeric: tabular-nums; }
+  .qm-season-table .qm-newturn { width: 6rem; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; transition: color var(--step-fade) ease; }
+  .qm-season-table .qm-newturn.is-lit { color: var(--text); }
+  .qm-season-table .qm-old { color: var(--dim); }
+  .qm-season-note { max-width: 62ch; padding-top: var(--space-6); color: var(--dim); font-size: var(--text-small); }
+  .qm-season-run { padding-top: var(--space-5); }
+  .qm-season-run button { min-height: 44px; color: var(--text); text-decoration: underline; text-decoration-color: var(--line-link); text-underline-offset: 0.2em; }
+  .qm-season-run button:hover { text-decoration-color: var(--accent); }
+  .qm-old { transition: color var(--step-fade) ease; }
+  .qm-old.is-cleared { color: var(--open); }
+  .qm-new { transition: color var(--step-fade) ease; }
+  .qm-new { color: var(--dim); }
+  .qm-new.is-lit { color: var(--text); }
+  .qm-footer { display: flex; justify-content: space-between; align-items: start; gap: var(--space-8); padding-top: var(--space-band); }
+  .qm-footer p { max-width: 48ch; }
+  .qm-footer a { flex: none; }
+  .qm-footer .apply { font-size: var(--text-body); }
+  .is-cutting, .is-cutting * { transition: none !important; }
+  .qm-motion [data-reveal] { opacity: 0; transform: translateY(18px); }
+  .qm-motion [data-reveal].is-visible { opacity: 1; transform: none; transition: opacity 320ms ease-out, transform 320ms ease-out; }
+
+  @media (max-width: 860px) {
+    /* A phone viewport cannot spare the height for a stuck bar. */
+    .qm-nav { position: static; }
+    .qm-block { scroll-margin-top: 0; }
+    .qm-split { grid-template-columns: 1fr; }
+    .qm-prized-grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-10); }
+    /* One bar per raider replaces the five check columns a phone cannot fit. */
+    .qm-cell, .qm-check-head, .qm-claim, .qm-claim-head, .qm-turn-head, .qm-turn-cell { display: none; }
+    /* On a phone the claim sits under the name and the turn under the credit. */
+    .qm-sub { display: block; color: var(--dim); font-size: var(--text-note); font-weight: 400; }
+    .qm-waterfall td.qm-num { padding-right: var(--space-3); }
+    .qm-reach, .qm-reach-head { display: table-cell; width: 5rem; }
+    .qm-awards-scroll, .qm-season-scroll { margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); }
+    .qm-awards thead th + th, .qm-awards tbody td { width: auto; }
+    .qm-awards thead th { padding-right: var(--space-4); }
+    .qm-awards tbody th, .qm-awards td { padding-right: var(--space-4); }
+    .qm-ledger-body { display: none; }
+    .qm-ledger-title { font-size: var(--text-body); }
+    .qm-ledger-notes { display: block; margin: var(--space-10) 0 0; }
+    .qm-ledger-notes div { padding: var(--space-4) 0; border-top: 1px solid var(--line); }
+    .qm-ledger-notes div:last-child { border-bottom: 1px solid var(--line); }
+    .qm-ledger-notes dt { font-weight: 600; }
+    .qm-ledger-notes dd { margin: var(--space-2) 0 0; color: var(--dim); font-size: var(--text-body); }
+    .qm-footer { flex-direction: column; align-items: stretch; }
+    .qm-footer .apply { align-self: start; }
+  }
+
+  /*
+   * A tablet is a touch screen, but it is too wide for the stacked claimant row
+   * below. Widen the two control columns instead, so a finger has 48px here too.
+   */
+  @media (min-width: 561px) and (max-width: 860px) {
+    .qm-colhead, .qm-claimants li { grid-template-columns: 3rem 3rem minmax(0, 1fr) auto 5.5rem; }
+    .qm-lift, .qm-nudge button { width: 48px; height: 48px; }
+  }
+
+  @media (max-width: 560px) {
+    .qm-split { gap: var(--space-12); }
+    .qm-equation { grid-template-columns: 1fr 1fr; gap: var(--space-2); text-align: left; }
+    /* Both example tables fit the screen: headings wrap and the gaps close up, so nothing scrolls sideways. */
+    .qm-awards .qm-ledger-title, .qm-season-table thead th { white-space: normal; }
+    .qm-awards thead th, .qm-awards tbody th, .qm-awards td { padding-right: var(--space-3); }
+    .qm-count { font-size: var(--text-lead); }
+    .qm-awards-scroll, .qm-season-scroll { margin-inline: 0; padding-inline: 0; overflow-x: visible; }
+    .qm-season-table thead th, .qm-season-table tbody th { padding-left: var(--space-3); }
+    .qm-season-table .qm-turn, .qm-season-table .qm-old, .qm-season-table .qm-new, .qm-season-table .qm-newturn { width: auto; }
+    .qm-readout > div { grid-template-columns: minmax(0, 1fr); }
+    .qm-readout dd { min-height: 0; }
+    .qm-claimants li { grid-template-columns: 3rem minmax(0, 1fr) 4.5rem; grid-template-rows: 3rem 3rem; grid-template-areas: "lift name credit" "turn nudge credit"; column-gap: var(--space-2); row-gap: var(--space-2); }
+    .qm-claimants .qm-lift { grid-area: lift; width: 48px; height: 48px; }
+    .qm-claimants .qm-turn { grid-area: turn; align-self: start; padding-top: var(--space-3); }
+    .qm-claimants strong { grid-area: name; min-width: 0; align-self: center; }
+    .qm-claimants .qm-nudge { grid-area: nudge; align-self: start; }
+    .qm-claimants .qm-nudge button { width: 48px; height: 48px; }
+    .qm-claimants .qm-credit { grid-area: credit; align-self: center; min-width: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .qm-motion [data-reveal], .qm-motion [data-reveal].is-visible { opacity: 1; transform: none; transition: none; }
+    .qm-claimants li, .qm-track, .qm-count, .qm-old, .qm-new, .qm-reason, .qm-reach .qm-track { transition: none; }
+  }
+</style>

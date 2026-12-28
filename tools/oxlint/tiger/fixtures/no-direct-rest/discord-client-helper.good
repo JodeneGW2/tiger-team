@@ -1,0 +1,2 @@
+export const fetchChannel = (transport: unknown) =>
+  discordFetchWithRetry(transport, "https://discord.com/api/v10/channels/1", {});

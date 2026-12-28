@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "./**/*.ts",
+    "../../apps/bot/src/cloudflare-workflows.d.ts",
+    "../../apps/bot/alchemy.run.ts",
+    "../../apps/bot/test/infra-contract*.test.ts"
+  ]
+}

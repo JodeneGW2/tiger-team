@@ -1,0 +1,21 @@
+{
+  "projects": [
+    "addon",
+    "apps/agent",
+    "apps/bot",
+    "apps/relay",
+    "apps/site",
+    "packages/capability",
+    "packages/core",
+    "packages/ui",
+    "spec",
+    "tools/architecture",
+    "tools/capabilities",
+    "tools/infra-contract",
+    "tools/lifecycle-models",
+    "tools/oxlint",
+    "tools/qm-uploader",
+    "tools/conformance"
+  ],
+  "telemetry": false
+}

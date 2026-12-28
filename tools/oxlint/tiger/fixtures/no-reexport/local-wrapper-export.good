@@ -1,0 +1,3 @@
+import { formatRaid } from "./raid.ts";
+
+export const renderRaid = (id: string) => formatRaid(id);

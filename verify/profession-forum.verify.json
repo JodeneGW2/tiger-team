@@ -1,0 +1,93 @@
+{
+  "family": "profession-forum",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "Craft read failures and profession checks before a write return safe tool messages. A write with an unknown result still requires confirmation.",
+    "Chat, the tool API and Discord use the same personal profession handlers. The read token binds a chat save to the member, run, character and revision. A repeated call returns its saved plan without a second forum update. A stale form cannot overwrite a newer plan. If Discord cannot confirm a save, the private reply tells the member to check the plan before trying again.",
+    "The officer report groups shortages and profession counts under separate headings. It lists no member names.",
+    "One forum post per profession survey; all current result pages are pinned.",
+    "The publisher edits only its own marked messages and keeps officer discussion.",
+    "No Discord write occurs unless the configured forum copies a private category and allows only verified roles and the bot, apart from unavoidable guild owner access.",
+    "Every guild Administrator role is approved explicitly; a managed Administrator role must match the publishing bot. Guild role permissions are checked again before every write.",
+    "Only the current owner can save a character plan. A successful save marks results dirty in the same transaction.",
+    "Maintenance recovers missed queue sends and detects membership, roster, and configuration changes.",
+    "Concurrent saves and stale queue deliveries cannot acknowledge a newer revision as published.",
+    "Lost create replies recover by identity and marker; uncertain or deleted resources stop without replacement.",
+    "Definite Discord 4xx create refusals other than 408 and 429 clear the thread create marker or the page attempt so a later run retries instead of stopping as uncertain. Ambiguous 408 and 5xx replies keep the marker and stop as uncertain when recovery finds nothing.",
+    "Switching the configured profession forum is allowed when no thread exists and no create marker is active, including after a definite 4xx refusal or a retained forum ID. An existing thread or an active uncertain create marker still blocks moving the target.",
+    "Discord rate limits persist a retry deadline; retries do not create duplicate results.",
+    "Markdown groups stay together when they fit. Continued groups repeat section, profession, and count context, with no orphan headings. Player lists use a label key on every page.",
+    "All names fit in bounded messages. Main, alt, status, flexibility, missing responses, and refresh time remain visible.",
+    "Self-service profession tools derive identity from the signed run, require a read receipt and matching revision, preserve omitted fields, and refuse missing new-plan answers. Officers cannot edit another member.",
+    "Explicit secondary replacement removes omitted First Aid. A committed tool save atomically stores its result and audit with the plan and forum revision. Retries with the same run, caller, call ID, and exact argument text replay that result, including concurrent retries and a lost transaction reply. Changed payloads cannot reuse a receipt or overwrite its audit. Independent stale calls remain stale.",
+    "Chat and Discord run the same profession report action once per request. One query checks active membership and reads counts and plan gaps, and /officer professions report checks officer status before running it. An unavailable report cannot return an empty result.",
+    "The guild_professions tool is a member private read available to any current guild member (including social members) in DMs and guild channels; the reply posts where the member asked, also in a public channel. The guild-professions, officer-profession-reminder, channel-posts (officer-only), and polls (member-visible) skill guides match registry access and omit DM-only wording for guild_professions.",
+    "Current guild members (including social members) can answer guild profession count and coverage questions through a private read tool that reuses the saved-plan report. Counts keep mains and all characters separate, include tentative and confirmed plans, preserve zero counts and missing responses, and exclude departed members and archived characters. Named missing-main and undecided-plan lists use exactly the same records as their counts. Only those character names, guild display names and main/alt flags are returned; no IDs, full individual plans or write receipts are exposed. Non-members, departed members, foreign or closed runs and arbitrary filters cannot read it. The report performs no profession or Discord writes. Named results remain protected from later web search and public channel posts. Its skill and tool appear in member and officer discovery. Self-service plan access stays caller-only."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/profession-forum.ts",
+      "apps/bot/src/profession-survey.ts",
+      "apps/bot/src/professions.ts",
+      "apps/bot/src/index.ts",
+      "apps/bot/test/profession-forum.test.ts",
+      "apps/bot/test/guild-professions-contract.test.ts",
+      "apps/bot/test/personal-professions-contract.test.ts",
+      "apps/bot/test/effect/personal-professions-contract.effect.test.ts",
+      "apps/bot/src/stores/profession-store.ts",
+      "apps/bot/src/stores/profession-policy.ts",
+      "apps/bot/test/core/data.test.ts",
+      "apps/bot/src/agent-professions.ts",
+      "apps/bot/src/capabilities/professions.ts",
+      "apps/bot/src/agent-tools.ts",
+      "apps/bot/src/agent-tools-api.ts",
+      "apps/bot/src/agent-tool-registry.ts",
+      "apps/bot/src/agent-skills-data.ts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/test/agent-tools-api.test.ts",
+      "apps/bot/test/agent-live/extra-cases.ts",
+      "apps/bot/src/bot-history.ts",
+      "apps/bot/src/agent-prompt.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/core/professions-data.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.profession-forum.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/core/professions-data.test.ts",
+      "apps/bot/test/professions.test.ts",
+      "apps/bot/test/profession-forum.test.ts",
+      "apps/bot/test/guild-professions-contract.test.ts",
+      "apps/bot/test/personal-professions-contract.test.ts",
+      "apps/bot/test/agent-tools-api.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/changelog.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/personal-professions-contract.effect.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "numbered migrations create the complete D1 schema and approved raid tables",
+      "apps/bot/test/core/data.test.ts"
+    ]
+  ]
+}

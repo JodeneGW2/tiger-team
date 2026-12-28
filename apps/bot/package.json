@@ -1,0 +1,23 @@
+{
+  "name": "@tiger/bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "alchemy dev",
+    "deploy": "bash scripts/deploy.sh",
+    "e2e": "vitest run",
+    "register": "node scripts/register.ts",
+    "member-roles": "node scripts/member-roles.ts",
+    "rank-icons": "node scripts/rank-icons.ts",
+    "role-colors": "node scripts/role-colors.ts",
+    "funnel": "bash scripts/funnel.sh",
+    "skills": "node scripts/build-skills.ts",
+    "ship": "npm run check --prefix ../.. && vitest run && bash scripts/deploy.sh"
+  },
+  "dependencies": {
+    "@tiger/core": "*",
+    "@tiger/ui": "*",
+    "entities": "9.0.0",
+    "fast-xml-parser": "5.12.1"
+  }
+}

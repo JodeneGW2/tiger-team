@@ -1,0 +1,28 @@
+{
+  "family": "application-dm-refusal",
+  "promises": [
+    "A duplicate or dead-letter delivery cannot fail a running or posting job during its lease, even on the last attempt. Only a successful failure update can trigger a terminal failure report. An expired claim at the limit can still fail.",
+    "A dead letter before a worker claims a cleanup or join grant counts as an attempt. An hourly retry keeps the same attempt limit.",
+    "Concurrent sweeps reserve a stale job once. Failed queue sends release only their own reservation. A crash permits recovery after the lease expires.",
+    "Waiting notices do not block ready replies, expired notices or invalid records after the first 100 jobs.",
+    "The bot checks up to 20 applicant threads per sweep. It checks the least recently checked threads first and keeps open questions from the same thread together.",
+    "A question updates the card even if the officer thread is missing. Officers can see the unanswered question when the thread opens, even if Discord refuses the applicant thread read.",
+    "Completed or refused reminders leave room for new reminders. A failed applicant reminder does not block the officer reminder.",
+    "Filing keeps the review card until both threads close or Discord gives a final refusal. A retry keeps the first archive post.",
+    "The queue retries HTTP 408. A final refusal or an exhausted join grant stops further membership checks.",
+    "An answer waits for the officer thread without spending delivery attempts. Optional notes and direct messages can finish after the decision job.",
+    "A temporary Discord failure does not complete a thread rename, button update or archive. Exhausted jobs cannot block later applications.",
+    "Saving an applicant reply also saves a notice for the review team. If Discord is unavailable, maintenance can deliver the notice once after recovery.",
+    "After a late join, the officer card shows the completed delivery as soon as the bot grants the roles.",
+    "Applicants receive the full 2000-character question or decision and its instructions. Each Ask interaction queues one question even when a later interaction repeats the text.",
+    "A decision saves one notification job in the same transaction, including a decline. A retry keeps the original message.",
+    "Submission uses the same revision, consent, expiry and follow-up checks for creation, consent updates and draft removal. Reviewers need current recruitment access and cannot decide their own applications.",
+    "A private application thread and a review thread use their own channel, visibility and recovery key. After a retry, each saved or recovered thread completes once without a second post.",
+    "If Discord refuses a direct message because there is no shared server, the late join job finishes, the private thread stays available, and the application records the message as refused."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/src/domain/application.ts", "apps/bot/src/stores/jobs-store.ts", "apps/bot/test/core/application-data.test.ts", "apps/bot/test/core/data.test.ts", "apps/bot/test/application-recovery.test.ts", "apps/bot/src/application-jobs.ts", "apps/bot/test/application-jobs.test.ts", "apps/bot/test/application-e2e.test.ts", "apps/bot/src/job-retry.ts", "apps/bot/src/index.ts", "apps/bot/test/queue-policy.test.ts"],
+    ["node", "--test", "apps/bot/test/core/application-data.test.ts", "apps/bot/test/core/data.test.ts", "apps/bot/test/application-recovery.test.ts", "apps/bot/test/application-jobs.test.ts"],
+    ["node", "--test", "apps/bot/test/application-e2e.test.ts", "apps/bot/test/queue-policy.test.ts"]
+  ]
+}

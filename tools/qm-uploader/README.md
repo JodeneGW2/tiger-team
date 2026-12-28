@@ -1,0 +1,152 @@
+# Tiger Team uploader
+
+A small program for officers. It links your PC to the Tiger Team bot, installs the Tiger Team addon, keeps the addon
+current, and sends the addon's loot records to the bot. You do not use CurseForge, an addon manager or a zip file.
+
+The WoW addon cannot use the network. It saves its records to a file when you log out or reload the UI. The uploader reads
+that file, sends the new records, and writes the answer (the characters, the ledgers, the prized list) back into the addon
+folder. The game reads the answer at the next login or reload.
+
+Raiders do not use the uploader. They use the installer, `qm-installer` (see "Raider installer" below). The contract between
+the addon, the uploader and the bot is in [`addon/SYNC.md`](../../addon/SYNC.md). `qm-uploader --help` lists every command.
+
+## Install (one time)
+
+1. **Download.** Open `https://tigerteam.gg/officers/addon` and log in with Discord. The page shows the file for your
+   computer. Download it.
+2. **Open it.**
+   - **Windows.** Double-click the Windows uploader. If Windows SmartScreen reports an unknown publisher or an invalid
+     signature, close the warning. Confirm the publisher with the release owner before you open the file.
+   - **macOS (Apple Silicon).** The download is a ZIP with the app **Tiger Team uploader**. Double-click the ZIP if your browser
+     did not open it, then double-click the app. The app is not notarized, so macOS blocks it the first time: click **Done**,
+     open System Settings, go to **Privacy & Security** and click **Open Anyway**, and confirm in the next window. macOS can ask for access to a folder or a
+     disk: click **Allow**. The app shows its result in a window. There is no Intel Mac build.
+   - **Linux.** Open the properties of the file, allow it to run as a program, then open it.
+3. **Click Link this PC.** The program opens your browser on a page of tigerteam.gg. Click **Link this PC**. Only an officer
+   or the GM can click it.
+
+The program finds your WoW folder. If it cannot, or finds more than one, it asks you to choose or to paste the path of your
+**World of Warcraft** folder. On a Mac it also looks on your external disks (`/Volumes`). When it finds nothing, it opens a
+folder window: choose your **World of Warcraft** folder. If you cancel or choose a wrong folder, it stops: open the app again.
+It then installs the addon, copies itself to your user folder, starts at login and runs in the
+background. You can delete the file you downloaded.
+
+**No browser on this PC?** The program prints the page address. Open it on any other device where you are logged in with
+Discord. **Fallback with a code:** type `/officer addon link` in Discord. The bot gives a code like `ABCD-1234` that works once
+and expires in 10 minutes. Run `qm-uploader link ABCD-1234`.
+
+A new officer needs the same steps. A stand-in loot master installs it ahead of time, so the stand-in starts the night with
+the right ledgers.
+
+If `qm-uploader status` shows "This PC is not allowed to sync any more", an officer removed the link or you are no longer an
+officer. Run `qm-uploader link` and click **Link this PC** again.
+
+## Import a raid from another PC
+
+Use your own linked uploader. Run `qm-uploader legendary-import --raid N --saved-file PATH`.
+Set `N` to the raid ID and `PATH` to the other officer's `TigerQuartermaster.lua` saved file.
+The command sends the available events for that raid and reports the counts from the bot.
+The bot keeps the source install and event numbers.
+
+## Stop or remove it
+
+1. Run `qm-uploader uninstall --forget`. It stops the program, removes the start at login and deletes your saved link.
+2. Delete the folder `TigerQuartermaster` in your config folder: `%AppData%\TigerQuartermaster` on Windows,
+   `~/Library/Application Support/TigerQuartermaster` on macOS, `~/.config/TigerQuartermaster` on Linux. This also deletes the
+   local `archive` folder. Copy it first if you want to keep it.
+3. To remove the addon, delete `Interface/AddOns/TigerQuartermaster` in your WoW folder.
+
+An officer can also remove a PC from Discord with `/officer addon unlink`.
+
+## Files on your PC
+
+All files are in the config folder and private to your user (mode 0600). `config.json` holds the link token, your member name,
+the PC name and the WoW folder. The program never prints the token. `state.json` holds the last confirmed event number, the
+last sync time and the last error. `uploader.log` is a small log with counts and error codes, and no token or player names.
+`archive/` is the local record of the loot (loot policy rule 24), one file for each raid. The program never changes or
+deletes these files. D1 stays the official record.
+
+## Privacy
+
+The uploader sends only the events that the addon saved in `TigerQuartermaster.lua`: the raid group snapshots, the items that
+drop and the awards. It also sends the install id of the addon and the PC name you gave at link time. It reads no account
+files, other addons, or chat logs. It reads only the saved file of this addon, the addon manifests (`.toc`) in the WoW folder
+to find the Forever client, and your local combat log (`Logs/WoWCombatLog*.txt`) to write `RecapData.lua` on your PC.
+Combat log data stays local and is never uploaded. Nothing goes to any other server.
+
+Both programs also send the short error reports that the addon keeps in that saved file (`TigerQuartermasterDB.diagnostics`, at
+most 8). A report is the addon version, one fixed error code and the place in the addon code, for example
+`CHAT_MSG_SYSTEM@ClientAdapter.lua:1084`. It holds no error text, name, chat, file path or ID. Each list goes once to
+`/api/addon/diagnostics` with the same key as the sync. A failed send never stops a sync. To stop the reports, type
+`/qm diagnostics off` in the game: the addon sets `diagnostics_disabled`, and the programs send nothing.
+
+A newer addon also keeps a small companion for each report in `TigerQuartermasterDB.diagnostic_details`. The programs send it
+with the report that has the same version and place. The companion holds only fixed fields and values from a list: the
+error category, the feature area, how often it happened, the game build, a few yes/no states (for example in combat),
+the group size, the role and the last few game events with their age in seconds. The programs drop a companion that has
+any other field or value, and the plain report still goes. The same opt-out stops it. With a companion, the request also
+says which program sent it (officer or member) and its version. A new call path, game build, combat or encounter state can send a fresh sample.
+For an unchanged failure, the next samples are at 5, 25 and 100 hits.
+
+If you start a shared run with `/qm qa share`, a new report can also contain eleven
+numbers from `TigerQuartermasterDB.diagnostic_qa`. They include frame delays,
+event and message counts, restricted value counts and peak Lua memory for all
+addons. The programs skip invalid counts. Counts alone never trigger an upload.
+Use `/qm qa start` for a local run or `/qm qa reset` to clear saved counts.
+
+## Raider installer
+
+1. Open https://tigerteam.gg/addon on the PC where you play. Sign in with Discord.
+2. Download and open `qm-installer`. On a Mac, it is an app in a ZIP (see the Mac steps above). The program finds your WoW Forever folder.
+3. Click **Install on this PC** in the browser. The installer checks the download and installs the addon.
+4. Check the install result. The installer adds **Update Tiger Team addon** and starts the craft watcher. The watcher starts
+   again at login.
+
+If the installer cannot find the Forever client, it asks for your **World of Warcraft** folder. On a Mac it opens a folder
+window. On Windows and Linux, drag the folder onto the window of the installer and press Enter. If Windows
+SmartScreen reports an unknown publisher or an invalid signature, close the warning and contact a Tiger Team officer. For a
+manual install, or if Windows Defender blocks the installer, sign in at https://tigerteam.gg/addon and select **Download the
+addon ZIP**. Extract the `TigerQuartermaster` folder into `Interface/AddOns` in WoW Forever. The installer is needed for
+automatic updates, background craft sync and the Events tab.
+
+If Events says the events are not on your PC, run the installer above for that WoW folder. The officer uploader
+and the manual ZIP do not download the calendar. After the installer downloads the events, type `/reload` in WoW.
+
+Update both the addon and the installer. The installer sends talents and shared
+crafts only for characters on the last complete Tiger Team roster saved by
+the addon. If the roster is unavailable, uploads pause. Log in with a guild
+character and let the roster load. Old talent scans are skipped. Each guild
+character gets a new scan when you play that character.
+
+Log out of WoW or reload the interface to save scans and withdrawals. After the watcher writes `CraftsData.lua`, log in or
+reload to use the new guild crafts. Sharing is on by default per character. Turn it off in `/qm settings` to submit a
+withdrawal. Your private search keeps its scans. The officer archive can keep old records.
+
+- `qm-installer status` shows whether the watcher runs and starts at login, the last craft sync, the last error and the WoW
+  folders. On a Mac it shows three facts: the login file is saved, launchd loaded the agent, and the program answers.
+- `qm-installer stop` (or `uninstall`) stops the watcher and removes its startup entry. It keeps the key and the addon.
+- `qm-installer forget` revokes the key on the server first. When the server confirms, it ends the work order import, stops
+  the watcher, and removes the key, state, shortcut and installer copy. It keeps the addon. If the server is unavailable, it
+  changes nothing and keeps the key for another attempt.
+
+Both programs check file size and SHA-256 before they update. Addon updates keep `Data.lua` and `CraftsData.lua`.
+
+## Build (for developers)
+
+```sh
+nix build .#qm-uploader
+nix build .#downloads
+nix develop path:.#addon --command sh tools/qm-uploader/build.sh /tmp/qm-up
+```
+
+`nix build .#qm-uploader` runs `go vet ./...`, runs `go test ./...`, and builds the six unsigned binaries with `SHA256SUMS`.
+`nix build .#downloads` builds the full downloads bundle (release addon ZIP, uploader and installer binaries, signed macOS apps, and `manifest.json`).
+The shell script builds both programs for Windows AMD64, macOS ARM64 (Apple Silicon only) and Linux AMD64. The version comes from `VERSION`.
+`addon/build-downloads.sh` also packs each macOS program as an app with `mac-app.sh`. `rcodesign` gives the app an ad-hoc signature.
+If you configure [Windows signing](../../docs/windows-signing.md), the script signs the Windows files before it writes
+`SHA256SUMS`. Use `nix develop .#release` to get `osslsigncode` for local Authenticode verification. Run the tests with `nix develop .#addon --command go -C tools/qm-uploader test ./...`. A build with no release
+version reports `dev` and never updates itself.
+
+Every member PC updates only when `VERSION` is higher than its own build. After a change to the program code, raise `VERSION`,
+then run `UPDATE_RELEASE_SUM=1 go test -run TestVersionChangesWithTheCode .` in this folder. `RELEASE.sum` holds the version and a
+hash of the code, and the test fails in CI when the code changed and `VERSION` did not.

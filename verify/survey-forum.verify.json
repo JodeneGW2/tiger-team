@@ -1,0 +1,35 @@
+{
+  "family": "survey-forum",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "Only configured officer, GM, duty and bot roles or the bot itself can have a View Channel override.",
+    "Nothing is sent and nothing is stored when no #survey-results forum is set. publishSurveyResults then returns false.",
+    "No Discord write occurs unless the configured channel is a forum of this guild with no required tag. @everyone must have View Channel denied, and no person other than the bot may be shown the forum. The check runs before the first write of each run.",
+    "Writes go only to new threads of that forum and to the bot's own threads and messages. The forum and its category are never edited, and a thread that another person made or locked is never edited.",
+    "Each survey id has one thread. A repeat with the same pages makes no Discord call. A changed page is edited in place, and a page that no longer exists says so.",
+    "Posts never ping: every post disables mentions and silences notifications. The module reads no survey answers and no voter data. It posts only the finished text pages that the caller gives it. The thread title is stripped of mentions and markdown.",
+    "publishSurveyResults returns true only when every page shows the current text. A long survey, including over 200 pages, is posted over several calls. Each call saves its progress, then throws SurveyForumPendingError. A Discord rate limit stops a call the same way. Pages stay in order with no gap or repeat.",
+    "A lost create reply for a thread or a page is found again by thread name and bot owner or by a hidden marker. A refused create is made again. Neither makes a duplicate.",
+    "Definite Discord 4xx create refusals other than 408 and 429 clear the thread create marker when no ID is stored. Ambiguous 408, 429, and 5xx replies on a thread create keep the marker so the next run searches before posting again. A 429 on a page create clears the page attempt. An unconfirmed page attempt is cleared, the run fails, and the next run posts.",
+    "A changed survey results forum is used when no thread exists and no create marker is active, including after a definite refusal. An existing thread or an active create marker still blocks the move.",
+    "Two runs at once cannot write the same thread. A run that loses its lease stops before its next write.",
+    "The Bounty Board thread shows named recruits for each waiting goal, matched groups with their volunteers, and tank and healer coverage. Members who left and cancelled runs are not shown.",
+    "The Bounty Board makes no post before a goal or a run exists. An unchanged board checks that the thread exists. A confirmed deletion restores the board after a privacy check. A board that cleared is edited to an empty note, so old names do not stay. It uses the same thread when goals return."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/survey-forum.ts",
+      "apps/bot/test/survey-forum.test.ts"
+    ],
+    ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "verify/tsconfig.survey-forum.json"],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/survey-forum.test.ts"
+    ]
+  ]
+}

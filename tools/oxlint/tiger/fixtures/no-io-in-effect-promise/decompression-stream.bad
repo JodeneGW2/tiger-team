@@ -1,0 +1,5 @@
+import * as Effect from "effect/Effect";
+
+export function inflate(stream: ReadableStream<Uint8Array>) {
+  return Effect.promise(async () => stream.pipeThrough(new DecompressionStream("gzip")));
+}

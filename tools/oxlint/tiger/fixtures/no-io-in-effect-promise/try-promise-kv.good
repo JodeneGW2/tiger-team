@@ -1,0 +1,12 @@
+import * as Effect from "effect/Effect";
+
+interface Env {
+  readonly KV: { get(key: string): Promise<string | null> };
+}
+
+export function readSession(env: Env, key: string) {
+  return Effect.tryPromise({
+    try: () => env.KV.get(key),
+    catch: (cause) => new Error("kv_failed", { cause }),
+  });
+}

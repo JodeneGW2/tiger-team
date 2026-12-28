@@ -1,0 +1,46 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    versioning-strategy: "increase"
+    groups:
+      pi-schema:
+        patterns:
+          - "agents"
+          - "@earendil-works/*"
+        update-types: ["minor", "patch"]
+      non-major:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">=7.0.0"]
+      - dependency-name: "tla"
+        versions: [">=0.1.0"]
+
+  - package-ecosystem: "npm"
+    directory: "/tools/coherence"
+    schedule:
+      interval: "weekly"
+    versioning-strategy: "increase"
+    groups:
+      non-major:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      non-major:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "nix"
+    directory: "/"
+    schedule:
+      interval: "weekly"

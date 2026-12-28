@@ -1,0 +1,1 @@
+export const channelUrl = (id: string) => `https://discord.com/api/v10/channels/${id}`;

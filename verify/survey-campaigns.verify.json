@@ -1,0 +1,58 @@
+{
+  "family": "survey-campaigns",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "The chat tool and the survey form use the same title and question checks. An invalid edit stops before a draft read.",
+    "Survey totals keep comments separate and count any whole comments that do not fit.",
+    "Only the active Guild Master opens the survey controls, edits a draft, previews, sends, skips or restores. Every signed control checks the GM again when it is pressed.",
+    "Surveys are manual only. On no date does a tick DM the GM, remind anyone, make a draft or send a survey, with one GM, no GM or two GMs. An old queued survey-gm: prompt is completed without a DM, even for the sole GM with a pending draft. The GM asks for the monthly template through /officer members survey or the survey chat. A draft nobody sent by the end of its month is never sent.",
+    "No member gets a survey invite before the GM approves a recipient preview that matches the current list. A changed list, an old card or a second press sends nothing. The survey opens and its recipient list is saved in one batch. A failed approval leaves no recipients for a later send.",
+    "Everyone with an active rank is eligible, the member rank too, except a member who left or turned surveys off. A survey can be limited to one rank or to the Onyx or Amber crew. The preview shows all names in pages. Only the last page offers Send. The approval batch checks account IDs and display names. Response counts include confirmed deliveries and answers only.",
+    "Each invite is one DM with job id survey-invite:<survey id>:<member id>, holds an Answer button, a signed Surveys off button and the words `/me settings surveys:On`, and cannot ping. A failed queue is finished on a later tick without a second DM.",
+    "Surveys off sets survey_optout = 1 and survey_optin = 0. An opted-out member, a member who left and a member who was not sent the survey cannot answer.",
+    "A survey has a title, up to 5 questions (a rating from 1 to 5, a choice of 2 to 5 options, or a written answer that may stay empty), and an audience. The forms are native Discord forms that start from the saved values. A bad form lists every problem and saves nothing.",
+    "A member can change an answer until the survey closes. A monthly survey closes at the end of its month, an on-demand one 7 days after the send. An answer after the close is refused by the same statement that saves it. Two surveys in one month stay separate.",
+    "Results show no member. Written answers show only when at least 3 people answered. Nothing is cut: a long result continues on more pages of at most 1850 characters. Mentions and marks are removed.",
+    "A closed survey counts as delivered only when publishSurveyResults returns true. A failure is counted and tried again on the next tick; a long post that continues is not a failure.",
+    "The GM can shape surveys by chat with manage_surveys, only in a private DM with the bot and only as the current active GM, checked on each call. It views the monthly draft and other surveys (never an answer or a name), starts an on-demand draft, edits the title, the audience and the questions with the same checks as the forms, skips and restores a draft, and posts the signed recipient preview in the DM using one recipient snapshot. A field left out keeps its saved value, and a stale version, a sent survey, a guild channel, a member or officer who is not the GM and a GM who left change nothing. The tool has no way to send: only the GM can approve the final signed preview by direct reply or button.",
+    "Both chat and Discord controls enforce the 5 on-demand draft limit atomically on creation and restore while still allowing monthly draft restores and untouched draft reuse. The /officer members survey menu pages active on-demand surveys 4 per page with remaining count, signed Previous and Next controls that recheck GM access, and safe empty-page handling."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/survey.ts",
+      "apps/bot/src/capabilities/survey-model.ts",
+      "apps/bot/src/agent-surveys.ts",
+      "apps/bot/src/survey-results.ts",
+      "apps/bot/src/raid-commands.ts",
+      "apps/bot/test/survey.test.ts",
+      "apps/bot/test/survey-model.test.ts",
+      "apps/bot/test/survey-preferences.test.ts",
+      "apps/bot/test/agent-surveys.test.ts",
+      "apps/bot/src/capabilities/plain.ts",
+      "apps/bot/src/capabilities/discord-id.ts",
+      "apps/bot/src/capabilities/surveys.ts",
+      "apps/bot/test/officer-draft-capabilities.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.survey-campaigns.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/survey.test.ts",
+      "apps/bot/test/survey-model.test.ts",
+      "apps/bot/test/survey-forum.test.ts",
+      "apps/bot/test/survey-preferences.test.ts",
+      "apps/bot/test/agent-surveys.test.ts",
+      "apps/bot/test/officer-draft-capabilities.test.ts"
+    ]
+  ]
+}

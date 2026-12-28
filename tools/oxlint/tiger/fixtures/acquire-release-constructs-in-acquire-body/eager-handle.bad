@@ -1,0 +1,5 @@
+import { Effect } from "effect";
+
+const handle = openHandle();
+
+export const resource = Effect.acquireRelease(Effect.succeed(handle), () => Effect.void);

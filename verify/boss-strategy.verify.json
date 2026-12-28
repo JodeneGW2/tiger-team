@@ -1,0 +1,138 @@
+{
+  "family": "boss-strategy",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "Each signed boss strategy action button and edit modal binds to the compact digest of the displayed canonical stored strategy content within Discord's 100-character custom ID limit. Stale buttons and concurrent edit modals are rejected when the draft content changed, interactive confirmation always requires the expected stored content with no unconditional fallback, and a failed Discord card edit after saving reports the failure with a signed Refresh card button that reloads and repairs the card without confirming it.",
+    "Keep the reader title at 16 and apply saved text size to the strategy body only. Keep cooldown targets and written assignments.",
+    "A lost run lease during a game lookup stops the draft before it is saved or posted. A lookup outage still permits manual review.",
+    "Without a confirmed roster the bot drafts by role. It can post the same plan without a scheduled raid. An old roster reference cannot silently become a general plan.",
+    "Repeated edits use IDs from the matching confirmed strategy. Offline players lose old passes. A boss change hides old readiness summaries.",
+    "A role heading replaces matching labels on Discord bullets. Named assignments and instructions for other roles keep their labels.",
+    "A new strategy gives a timed target swap and assigns an interrupt and a backup from the confirmed seats. A mechanics recap fails the recorded exercise.",
+    "A roster draft uses the seated character and excludes reserves. A character switch, reserve or tentative state, missing signup, absence, cancelled raid or newer proposal stops confirmation.",
+    "A missing durability reading or a different set of edited rules cannot give a pass. A game ready check takes priority over a manual check.",
+    "Manual and ready checks use the shared boss strategy. A result for another plan cannot prove readiness. A shared aura name alone cannot prove which rank of protection potion a raider used.",
+    "Each strategy page fits the encoded tool byte limit, checks access again and returns nextAfter when more messages remain. The final correction is read once.",
+    "A fresh strategy combines the raid discussion, Forever guides and inspected log fights. A summary preserves the decisions in the discussion.",
+    "The installer receives verified consumable IDs by exact name. A legacy strategy still works without IDs. Discord cards omit the pull check from the text and the 1,500 character limit. The editor keeps the names and hides the IDs.",
+    "The strategy skill checks raid-wide consumables against Wowhead Forever and keeps suggestions in chat until a raid lead approves them.",
+    "The strategy skill keeps unresolved suggestions out of the draft and asks the lead to resolve conflicts.",
+    "A new boss strategy is a short pull sheet with hard limits: a summary of at most 120 characters, at most 5 phases, 6 lines of 90 characters per phase, 24 cooldowns, 10 items per pull check list, and a text of at most 1,500 characters, counted as Discord shows it, with an edit text of at most 4,000 characters and a cooldown owner of at most 96 UTF-8 bytes. A refusal says what to cut. A plan confirmed before the rule still loads and exports, and an edit of a plan that exists keeps the wider limits that the addon checks.",
+    "The edit text of a strategy goes back to the same strategy. The addon editor accepts cooldown owners of up to 24 characters. The export expands an owner's name only if it fits within 24 characters and 96 UTF-8 bytes. A mistake in the edit text names the line.",
+    "The Strategy list and floating window show the full cooldown owner at the current font size. Only a row with wrapped text gets taller.",
+    "Nothing is hard-coded about the forum. An officer sets it, and the tools say what to set when it is missing. An older setup with raid nights still reads.",
+    "A boss has one plan for every raid night: a draft has no night. A known full character name in a draft or an edit becomes the first name, except for a first name that two characters share. The addon export writes a first name of one character in full again, where the text still fits the limits of the addon and the installer.",
+    "Only the GM or an officer with the Raid Lead duty can draft, confirm, edit or discard. D1 decides each press.",
+    "In a DM with the bot, the GM or an officer with the Raid Lead duty drafts into a named post of the configured strategy forum. The draft is posted in that post and the raid leads confirm it there. A member, a missing thread and a thread outside the forum are refused and post nothing. Outside a DM the draft goes only in the post of the request.",
+    "A draft is posted once, also after a retry or a lost reply. Nothing is live before Confirm.",
+    "Confirm makes a draft live and replaces the old live strategy of the same boss in one batch. A second Confirm changes nothing. A discarded or replaced draft cannot be confirmed.",
+    "read_strategy_post reads only a post of the configured forum, oldest message first, within its message and text limits, and requires the forum audience (and any requested raid roster, treating held raids as officer-private) to be covered by the reply channel.",
+    "The addon strategies route needs the update key of a member who is still in the guild. It returns the live strategies under one fixed night that the addon can list, with no member nights and no Discord read, with each | sign doubled, and answers 304 for an unchanged revision.",
+    "The installer writes StrategyData.lua when the rendered content changes, including new IDs at the same revision, keeps the old file on any error, and writes every string with the safe Lua writer. The addon module drops each bad entry and works when the file is missing."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "packages/core/src/boss-strategy.ts",
+      "apps/bot/src/stores/strategy-store.ts",
+      "apps/bot/test/core/boss-strategy.test.ts",
+      "apps/bot/src/agent-boss-strategy.ts",
+      "apps/bot/src/boss-strategy-commands.ts",
+      "apps/bot/test/boss-strategy.test.ts",
+      "apps/bot/src/agent-tools.ts",
+      "apps/bot/src/agent-tool-registry.ts",
+      "apps/bot/src/index.ts",
+      "apps/bot/src/release-notes.ts",
+      "apps/bot/src/addon-strategies.ts",
+      "apps/bot/src/addon-api.ts",
+      "apps/bot/test/addon-strategies.test.ts",
+      "apps/bot/src/domain/addon-sync.ts",
+      "apps/bot/test/addon-strategy-edits.test.ts",
+      "packages/core/test/boss-consumable-ids.test.ts",
+      "apps/bot/test/prep-draft.test.ts",
+      "apps/bot/src/strategy-roster.ts",
+      "apps/bot/src/prep-plan.ts",
+      "apps/bot/src/game-lookup.ts",
+      "apps/bot/src/capabilities/game-lookup-names.ts",
+      "apps/bot/src/addon-strategy-edits.ts",
+      "apps/bot/src/agent-eval.ts",
+      "apps/bot/src/agent-eval-cases.ts",
+      "apps/bot/test/agent-eval.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/src/capabilities/discord-id.ts",
+      "apps/bot/src/capabilities/boss-strategy.ts",
+      "apps/bot/src/capabilities/history.ts",
+      "apps/bot/src/capabilities/public-search.ts",
+      "apps/bot/src/capabilities/game-lookup.ts",
+      "apps/bot/src/capabilities/auction.ts",
+      "apps/bot/src/capabilities/warcraftlogs.ts",
+      "apps/bot/test/officer-draft-capabilities.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.boss-strategy.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/core/boss-strategy.test.ts",
+      "apps/bot/test/boss-strategy.test.ts",
+      "apps/bot/test/addon-strategies.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/agent-eval.test.ts",
+      "apps/bot/test/changelog.test.ts",
+      "apps/bot/test/addon-strategy-edits.test.ts",
+      "packages/core/test/boss-consumable-ids.test.ts",
+      "apps/bot/test/prep-draft.test.ts",
+      "apps/bot/test/officer-draft-capabilities.test.ts"
+    ],
+    [
+      "node",
+      "--test",
+      "--test-name-pattern",
+      "numbered migrations create the complete D1 schema and approved raid tables|migration 153",
+      "apps/bot/test/core/data.test.ts"
+    ],
+    [
+      "go",
+      "test",
+      "-C",
+      "tools/qm-uploader",
+      "./internal/strategydata/...",
+      "./internal/installer/...",
+      "./internal/update/...",
+      "./internal/api/..."
+    ],
+    [
+      "lua",
+      "addon/test/raidtools.test.lua"
+    ],
+    [
+      "lua",
+      "addon/test/strategy.test.lua"
+    ],
+    [
+      "lua",
+      "addon/test/strategyedit.test.lua"
+    ],
+    [
+      "lua",
+      "addon/test/client.test.lua"
+    ],
+    [
+      "lua",
+      "addon/test/manifest.test.lua",
+      "addon/TigerQuartermaster"
+    ],
+    [
+      "sh",
+      "addon/test/package.test.sh"
+    ]
+  ]
+}

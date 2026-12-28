@@ -1,0 +1,3 @@
+import { Effect, Schedule } from "effect";
+
+export const poll = (eff: Effect.Effect<void>) => Effect.repeat(eff, Schedule.spaced("1 second"));

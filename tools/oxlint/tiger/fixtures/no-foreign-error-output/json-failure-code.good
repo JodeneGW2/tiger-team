@@ -1,0 +1,8 @@
+declare function run(): void;
+declare function failureCode(cause: unknown): string;
+
+try {
+  run();
+} catch (error) {
+  console.error(JSON.stringify({ event: "sync", error: failureCode(error) }));
+}

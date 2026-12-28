@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+test("self comparison in assert calls", () => {
+  const result = { count: 1 };
+  const items = ["a"];
+  const first = items[0];
+
+  assert.equal(result, result);
+  assert.deepEqual(items, items);
+  assert.strictEqual(first, first);
+});

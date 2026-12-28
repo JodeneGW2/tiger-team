@@ -1,0 +1,17 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+
+let dir = "";
+
+afterEach(() => {
+  if (dir !== "") {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cleans up temp directory in afterEach", () => {
+  dir = mkdtempSync(join(tmpdir(), "tiger-after-each-"));
+  writeFileSync(join(dir, "sample.txt"), "hello");
+});

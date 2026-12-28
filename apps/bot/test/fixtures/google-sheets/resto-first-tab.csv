@@ -1,0 +1,83 @@
+,,,
+,,,
+,,,How to Use The Spreadsheet
+,,,
+,,,Step 1:
+,,,Adjust the settings.
+,,,- Choose your race.
+,,,- Choose your current talents.
+,,,- Choose what spell ranks you will use.
+,,,- Adjust the fight length.
+,,,- Adjust the phase to match the current content phase of Classic.
+,,,
+,,,Green boxes with borders can be edited.
+,,,
+,,,Note:
+,,,"The spell ranks you use do matter. Be sure to pick the right ones, or the spreadsheet will give you bad advice."
+,,,
+,,,
+,,,
+,,,"(These are just images, by the way)"
+,,,............................................................................................................................................................................................
+,,,
+,,,Step 2:
+,,,Select your gear.
+,,,- Calculations are based off Set 1. Set 2 is only for comparisons.
+,,,"- The gear available in the drop-down depends on the phase you picked, so pick the right phase or unobtainable items will show up in the list."
+,,,- Items are listed alphabetically.
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,............................................................................................................................................................................................
+,,,
+,,,Step 3:
+,,,Observe the data calculated based on your decisions.
+,,,- The gear comparison beneath the gear selection compares Set 1 and Set 2
+,,,
+,,,Green means this set is superior.
+,,,Red means this set is inferior.
+,,,
+,,,"If both are green, the sets are equal."
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,- Stat weights are generated based on your current stats and fight duration. Stat weights are generated based on the spell your selected
+,,,"- If Spirit and MP5 show as 0, then you are able to cast continuously the entire fight and not run out of mana.
+In that case, getting more Spirit or MP5 will offer no benefit."
+,,,
+,,,
+,,,
+,,,
+,,,"- The Available Upgrades sheet dynamically updates based on your gear, fight duration, and content phase!
+- Currently it does not account for set bonuses, so keep that in mind.
+"
+,,,- The best gear will appear at the top of the list!
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,
+,,,"- The Spell Breakdown window will break down how the spells are calculated, and show you pertinent information like Healing Per Mana (HPM)."
+,,,
+,,,Red means the value cannot be changed.
+,,,Yellow is based off your settings & gear.
+,,,Blue is the final result.
+,,,
+,,,............................................................................................................................................................................................
+,,,
+,,,"Make a copy to be able to edit, and enjoy!"

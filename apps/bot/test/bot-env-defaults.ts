@@ -1,0 +1,137 @@
+import type { Env } from "../src/index.ts";
+
+export const BOT_ENV_DEFAULTS = {
+  DISCORD_LFG_CHANNEL_ID: "",
+  RELEASE_ID: "local",
+  SENTRY_ENVIRONMENT: "test",
+  SENTRY_RELEASE: "local",
+  DISCORD_STANDBY: "off",
+  FOUNDING_ROSTER_OPEN: "false",
+  WEB_SEARCH_GATEWAY_NAME: "",
+  WEB_SEARCH_ENABLED: "0",
+  AI_APPLICATION_MODEL: "",
+  WCL_GUILD_ID: "",
+  BLIZZARD_FOREVER_AH_ID: "",
+  DISCORD_ACTIVITY_MODE: "disabled",
+  DISCORD_APPLICATION_ARCHIVE_CHANNEL_ID: "",
+  DISCORD_RAID_SIGNUPS_CHANNEL_ID: "",
+  DISCORD_OPTIONAL_RAIDS_CHANNEL_ID: "",
+  DISCORD_REVIEW_CHANNEL_ID: "",
+  DISCORD_INVITE_URL: "",
+  DISCORD_PATCHBOT_CHANNEL_ID: "",
+  DISCORD_ADDON_REPORT_CHANNEL_ID: "",
+  DISCORD_LOOT_STANDINGS_CHANNEL_ID: "",
+  DISCORD_CHANGELOG_CHANNEL_ID: "",
+  DISCORD_PROFILE_CONTACT_ID: "",
+  ALERT_DM_USER_ID: "",
+  DISCORD_DUTY_ROLE_IDS: "{}",
+  DISCORD_GATEWAY: {
+    idFromName(name: string) {
+      return { toString: () => name };
+    },
+    get() {
+      return {
+        async ensure() {},
+        async handle() {
+          return { status: 404, body: { ok: false, error: "DISCORD_GATEWAY not configured in test" } };
+        },
+      };
+    },
+  },
+  DISCORD_CHIEF_OF_STAFF_CHANNEL_ID: "",
+  DISCORD_OFFICERS_CHANNEL_ID: "",
+  DISCORD_SURVEY_BOT_ROLE_ID: "",
+  DISCORD_SURVEY_RESULTS_FORUM_ID: "",
+  DISCORD_LIVE_PULLS_FORUM_ID: "",
+  DISCORD_BOT_LOG_CHANNEL_ID: "",
+  DISCORD_PREP_CHANNEL_ID: "",
+  DISCORD_RAID_LEADERSHIP_CHANNEL_ID: "",
+  AI_PREP_MODEL: "",
+  AI_AWAY_MODEL: "",
+  PREP_DRAFT: {
+    async createBatch() {
+      throw new Error("PREP_DRAFT not configured in test");
+    },
+  },
+  DISCORD_RAIDER_ROLE_ID: "",
+  DISCORD_CLASS_ROLE_IDS: "{}",
+  DISCORD_RAID_ROLE_IDS: "{}",
+  DISCORD_RANK_ROLE_IDS: "{}",
+  DISCORD_GM_ROLE_ID: "",
+  DISCORD_CREW_ROLE_IDS: "",
+  SEAT_CLASSES_JSON: "",
+  SEAT_PREFERENCES_JSON: "",
+  CRAFT_FILES: {
+    async get() {
+      return null;
+    },
+    async put() {},
+  },
+  TICK_STATE: {
+    async get() {
+      throw new Error("TICK_STATE not configured in test");
+    },
+    async put() {
+      return null;
+    },
+    async delete() {},
+  },
+  FUNNEL: {
+    writeDataPoint() {},
+  },
+  EVENT_OBJECT: {
+    getByName() {
+      throw new Error("EVENT_OBJECT not configured in test");
+    },
+  },
+} as const satisfies Pick<
+  Env,
+  | "DISCORD_LFG_CHANNEL_ID"
+  | "RELEASE_ID"
+  | "SENTRY_ENVIRONMENT"
+  | "SENTRY_RELEASE"
+  | "DISCORD_STANDBY"
+  | "FOUNDING_ROSTER_OPEN"
+  | "WEB_SEARCH_GATEWAY_NAME"
+  | "WEB_SEARCH_ENABLED"
+  | "AI_APPLICATION_MODEL"
+  | "WCL_GUILD_ID"
+  | "BLIZZARD_FOREVER_AH_ID"
+  | "DISCORD_ACTIVITY_MODE"
+  | "DISCORD_APPLICATION_ARCHIVE_CHANNEL_ID"
+  | "DISCORD_RAID_SIGNUPS_CHANNEL_ID"
+  | "DISCORD_OPTIONAL_RAIDS_CHANNEL_ID"
+  | "DISCORD_REVIEW_CHANNEL_ID"
+  | "DISCORD_INVITE_URL"
+  | "DISCORD_PATCHBOT_CHANNEL_ID"
+  | "DISCORD_ADDON_REPORT_CHANNEL_ID"
+  | "DISCORD_LOOT_STANDINGS_CHANNEL_ID"
+  | "DISCORD_CHANGELOG_CHANNEL_ID"
+  | "DISCORD_PROFILE_CONTACT_ID"
+  | "ALERT_DM_USER_ID"
+  | "DISCORD_DUTY_ROLE_IDS"
+  | "DISCORD_GATEWAY"
+  | "DISCORD_CHIEF_OF_STAFF_CHANNEL_ID"
+  | "DISCORD_OFFICERS_CHANNEL_ID"
+  | "DISCORD_SURVEY_BOT_ROLE_ID"
+  | "DISCORD_SURVEY_RESULTS_FORUM_ID"
+  | "DISCORD_LIVE_PULLS_FORUM_ID"
+  | "DISCORD_BOT_LOG_CHANNEL_ID"
+  | "DISCORD_PREP_CHANNEL_ID"
+  | "DISCORD_RAID_LEADERSHIP_CHANNEL_ID"
+  | "AI_PREP_MODEL"
+  | "AI_AWAY_MODEL"
+  | "PREP_DRAFT"
+  | "DISCORD_RAIDER_ROLE_ID"
+  | "DISCORD_CLASS_ROLE_IDS"
+  | "DISCORD_RAID_ROLE_IDS"
+  | "DISCORD_RANK_ROLE_IDS"
+  | "DISCORD_GM_ROLE_ID"
+  | "DISCORD_CREW_ROLE_IDS"
+  | "SEAT_CLASSES_JSON"
+  | "SEAT_PREFERENCES_JSON"
+  | "CRAFT_FILES"
+  | "TICK_STATE"
+  | "FUNNEL"
+  | "EVENT_OBJECT"
+>;

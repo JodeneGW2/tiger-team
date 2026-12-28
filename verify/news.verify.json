@@ -1,0 +1,76 @@
+{
+  "family": "news",
+  "scope": "Focused offline checks of the daily Forever news. Full repository checks and deployed checks run in hosted CI.",
+  "promises": [
+    "Every search word must match a title, summary or article. An excerpt has up to 400 complete Unicode code points.",
+    "A news query can contain up to 100 Unicode code points after trimming. A longer query cannot reach the database.",
+    "Chat and HTTP use one handler for the news archive. Invalid filters stop before the archive read.",
+    "Regular news polls start at minute 10 and 40. A failed poll can retry five minutes later. The evening summary can still request an extra poll.",
+    "Each source saves the full article text as plain text (at most 8,000 characters): Wowhead from content:encoded, Icy Veins from the content field, ForeverChanges from the entry text. The summary never fetches a page.",
+    "A news day runs from 5:50 pm to 5:50 pm Central, also across the clock changes. 5:50 pm itself starts the next day. The bot tries to write the summary at 5:50 pm and posts it at 6 pm. An item the bot first saw after its day closed goes to the day of the save time.",
+    "Each news day has one public thread with a one-day auto-archive. A retry, or a thread that was opened but not saved, never opens a second thread.",
+    "Urgent news (maintenance or downtime, a new build, a new patch) posts in the channel with @here once. A daily hotfix is not urgent. Only these posts can ping everyone.",
+    "The summary goes out once for each closed day that has items. A day with no items gets none. The messages are written and saved first, so a retry posts the same text and each message once.",
+    "A long summary continues in more messages of at most 1,900 characters, split between groups and never inside an entry. The heading is numbered (1/3), the single message has no number, and only part 1 mentions the news role.",
+    "A class role is mentioned at most once in the whole summary. Code maps the model's placeholders. Only the news role and the class roles can ping, and the summary never parses everyone.",
+    "If the model fails, the next poll retries until 6:30 pm, and a summary that is ready after 6 pm still posts. After that, or at 6 pm when the deployment has no model, the day gets a plain headline list grouped by source, under the same heading.",
+    "A long summary is never refused for its length. Every entry and point is kept; a long entry continues in the next message, split between its points. Only empty points and entries with an unknown item are dropped, an unknown group becomes Community and other, and only text that cannot fit in one message is shortened.",
+    "The news role is found by its saved id, else by the exact name Forever News. The bot never creates it. A missing role means no mention and no button, and one warning.",
+    "The news button gives or takes the role for the member who clicks it and answers in private with its text reply. News ping updates return typed saved, unchanged or failed outcomes for chat settings. A forged button id is refused.",
+    "The forever_news chat tool is a public read. It includes the start of the guild day and excludes the next midnight. Default queries cover 2 inclusive guild days and keyword queries without a date cover 14 inclusive guild days across DST boundaries. Search treats percent signs, underscores and backslashes as literal characters. Results show the newest items first, with higher IDs first for equal timestamps. The limit caps the results. It returns the saved publication time as publishedAt and treats excerpts as data.",
+    "An item first seen at the 5:50 pm tick (up to a minute after the close) stays in its own day, and the 5:50 run saves and posts new items before it writes the summary. A day with no row (posted before the daily threads) gets no summary, and a tracked day with no items is marked done so the polls stop. A deleted (404) or locked (403) day thread gets one new thread and the queue goes on. Only the title makes maintenance or downtime urgent. A nested mention in the summary text is cleaned until none is left, and a ```json fence around the model answer is removed."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/discord-rest.ts",
+      "apps/bot/src/forever-news-rules.ts",
+      "apps/bot/src/forever-news-summary.ts",
+      "apps/bot/src/forever-news-run.ts",
+      "apps/bot/src/forever-news-role.ts",
+      "apps/bot/src/agent-forever-news.ts",
+      "apps/bot/src/capabilities/forever-news.ts",
+      "apps/bot/src/patchbot-jobs.ts",
+      "apps/bot/src/tick-schedule.ts",
+      "apps/bot/test/patchbot-jobs.test.ts",
+      "apps/bot/src/patchbot-feed.ts",
+      "apps/bot/test/forever-news-fixture.ts",
+      "apps/bot/test/forever-news-rules.test.ts",
+      "apps/bot/test/forever-news-summary.test.ts",
+      "apps/bot/test/forever-news-run.test.ts",
+      "apps/bot/test/forever-news-sources.test.ts",
+      "apps/bot/test/agent-forever-news.test.ts",
+      "apps/bot/test/effect/agent-forever-news.effect.test.ts",
+      "apps/bot/test/patchbot-fixture.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.news.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/patchbot-jobs.test.ts",
+      "apps/bot/test/forever-news-rules.test.ts",
+      "apps/bot/test/forever-news-summary.test.ts",
+      "apps/bot/test/forever-news-run.test.ts",
+      "apps/bot/test/forever-news-sources.test.ts",
+      "apps/bot/test/agent-forever-news.test.ts",
+      "apps/bot/test/agent-skills.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/agent-forever-news.effect.test.ts"
+    ]
+  ]
+}

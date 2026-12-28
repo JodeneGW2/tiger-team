@@ -1,0 +1,21 @@
+{
+  "name": "@tiger/ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "exports": {
+    ".": "./src/page.ts",
+    "./tokens": "./src/tokens.ts",
+    "./apply": "./src/apply.ts",
+    "./apply-types": "./src/apply-types.ts",
+    "./discord-cards": "./src/discord-cards.ts",
+    "./data-report": "./src/data-report.ts",
+    "./roster-cards": "./src/roster-cards.ts",
+    "./escape-html": "./src/escape-html.ts",
+    "./styles": "./src/styles.ts",
+    "./addon-shots": "./src/addon-shots.ts",
+    "./addon-tabs": "./src/addon-tabs.ts"
+  }
+}

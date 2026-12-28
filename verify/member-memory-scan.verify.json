@@ -1,0 +1,12 @@
+{
+  "family": "member-memory-scan",
+  "scope": "Offline checks for the removal of personal memory.",
+  "promises": [
+    "Chat and Discord have no personal memory tools or settings. The bot does not scan public chat for facts or save queued facts.",
+    "Cleanup removes old facts after 180 days without use and removes facts for members who left. A refused tool call does not change stored facts."
+  ],
+  "checks": [
+    ["npm", "run", "lint", "--", "apps/bot/src/background-failures.ts", "apps/bot/src/index.ts", "apps/bot/src/bot-history.ts", "apps/bot/src/bot-effects.ts", "apps/bot/src/agent-request.ts", "apps/bot/test/agent-tools-api.test.ts"],
+    ["node", "--test", "apps/bot/test/agent-catalog.test.ts", "apps/bot/test/agent-tools-api.test.ts", "apps/bot/test/agent-parity.test.ts", "apps/bot/test/bot-runner.test.ts", "apps/bot/test/bot-effects.test.ts", "apps/bot/test/background-failures.test.ts", "apps/bot/test/scheduled.test.ts"]
+  ]
+}

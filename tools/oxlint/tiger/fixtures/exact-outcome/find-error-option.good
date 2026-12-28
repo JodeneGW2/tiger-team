@@ -1,0 +1,20 @@
+import { it } from "@effect/vitest";
+import { Cause, Effect, Exit } from "effect";
+
+declare const expect: (value: unknown) => { toBe(expected: unknown): void };
+
+it.effect("checks findErrorOption", () =>
+  Effect.gen(function* () {
+    const a = yield* Effect.exit(Effect.fail("a"));
+    expect(Exit.isFailure(a)).toBe(true);
+    expect(Exit.findErrorOption(a)).toBe(a);
+
+    const b = yield* Effect.exit(Effect.fail("b"));
+    expect(Exit.isFailure(b)).toBe(true);
+    expect(Cause.findErrorOption(b.cause)).toBe(b);
+
+    const c = yield* Effect.exit(Effect.interrupt);
+    expect(Exit.isFailure(c)).toBe(true);
+    expect(Cause.hasInterruptsOnly(c.cause)).toBe(true);
+  }),
+);

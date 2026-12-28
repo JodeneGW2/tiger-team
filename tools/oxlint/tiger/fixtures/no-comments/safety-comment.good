@@ -1,0 +1,2 @@
+// SAFETY: caller validates non-empty input before indexing
+export const first = (items: readonly string[]) => items[0] as string;

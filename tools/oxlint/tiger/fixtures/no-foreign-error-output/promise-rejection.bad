@@ -1,0 +1,5 @@
+export function run(task: Promise<void>): Promise<void> {
+  return task.catch(error => {
+    console.error("Cleanup failed.", error.toString());
+  });
+}

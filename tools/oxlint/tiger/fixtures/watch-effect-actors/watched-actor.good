@@ -1,0 +1,6 @@
+import { createEffectActor } from "@xstate/effect";
+import { watchActor } from "@tiger/capability/actor-watch";
+
+const actor = createEffectActor(machine);
+
+watchActor("machine", actor);

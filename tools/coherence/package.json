@@ -1,0 +1,7 @@
+{
+  "name": "tiger-team-coherence",
+  "private": true,
+  "dependencies": {
+    "@posthog/coherence": "1.18.0"
+  }
+}

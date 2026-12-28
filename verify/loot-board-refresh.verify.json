@@ -1,0 +1,31 @@
+{
+  "family": "loot-board-refresh",
+  "scope": "Focused checks with local SQLite and a Discord test fixture.",
+  "promises": [
+    "The personal Legendary reply, live list, board and chat number active raid members in the saved opening order. Two departures and one loss of raid rank ahead of slot 18 give display position 15. A return restores the saved order. Opting out and winning loot do not change the opening order.",
+    "Personal loot standings and item previews show the same current turn and active member count as the public ledger, including new members. An Ordinary or Prized win changes the turn on that ledger only. The Legendary order stays the same.",
+    "After publication, loot standings show Taldramir mains who opted in and meet the current rules. Qualified members come first, then recruits. Both groups use the season opening order. Holders and pending winners are excluded.",
+    "The board distinguishes publication from activation. It updates when the list changes, including outside a raid. Existing standings stay in place. If the saved opening order is invalid or missing, the other standings still update without Taldramir. The scheduled check restores the list after an order repair.",
+    "Held raids count in internal snapshots. The public board and member standings exclude them until publication, including the sixth raid needed to qualify.",
+    "Loot names display as text even when they contain links or Discord mention syntax. Large rosters retain the raid title and officer result and count omitted members and raids separately.",
+    "The prized list keeps complete entries. Legendary chains have a separate list. Season opening orders use one field per ledger.",
+    "Outside an official raid window, the scheduled check skips the loot signature unless the board needs a retry, Taldramir records changed, the bot release changed, or the raid query failed.",
+    "An official raid window includes the time from the raid start through 12 hours after the recorded raid end.",
+    "Optional and cancelled raids do not start a board check.",
+    "The first check in each official raid window restores missing messages. Later checks make no Discord requests if the data is the same.",
+    "If the raid query fails, the board still checks for loot changes.",
+    "If the signature query fails, the board still checks and repairs its messages.",
+    "The board checks once after each release outside a raid window.",
+    "The refresh timer starts when the write finishes. The bot loads the board after the delay and keeps the work alive until it finishes.",
+    "Changes to loot, the roster, or raids can start a deferred board refresh outside a raid window.",
+    "Writes marked pending during a refresh share a follow-up check for their latest changes.",
+    "A failed deferred refresh does not change the result of a loot write.",
+    "After a deferred refresh fails outside a raid window, the next scheduled board check repairs the messages.",
+    "The loot lists, the season history and the officer incident lists show one line for each entry, with no table and no code block. A member name cannot start markdown. A list that does not fit ends in +N more after whole lines.",
+    "A raid card and a confirmed roster give a bold heading for each group, one name for each bullet, and the boss order as a numbered list. A card that does not fit ends in +N more after whole names.",
+    "The database records officer attendance and returns invalid_target when no sign-up matches."
+  ],
+  "checks": [
+    ["node", "--test", "apps/bot/test/loot-transparency.test.ts", "apps/bot/test/loot-season-order.test.ts", "apps/bot/test/loot-items-commands.test.ts", "apps/bot/test/raid-jobs.test.ts", "apps/bot/test/raid-roster-text.test.ts", "apps/bot/test/raid-commands.test.ts", "apps/bot/test/operations-e2e.test.ts", "apps/bot/test/member-sync.test.ts", "apps/bot/test/core/data.test.ts", "apps/bot/test/core/ledger-standings.test.ts", "apps/bot/test/core/legendary-board.test.ts"]
+  ]
+}

@@ -1,0 +1,7 @@
+import * as Schema from "effect/Schema";
+
+const MemberSchema = Schema.Struct({
+  id: Schema.String,
+});
+
+export type Member = (typeof MemberSchema)["Type"];

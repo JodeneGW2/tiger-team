@@ -1,0 +1,75 @@
+{
+  "family": "signup-reminders",
+  "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "promises": [
+    "The officer raid check counts only eligible active assignments (including reserves) in boss readiness totals and uses linked game names (with the no character linked fallback and without duplicate multi-main rows) across every section.",
+    "A reminder signup and a slash command have separate operation IDs even when they receive the same interaction ID. A retry cannot reverse a later choice.",
+    "At 60 hours before an official raid, the bot mentions only the Officer role once in #officer-chat if no roster is confirmed. It directs officers to #chief-of-staff. A confirmed, cancelled, rescheduled or optional raid gets no stale reminder.",
+    "An official roster draft includes available crew members by default. Officer confirmation saves the seats. The officer check includes signed reserves and filters absences and missing specs by crew. Signed members without a main seat stay on standby after confirmation.",
+    "For optional raids the day before the resolved signup close, from 6 pm Central (a local time, so both clock changes are covered), only active raiders and active Members (guild rank member) who are signed up (in or late) with no confirmed or away response, no away decision, no /away notice for the raid date, and reminders on get one DM that names the raid with a Discord timestamp and has the buttons Confirm and I'm out. Members who are not signed up receive zero DMs.",
+    "Official raids only send reminder DMs to active raid-rank members who are signed up (in or late) with an active usable character and no confirmed or away response in raid_member_responses, no away decision, no reserve/standby seat on the latest confirmed roster, no /away notice, and reminders on. At exactly 24 elapsed hours before raid start until the authoritative signup close, those signed-up unconfirmed members get one DM with Confirm and Away for this raid buttons. Unsigned crew members, unsigned proposal seats, confirmed, waiting-list, reserve/standby, away, omitted, absent, opted-out, departed, and social members get zero official DMs. Confirm preserves an officer-assigned alt and role before falling back to active main, and delivery ledger checks reject wrong recipient, wrong raid type, stale message ref, and invalid signatures.",
+    "Event-linked raids resolve signup close as min(signupClosesAt ?? startsAt, endsAt) without falling back to the legacy Sunday cutoff; legacy optional raids cap Sunday 20:00 America/Chicago at start; legacy nonoptional raids close at start.",
+    "Signup reminder DMs use durable postOnce delivery with stable key signup-nudge:<raidId>:<memberId>, claim_generation fencing, dm_channel_id persistence before POST, pre-POST eligibility recheck, receipt storage before sent, and independent stale sending recovery after 5 minutes that recovers accepted DMs across 100+ messages even after opt-out while never double-sending on uncertain or legacy sending history.",
+    "A member who is away, turned reminders off, has a non-raid rank (a Member counts as a raid rank for optional raids only; an official raid never reminds a Member) or left gets no DM. The officer raid check lists Members with no reply for an optional raid only. The bot checks the raid and member again when it claims each DM. One receipt row for each raid and member means that a repeat of the cron never sends a second DM, and a crashed send is not repeated.",
+    "A refused DM is marked failed and logged once, without a member id, and is never tried again. A short outage before POST is tried up to 3 times in all, then marked failed.",
+    "The optional raid buttons are signed. Confirm runs the signup function of the raid commands with the main character and records a confirmed response. I'm out runs the withdraw function (or saves an out row for legacy clicks without a row) and marks the response away so the raid check no longer counts the member as available. After the applicable cutoff both refuse and save nothing. Replies are private and report confirmed or waiting-list placement.",
+    "The DM buttons apply to one raid. The signupReminders field in set_my_settings changes reminders for the caller only. The old standalone tool is absent. The database saves the reminder choice, time zone and survey preference together. Chat and HTTP use one typed handler. Invalid input stops before the write. The HTTP reply says that nothing changed if preparation fails. After a lost write reply it tells the caller to check the setting without repeating the write.",
+    "A failed D1 write after a sent DM does not mark the row retry: the row stays in sending, and the member gets at most one DM."
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "lint",
+      "--",
+      "apps/bot/src/signup-reminders.ts",
+      "apps/bot/src/roster-reminders.ts",
+      "apps/bot/src/raid-check.ts",
+      "apps/bot/src/stores/assignment-eligibility.ts",
+      "apps/bot/src/stores/signup-store.ts",
+      "apps/bot/test/raid-check.test.ts",
+      "apps/bot/test/core/raid-roster-defaults.test.ts",
+      "apps/bot/src/agent-parity-characters.ts",
+      "apps/bot/src/capabilities/characters.ts",
+      "apps/bot/src/capabilities/profile-settings.ts",
+      "apps/bot/src/profile-settings-action.ts",
+      "apps/bot/src/raid-commands.ts",
+      "apps/bot/src/index.ts",
+      "apps/bot/src/agent-tools.ts",
+      "apps/bot/src/agent-tool-registry.ts",
+      "apps/bot/test/signup-reminders-contract.test.ts",
+      "apps/bot/test/effect/signup-reminders-contract.effect.test.ts",
+      "apps/bot/test/signup-reminders.test.ts",
+      "apps/bot/test/raid-signup-replay.test.ts",
+      "apps/bot/src/domain/raid-commands.ts",
+      "apps/bot/src/domain/member-commands.ts"
+    ],
+    [
+      "node",
+      "node_modules/typescript-compiler/bin/tsc",
+      "--noEmit",
+      "--project",
+      "verify/tsconfig.signup-reminders.json"
+    ],
+    [
+      "node",
+      "--test",
+      "apps/bot/test/signup-reminders-contract.test.ts",
+      "apps/bot/test/signup-reminders.test.ts",
+      "apps/bot/test/raid-signup-replay.test.ts",
+      "apps/bot/test/agent-skills.test.ts",
+      "apps/bot/test/raid-commands.test.ts",
+      "apps/bot/test/raid-check.test.ts",
+      "apps/bot/test/core/raid-roster-defaults.test.ts",
+      "apps/bot/test/scheduled.test.ts"
+    ],
+    [
+      "node",
+      "node_modules/vitest/vitest.mjs",
+      "run",
+      "--config",
+      "tools/vitest.effect.config.ts",
+      "apps/bot/test/effect/signup-reminders-contract.effect.test.ts"
+    ]
+  ]
+}
