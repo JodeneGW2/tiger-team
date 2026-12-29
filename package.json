@@ -36,7 +36,6 @@
   },
   "dependencies": {
     "@sentry/cloudflare": "11.29.0",
-    "@xstate/effect": "1.0.0-beta.7",
     "effect": "4.2.2",
     "xstate": "6.0.0-beta.15"
   },
@@ -52,13 +51,14 @@
     "@oxlint/plugins": "1.99.0",
     "@shadcn/lint": "0.2.5",
     "@types/node": "26.6.12",
+    "@xstate/effect": "1.0.0-beta.7",
     "alchemy": "2.0.0-beta.88",
-    "cf": "1.4.0",
     "oxlint": "1.99.0",
+    "sentry": "0.50.0",
     "spock-cli": "0.20.0",
     "tla": "0.0.21",
     "typescript": "6.0.3",
-    "typescript-compiler": "npm:typescript@7.0.2",
+    "typescript-compiler": "npm:typescript@7.1.2",
     "vitest": "5.1.2"
   },
   "overrides": {

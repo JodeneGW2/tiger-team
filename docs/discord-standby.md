@@ -54,8 +54,8 @@ and turn the flag off if it is not acceptable. A 30 second alarm and the five-mi
 
 ## Status without the hook secret
 
-The object copies its status into the `settings` row `discord_standby_status`. Read it with `cf d1 query <database-id>` (the
-`cf login` profile needs read access; the database ID is in the Alchemy state of the `prod` stage):
+The object copies its status into the `settings` row `discord_standby_status`. Read it with `wrangler d1 execute <database-name> --remote --command "..."` (with
+Cloudflare read credentials; the database name is in the Alchemy state of the `prod` stage):
 
 ```sql
 SELECT updated_at,

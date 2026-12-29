@@ -46,7 +46,7 @@
     "./message-content": "./src/message-content.ts",
     "./lifecycle/*": "./src/lifecycle/*.ts"
   },
-  "dependencies": {
+  "devDependencies": {
     "@js-temporal/polyfill": "0.5.1"
   }
 }

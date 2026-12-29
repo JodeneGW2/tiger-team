@@ -16,6 +16,11 @@
         "noImplicitOverride": true,
         "noUncheckedIndexedAccess": true,
         "noUnusedLocals": true,
+        "plugins": [
+          {
+            "name": "@effect/language-service"
+          }
+        ],
         "preserveConstEnums": true,
         "rewriteRelativeImportExtensions": true,
         "skipLibCheck": true,
@@ -94,6 +99,11 @@
         "noUncheckedIndexedAccess": true,
         "noUnusedLocals": true,
         "outDir": "./dist",
+        "plugins": [
+          {
+            "name": "@effect/language-service"
+          }
+        ],
         "preserveConstEnums": true,
         "rewriteRelativeImportExtensions": true,
         "rootDir": "./src",
@@ -125,6 +135,11 @@
         "noImplicitOverride": true,
         "noUncheckedIndexedAccess": true,
         "noUnusedLocals": true,
+        "plugins": [
+          {
+            "name": "@effect/language-service"
+          }
+        ],
         "preserveConstEnums": true,
         "rewriteRelativeImportExtensions": true,
         "skipLibCheck": true,
@@ -155,6 +170,11 @@
         "noImplicitOverride": true,
         "noUncheckedIndexedAccess": true,
         "noUnusedLocals": true,
+        "plugins": [
+          {
+            "name": "@effect/language-service"
+          }
+        ],
         "preserveConstEnums": true,
         "rewriteRelativeImportExtensions": true,
         "skipLibCheck": true,
@@ -182,6 +202,11 @@
         "noImplicitOverride": true,
         "noUncheckedIndexedAccess": true,
         "noUnusedLocals": true,
+        "plugins": [
+          {
+            "name": "@effect/language-service"
+          }
+        ],
         "preserveConstEnums": true,
         "rewriteRelativeImportExtensions": true,
         "skipLibCheck": true,
