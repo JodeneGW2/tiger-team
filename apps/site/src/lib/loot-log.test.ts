@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ClaimGroupName } from "@tiger/core/quartermaster";
 import { formatLootReason, groupLootByNight, lootItemCountLabel, lootNightKey, type PublicLootEntry } from "./loot-log.ts";
 
 function entry(overrides: Partial<PublicLootEntry> = {}): PublicLootEntry {
@@ -47,19 +48,34 @@ test("groupLootByNight shows Boss when at least one row has boss data", () => {
   assert.equal(view.showBoss, true);
 });
 
-test("formatLootReason shortens Quartermaster machine sentences without altering manual reasons", () => {
-  assert.equal(
-    formatLootReason("Quartermaster: Wins: the only claim in its group, so the item is free. No credit or turn changes. main group, 1 claimant. The addon saw the delivery."),
-    "Only claim, so it was free",
-  );
-  assert.equal(
-    formatLootReason("Quartermaster: Wins: highest credit. main group, 8 claimants. The addon saw the delivery."),
-    "Highest credit of 8 claims",
-  );
-  assert.equal(
-    formatLootReason("Quartermaster: Wins: equal credit, earlier turn. offspec group, 3 claimants. The addon saw the delivery."),
-    "Earlier turn, 3 claims",
-  );
+test("formatLootReason shortens Quartermaster machine sentences across all six claim groups without altering manual reasons", () => {
+  const groups: readonly ClaimGroupName[] = [
+    "main",
+    "offspec",
+    "qualified main",
+    "recruit main",
+    "qualified offspec",
+    "recruit offspec",
+  ];
+
+  for (const group of groups) {
+    assert.equal(
+      formatLootReason(`Quartermaster: Wins: the only claim in its group, so the item is free. No credit or turn changes. ${group} group, 1 claimant. The addon saw the delivery.`),
+      "Only claim, so it was free",
+      group,
+    );
+    assert.equal(
+      formatLootReason(`Quartermaster: Wins: highest credit. ${group} group, 8 claimants. The addon saw the delivery.`),
+      "Highest credit of 8 claims",
+      group,
+    );
+    assert.equal(
+      formatLootReason(`Quartermaster: Wins: equal credit, earlier turn. ${group} group, 3 claimants. The addon saw the delivery.`),
+      "Earlier turn, 3 claims",
+      group,
+    );
+  }
+
   assert.equal(
     formatLootReason("Quartermaster: published Legendary assignment for Alder Stone. No credit or turn changed. The addon saw the delivery."),
     "Published Legendary assignment",

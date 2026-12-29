@@ -17,9 +17,20 @@ test("every WebKit mask declaration is a real property", () => {
 });
 
 test("Carved Stone surface tokens are defined in tokens.ts and astra.css introduces no loose colors or off-scale font sizes", async () => {
-  for (const token of ["--stone-rail", "--stone-panel", "--stone-control", "--stone-lift", "--stone-sel", "--stone-bevel", "--stone-edge", "--stone-dim"]) {
+  for (const token of ["--stone-rail", "--stone-panel", "--stone-control", "--stone-sel", "--stone-bevel", "--stone-edge", "--stone-dim"]) {
     assert.ok(tokensCss.includes(`${token}:`), `${token} is declared in tokens.ts`);
   }
+
+  for (const unused of ["--stone-lift:", "--status-ok:", "--status-warn:"]) {
+    assert.equal(tokensCss.includes(unused), false, `unused token ${unused} stays removed`);
+  }
+
+  assert.equal(siteCss.includes(".loot-date"), false, "unused .loot-date selector stays removed");
+  assert.ok(
+    siteCss.indexOf(".page-wide .m .table-scroll.loot-scroll { max-width: none; }") > siteCss.indexOf(".page-wide .m .table-scroll { max-width: 64rem; }"),
+    "full-width loot table override follows and beats the 64rem table-scroll rule",
+  );
+  assert.doesNotMatch(siteCss, /\.top \.sitenav \{[^}]*flex-wrap:\s*nowrap/u, "narrow-screen site nav wraps instead of scrolling off-screen");
 
   const astraCss = await readFile(new URL("../../../apps/site/src/styles/astra.css", import.meta.url), "utf8");
   const stripped = astraCss.replace(/data:[^"')]+/gu, "");

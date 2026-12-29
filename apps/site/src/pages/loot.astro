@@ -43,6 +43,13 @@ const kindLabel = {
           <div class="table-scroll loot-scroll" role="region" aria-label={night.label} tabindex="0">
             <div class="table-scroll-inner">
               <table class:list={['loot-table', 'table-populated', { 'has-boss': showBoss }]}>
+                <colgroup>
+                  {showBoss && <col class="loot-col-boss" />}
+                  <col class="loot-col-item" />
+                  <col class="loot-col-to" />
+                  <col class="loot-col-kind" />
+                  <col class="loot-col-reason" />
+                </colgroup>
                 <thead><tr>{columns.map(column => <th scope="col">{column}</th>)}</tr></thead>
                 <tbody>
                   {night.entries.map(entry => <tr>

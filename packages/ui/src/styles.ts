@@ -165,11 +165,20 @@ export const siteCss = tokensCss + String.raw`  * { box-sizing: border-box; }
   .loot-kind[data-kind="offspec"] { border-color: var(--line); color: var(--dim); font-weight: 400; }
   .loot-kind[data-kind="prized"] { border-color: var(--accent); background: var(--raise-accent); color: var(--accent); font-weight: 600; }
   .loot-kind[data-kind="assigned"] { border-color: var(--accent); background: var(--accent); color: var(--bg); font-weight: 600; }
-  .loot-table .loot-date, .loot-table .loot-kind-cell { white-space: nowrap; }
+  .loot-table .loot-kind-cell { white-space: nowrap; }
   .loot-table tbody th { padding: var(--space-3) var(--space-4) var(--space-3) 0; border-bottom: 1px solid var(--line); vertical-align: top; white-space: normal; }
   .loot-table .loot-item { font-weight: 600; color: var(--text); }
   .loot-table .loot-reason { color: var(--stone-dim); font-size: var(--text-small); }
-  .page-wide .m .loot-scroll { max-width: none; }
+  @media (min-width: 681px) {
+    .loot-table.table-populated { table-layout: fixed; }
+    .loot-table.table-populated .loot-col-item { width: 30%; }
+    .loot-table.table-populated .loot-col-to { width: 22%; }
+    .loot-table.table-populated .loot-col-kind { width: 7.5rem; }
+    .loot-table.table-populated.has-boss .loot-col-boss { width: 18%; }
+    .loot-table.table-populated.has-boss .loot-col-item { width: 26%; }
+    .loot-table.table-populated.has-boss .loot-col-to { width: 18%; }
+    .loot-table.table-populated td { overflow-wrap: break-word; }
+  }
 
   /* Public front door for signed-out visitors on /addon and /events. */
   .door { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--space-8); align-items: start; margin-bottom: var(--space-block); }
@@ -259,6 +268,7 @@ export const siteCss = tokensCss + String.raw`  * { box-sizing: border-box; }
   .page-wide .m .body { max-width: none; }
   /* Full width is for layout, not for reading: tables and documents keep a measure. */
   .page-wide .m .table-scroll { max-width: 64rem; }
+  .page-wide .m .table-scroll.loot-scroll { max-width: none; }
   .page-wide .m .body > p { max-width: 38rem; }
   .rolesplit { display: grid; grid-template-columns: 15.5rem minmax(0, 38rem); gap: var(--space-10); align-items: start; }
   .structure-block { margin-top: var(--space-section); max-width: 44rem; }
@@ -470,7 +480,6 @@ export const siteCss = tokensCss + String.raw`  * { box-sizing: border-box; }
     .loot-table.table-populated .loot-item { grid-area: item; font-size: var(--text-body); }
     .loot-table.table-populated .loot-kind-cell { grid-area: kind; justify-self: end; }
     .loot-table.table-populated .loot-to { grid-area: to; font-size: var(--text-small); }
-    .loot-table.table-populated .loot-date { grid-area: date; justify-self: end; color: var(--dim); font-size: var(--text-note); }
     .loot-table.table-populated .loot-boss { grid-area: boss; color: var(--dim); font-size: var(--text-note); }
     .loot-table.table-populated .loot-reason { grid-area: reason; margin-top: var(--space-1); font-size: var(--text-small); }
     .prized-row-actions { width: 100%; }
@@ -700,10 +709,16 @@ export const siteCss = tokensCss + String.raw`  * { box-sizing: border-box; }
   @media (max-width: 860px) {
     .crew-seam-names[data-placed="false"] .crew-side:first-child ul { padding-left: 0; }
     .crew-seam-names[data-placed="false"] .crew-side:first-child .crew-person { padding-left: calc(var(--space-1) / 2); }
-    .top:has(.sitenav) { display: grid; grid-template-columns: 1fr auto; align-items: center; }
-    .top .sitenav { grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 0 var(--space-3); margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); }
-    .top .sitenav::-webkit-scrollbar { display: none; }
-    .top .sitenav a[href="/apply"] { position: absolute; right: 0; top: var(--space-6); color: var(--accent); font-weight: 600; font-size: var(--text-small); min-height: 44px; }
+    .top:has(.sitenav) { display: flex; flex-wrap: wrap; }
+    .top .sitenav { display: flex; flex-wrap: wrap; overflow: visible; width: 100%; margin: 0; padding: 0; gap: 0 var(--space-5); }
+    .top .sitenav a { padding: 0; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; }
+    .top .sitenav a[href="/apply"] { position: relative; inset: auto; color: var(--accent); font-weight: 600; font-size: inherit; }
     .raid-line p.raid-line-count { display: block; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+  }
+  @media (min-width: 320px) and (max-width: 560px) {
+    .top .sitenav { display: grid; grid-template-columns: repeat(3, max-content); justify-items: start; justify-content: space-between; }
+  }
+  @media (max-width: 380px) {
+    .top .sitenav { gap: 0 var(--space-2); font-size: var(--text-note); }
   }
 `;

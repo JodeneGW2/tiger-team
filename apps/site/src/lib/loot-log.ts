@@ -52,7 +52,7 @@ export function formatLootReason(reason: string | null): string {
     return "Only claim, so it was free";
   }
 
-  const highestCredit = /^Quartermaster:\s*Wins:\s*highest credit\.\s*(?:[a-z]+\s+group,\s*)?(\d+)\s+claimants?\./iu.exec(trimmed);
+  const highestCredit = /^Quartermaster:\s*Wins:\s*highest credit\.\s*(?:(?:(?:qualified|recruit)\s+)?(?:main|offspec)\s+group,\s*)?(\d+)\s+claimants?\./iu.exec(trimmed);
 
   if (highestCredit !== null) {
     const count = Number(highestCredit[1]);
@@ -60,7 +60,7 @@ export function formatLootReason(reason: string | null): string {
     return count > 1 ? `Highest credit of ${count} claims` : "Highest credit";
   }
 
-  const earlierTurn = /^Quartermaster:\s*Wins:\s*equal credit,\s*earlier turn\.\s*(?:[a-z]+\s+group,\s*)?(\d+)\s+claimants?\./iu.exec(trimmed);
+  const earlierTurn = /^Quartermaster:\s*Wins:\s*equal credit,\s*earlier turn\.\s*(?:(?:(?:qualified|recruit)\s+)?(?:main|offspec)\s+group,\s*)?(\d+)\s+claimants?\./iu.exec(trimmed);
 
   if (earlierTurn !== null) {
     const count = Number(earlierTurn[1]);

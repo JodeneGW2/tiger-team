@@ -269,10 +269,13 @@ test("signed-out Events entry paths serve a public front door with zero private 
       assert.equal(response?.status, 200, path);
       assert.equal(response?.headers.get("Cache-Control"), "private, no-store", path);
       assert.equal(response?.headers.get("Vary"), "Cookie", path);
+      assert.equal(response?.headers.get("X-Frame-Options"), "DENY", path);
+      assert.equal(response?.headers.get("X-Content-Type-Options"), "nosniff", path);
       const body = await response?.text() ?? "";
       assert.match(body, /href="\/events\/auth\/login"/u, `${path} offers Discord sign-in`);
       assert.match(body, /href="\/apply"/u, `${path} offers Apply to Tiger Team`);
       assert.match(body, /Event sign-ups and rosters are for current members/u, `${path} explains member gate`);
+      assert.match(body, /width="1200" height="991"/u, `${path} uses intrinsic image dimensions`);
       assert.doesNotMatch(body, /Secret Guild Raid Title|private event app|data-events-bootstrap|data-events-app/u, `${path} leaks no private events or private app shell`);
     }
   }
@@ -280,6 +283,8 @@ test("signed-out Events entry paths serve a public front door with zero private 
   const headDoor = await anonymous("/events", "HEAD");
   assert.equal(headDoor?.status, 200);
   assert.equal(headDoor?.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(headDoor?.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(headDoor?.headers.get("X-Content-Type-Options"), "nosniff");
 
   const rosterDeepLink = await anonymous("/events?roster=1");
   assert.equal(rosterDeepLink?.status, 302);

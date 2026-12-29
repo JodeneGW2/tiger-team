@@ -41,7 +41,7 @@ export function renderPublicDoorResponse(options: PublicDoorOptions): Response {
     <p class="door-apply">New here? <a class="more" href="/apply">Apply to Tiger Team</a></p>
   </div>
   <div class="door-media">
-    <img src="${imageFull}" srcset="${image600} 600w, ${imageFull} 1200w" sizes="(max-width: 860px) 100vw, 48vw" alt="${escapeHtml(options.imageAlt)}" width="1200" height="820">
+    <img src="${imageFull}" srcset="${image600} 600w, ${imageFull} 1200w" sizes="(max-width: 860px) 100vw, 48vw" alt="${escapeHtml(options.imageAlt)}" width="1200" height="991">
   </div>
 </section>${options.extraHtml ?? ""}`;
 
@@ -63,6 +63,8 @@ export function renderPublicDoorResponse(options: PublicDoorOptions): Response {
       "Content-Security-Policy": contentSecurityPolicy,
       "Cache-Control": "private, no-store",
       "Referrer-Policy": "same-origin",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
       "X-Robots-Tag": "noindex, nofollow",
       "Vary": "Cookie",
     },

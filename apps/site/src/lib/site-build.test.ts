@@ -14,7 +14,8 @@ import ts from "typescript";
 import { looseStruct, positiveInt } from "@tiger/core/schema";
 import { publicRosterSchema } from "@tiger/core/public-roster";
 import { ADDON_FEATURES } from "@tiger/core/addon-features";
-import { questions } from "@tiger/core/application";
+import { applicationCopy, questions } from "@tiger/core/application";
+import { loadCopy, text } from "./copy.ts";
 import { roleGroups } from "./roles.ts";
 import roster from "../data/roster.json" with { type: "json" };
 import { siteCssHref } from "@tiger/ui";
@@ -177,12 +178,16 @@ test("the built website shows no recruiting text and keeps the apply button", as
     const guildRolesIndex = teamHtml.indexOf("guild-roles-title");
     assert.ok(openPosIndex > 0 && guildRolesIndex > 0 && openPosIndex < guildRolesIndex, "Open positions appear above Guild roles on the Team page");
 
-    for (const staleCheck of [indexHtml, raiding, teamHtml]) {
+    for (const staleCheck of [indexHtml, raiding, teamHtml, applicationCopy["position.help"], applicationCopy["teams.question"]]) {
       assert.doesNotMatch(staleCheck, /\b(?:in|from) the new year\b/iu, "timeless crew copy contains no 'new year' phrasing");
     }
 
+    const siteCopy = await loadCopy();
+    assert.equal(applicationCopy["position.help"], text(siteCopy, "apply.position.help"), "live application position help matches site-copy.md");
+
     const lootHtml = await readFile(`${site}/dist/loot.html`, "utf8");
     assert.match(lootHtml, /class="loot-night"/u, "loot log groups items by raid night");
+    assert.match(lootHtml, /<colgroup><col class="loot-col-item"><col class="loot-col-to"><col class="loot-col-kind"><col class="loot-col-reason"><\/colgroup>/u, "loot log renders fixed alignment columns");
     assert.match(lootHtml, /Wednesday, December 16, 2026/u, "loot log shows raid night heading in guild time");
     assert.match(lootHtml, /Highest credit of 5 claims/u, "loot log shortens verbose Quartermaster reasons");
     assert.match(lootHtml, /Only claim, so it was free/u, "loot log shortens free uncontested reasons");

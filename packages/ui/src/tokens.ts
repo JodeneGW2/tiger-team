@@ -29,13 +29,10 @@ export const tokensCss = String.raw`
     --stone-rail: #141311;
     --stone-panel: #1a1917;
     --stone-control: #242220;
-    --stone-lift: #2e2b27;
     --stone-sel: #38261a;
     --stone-bevel: #3d3a35;
     --stone-edge: #5c574f;
     --stone-dim: #a5a29b;
-    --status-ok: #aad372;
-    --status-warn: #f4c56a;
 
     /*
      * Two faces of one family. Reading text is IBM Plex Sans. Titles, side-heads, and key
