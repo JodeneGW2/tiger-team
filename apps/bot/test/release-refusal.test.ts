@@ -1,45 +1,113 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
-function runFunnelWithPayload(payload: string, days = "7") {
-  const directory = mkdtempSync(join(tmpdir(), "tiger-funnel-cli-"));
+const SYNTHETIC_ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
 
-  const script = `#!/usr/bin/env bash
-set -euo pipefail
-[[ "$1 $2 $3 $4 $5 $6" = "--no-install cf analytics-engine sql query --file" ]]
-grep -q "INTERVAL '${days}' DAY" "$7"
-cat "$TIGER_FUNNEL_PAYLOAD_FILE"
-`;
+const SYNTHETIC_TOKEN = "synthetic-funnel-token-secret";
 
-  const payloadFile = join(directory, "payload.json");
+interface RecordedFetch {
+  readonly url: string;
+  readonly method: string | undefined;
+  readonly redirect: string | undefined;
+  readonly hasSignal: boolean;
+  readonly authorization: string | undefined;
+  readonly contentType: string | undefined;
+  readonly body: string;
+}
+
+interface FunnelRunOptions {
+  readonly payload?: string;
+  readonly status?: number;
+  readonly throwError?: string;
+  readonly days?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+function runFunnel(options: FunnelRunOptions = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "tiger-funnel-fetch-"));
 
   try {
-    writeFileSync(payloadFile, payload);
-    writeFileSync(join(directory, "npx"), script, { mode: 0o755 });
+    const requestFile = join(directory, "request.json");
+    const preloadFile = join(directory, "preload.mjs");
+    const payloadFile = join(directory, "payload.txt");
+    const status = options.status ?? 200;
+    const days = options.days ?? "7";
 
-    return spawnSync("bash", ["apps/bot/scripts/funnel.sh", days], {
+    const preload = `
+import { readFileSync, writeFileSync } from "node:fs";
+
+globalThis.fetch = async (input, init) => {
+  const headers = new Headers(init?.headers);
+  writeFileSync(
+    ${JSON.stringify(requestFile)},
+    JSON.stringify({
+      url: String(input),
+      method: init?.method,
+      redirect: init?.redirect,
+      hasSignal: init?.signal instanceof AbortSignal,
+      authorization: headers.get("authorization") ?? undefined,
+      contentType: headers.get("content-type") ?? undefined,
+      body: typeof init?.body === "string" ? init.body : "",
+    }),
+  );
+  const failure = ${JSON.stringify(options.throwError ?? null)};
+  if (failure !== null) throw new Error(failure);
+  return new Response(readFileSync(${JSON.stringify(payloadFile)}, "utf8"), { status: ${status} });
+};
+`;
+
+    const envEntries = new Map<string, string>([
+      ["PATH", process.env["PATH"] ?? ""],
+      ["NODE_OPTIONS", `--import=${pathToFileURL(preloadFile).href}`],
+      ["CLOUDFLARE_ACCOUNT_ID", SYNTHETIC_ACCOUNT_ID],
+      ["CLOUDFLARE_API_TOKEN", SYNTHETIC_TOKEN],
+    ]);
+
+    if (options.env !== undefined) {
+      for (const [key, value] of Object.entries(options.env)) {
+        if (value === undefined) {
+          envEntries.delete(key);
+        } else {
+          envEntries.set(key, value);
+        }
+      }
+    }
+
+    writeFileSync(payloadFile, options.payload ?? "");
+    writeFileSync(preloadFile, preload);
+
+    const result = spawnSync("bash", ["apps/bot/scripts/funnel.sh", days], {
       cwd: new URL("../../../", import.meta.url),
-      env: { PATH: `${directory}:${process.env.PATH ?? ""}`, TIGER_FUNNEL_PAYLOAD_FILE: payloadFile },
+      env: Object.fromEntries(envEntries),
       encoding: "utf8",
     });
+
+    const recorded: RecordedFetch | null = existsSync(requestFile)
+      ? JSON.parse(readFileSync(requestFile, "utf8"))
+      : null;
+
+    return { result, recorded };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-test("the funnel script uses the renamed command and a synthetic SQL file", () => {
-  const result = runFunnelWithPayload(JSON.stringify({
-    data: [
-      { step: "sent", question: "", number: 0, drafts: "1" },
-      { step: "answer", question: "role", number: 2, drafts: 3 },
-      { step: "start", question: "", number: 0, drafts: 5 },
-      { step: "stop_age", question: "age", number: 1, drafts: "0" },
-    ],
-  }));
+test("the funnel script posts SQL directly to Cloudflare Analytics Engine and formats sorted rows", () => {
+  const { result, recorded } = runFunnel({
+    payload: JSON.stringify({
+      data: [
+        { step: "sent", question: "", number: 0, drafts: "1" },
+        { step: "answer", question: "role", number: 2, drafts: 3 },
+        { step: "start", question: "", number: 0, drafts: 5 },
+        { step: "stop_age", question: "age", number: 1, drafts: "0" },
+      ],
+    }),
+  });
 
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.stdout.trimEnd().split("\n"), [
@@ -48,10 +116,21 @@ test("the funnel script uses the renamed command and a synthetic SQL file", () =
     "    0  stop_age at Q1",
     "    1  sent",
   ]);
+  assert.ok(recorded !== null);
+  assert.equal(recorded.url, `https://api.cloudflare.com/client/v4/accounts/${SYNTHETIC_ACCOUNT_ID}/analytics_engine/sql`);
+  assert.equal(recorded.method, "POST");
+  assert.equal(recorded.redirect, "error");
+  assert.equal(recorded.hasSignal, true);
+  assert.equal(recorded.authorization, `Bearer ${SYNTHETIC_TOKEN}`);
+  assert.equal(recorded.contentType, "text/plain; charset=utf-8");
+  assert.match(recorded.body, /COUNT\(DISTINCT blob3\) AS drafts/u);
+  assert.match(recorded.body, /FROM tiger_team_apply_funnel/u);
+  assert.match(recorded.body, /INTERVAL '7' DAY/u);
+  assert.match(recorded.body, /FORMAT JSON/u);
 });
 
 test("the funnel script accepts an empty data array with empty stdout", () => {
-  const result = runFunnelWithPayload('{"data":[]}');
+  const { result } = runFunnel({ payload: '{"data":[]}' });
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, "");
@@ -77,6 +156,8 @@ test("the funnel script rejects malformed responses before printing any row", ()
     JSON.stringify({ data: [{ step: "start", question: "", number: 0, drafts: -1 }] }),
     JSON.stringify({ data: [{ step: "start", question: "", number: 0, drafts: "01" }] }),
     JSON.stringify({ data: [{ step: "start", question: "", number: 0, drafts: "1.5" }] }),
+    JSON.stringify({ data: [{ step: "answer", question: "role\n\u001b[31mforged", number: 1, drafts: 1 }] }),
+    `{"data":[{"step":"start","question":"${"a".repeat(1_100_000)}","number":0,"drafts":1}]}`,
     JSON.stringify({
       data: [
         { step: "start", question: "", number: 0, drafts: 2 },
@@ -86,11 +167,81 @@ test("the funnel script rejects malformed responses before printing any row", ()
   ];
 
   for (const payload of invalidPayloads) {
-    const result = runFunnelWithPayload(payload);
+    const { result } = runFunnel({ payload });
 
     assert.equal(result.status, 1, payload);
     assert.equal(result.stdout, "", payload);
     assert.equal(result.stderr, "Invalid Analytics Engine funnel response.\n", payload);
+  }
+});
+
+test("the funnel script refuses non-2xx HTTP and network errors without leaking credentials", () => {
+  for (const status of [401, 403, 500]) {
+    const { result } = runFunnel({
+      status,
+      payload: `error echoing ${SYNTHETIC_TOKEN}`,
+    });
+
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, `Analytics Engine query failed (HTTP ${status}).\n`);
+    assert.equal(result.stderr.includes(SYNTHETIC_TOKEN), false);
+  }
+
+  const network = runFunnel({ throwError: `connect failed for ${SYNTHETIC_TOKEN}` });
+
+  assert.equal(network.result.status, 1);
+  assert.equal(network.result.stdout, "");
+  assert.equal(network.result.stderr, "Analytics Engine query failed.\n");
+  assert.equal(network.result.stderr.includes(SYNTHETIC_TOKEN), false);
+});
+
+test("the funnel script refuses missing credentials, invalid account IDs, and invalid days before making a request", () => {
+  const cases: readonly { readonly label: string; readonly options: FunnelRunOptions; readonly stderr: RegExp }[] = [
+    {
+      label: "missing account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: undefined } },
+      stderr: /CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required/u,
+    },
+    {
+      label: "missing API token",
+      options: { env: { CLOUDFLARE_API_TOKEN: undefined } },
+      stderr: /CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required/u,
+    },
+    {
+      label: "invalid account ID with path traversal",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: "../other" } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "short account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: "a" } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "uppercase account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: "0123456789ABCDEF0123456789ABCDEF" } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "oversized account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: `${SYNTHETIC_ACCOUNT_ID}0` } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "invalid days",
+      options: { days: "abc" },
+      stderr: /Days must be a whole number/u,
+    },
+  ];
+
+  for (const entry of cases) {
+    const { result, recorded } = runFunnel(entry.options);
+
+    assert.equal(result.status, 1, entry.label);
+    assert.equal(result.stdout, "", entry.label);
+    assert.match(result.stderr, entry.stderr, entry.label);
+    assert.equal(recorded, null, entry.label);
   }
 });
 

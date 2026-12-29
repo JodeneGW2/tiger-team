@@ -31,7 +31,7 @@ then `incomplete`), or rewrite the text by hand into synthetic text of the same 
 To refresh the capture, run read-only D1 queries into a directory outside the repo with your Cloudflare credentials loaded:
 
 ```text
-nix develop -c npx --no-install cf d1 query <d1-database-id> --sql "SELECT * FROM bot_requests"
+nix develop -c npx --no-install wrangler d1 execute <d1-database-name> --remote --json --command "SELECT * FROM bot_requests"
 ```
 
 Then run `node scripts/corpus-export.ts <dump-directory>` in `apps/bot`. A new row needs a review in
