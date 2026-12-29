@@ -132,6 +132,8 @@ test("in this repository the flag leaves the events screenshots and the lifecycl
 
   assert.equal(kept.length + left.length, all.lines.length);
   assert.ok(kept.includes("Check: bash apps/site/test/events/run.sh"));
+  assert.ok(kept.includes("Check: node --test tools/conformance/test/vectors.test.ts"));
+  assert.ok(left.some(line => line.startsWith("Covered: node --test ") && line.includes("apps/bot/test/cartridge-removal.test.ts")));
   assert.ok(left.includes("Covered: node tools/lifecycle-models/run.ts"));
   assert.ok(left.includes("Covered: sh tools/coherence/check.sh"));
   assert.ok(left.includes("Covered: npm run test:tear"));
@@ -617,15 +619,12 @@ test("go test checks guard -o, -c=false, -skip, -json, and empty packages while 
     ["compile-only -c=true", ["go", "test", "-c=true", "-run", "^Missing$", "./one"]],
   ];
 
-  for (const [label, checkCmd] of passingChecks) {
-    writeFileSync(
-      join(root, "verify/alpha.verify.json"),
-      JSON.stringify({ family: "alpha", checks: [checkCmd] }),
-    );
-    const passed = spawnSync("bash", [join(root, "verify", "run.sh"), "--jobs", "1", "alpha"], { encoding: "utf8", env });
+  const checks = passingChecks.map(([, command]) => command);
+  writeFileSync(join(root, "verify/alpha.verify.json"), JSON.stringify({ family: "alpha", checks }));
+  const passed = spawnSync("bash", [join(root, "verify", "run.sh"), "--jobs", "1", "alpha"], { encoding: "utf8", env });
 
-    assert.equal(passed.status, 0, `${label}: ${passed.stdout}\n${passed.stderr}`);
-  }
+  assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
+  assert.deepEqual(passed.stdout.split("\n").filter(line => line.startsWith("Check:")), checks.map(command => `Check: ${command.join(" ")}`));
 });
 
 test("python unittest discover checks under --skip-covered require explicit -p test_*.py matching files on disk and no -k", () => {

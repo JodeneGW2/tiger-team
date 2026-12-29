@@ -722,10 +722,9 @@ jobs:
             echo "::error::No verify/*.verify.json specs found."
             exit 1
           fi
-          weights_file=$(mktemp)
-          trap 'rm -f "$weights_file"' EXIT
-          printf '%s\n' '{"events":85,"lint-fence":35,"infra-contract":30,"quartermaster-qa":25,"legendary-chains":20,"architecture":12,"quartermaster-performance":10,"addon-crafts":8,"guild-roster-review":6,"guild-work-orders":6,"ci-performance":6,"addon-diagnostics":5,"quartermaster-interface":5,"release-workspace":5,"conformance":4,"character-spec":3,"admin-failure-history":3,"bot-roster-summary":3,"relay-mentions":3}' > "$weights_file"
-          alloc_json=$(python3 -I .github/scripts/ci_shards.py allocate --shards "$SHARDS" --weights "$weights_file" "${all_families[@]}")
+          # Keep the QA simulation, stress test and addon check on separate runners.
+          # Order the full client checks for reuse before a command can change files.
+          alloc_json=$(python3 -I .github/scripts/ci_shards.py allocate --shards "$SHARDS" --weights .github/scripts/ci-verify-weights.json "${all_families[@]}")
           shard_lines=$(python3 -I -c 'import json, os, sys; print("\n".join(json.loads(sys.argv[1])[int(os.environ["SHARD"])]))' "$alloc_json")
           while IFS= read -r family; do
             if [ -n "$family" ]; then families+=("$family"); fi
