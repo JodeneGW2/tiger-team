@@ -13,6 +13,7 @@ import { getApplication, getDraft, saveDraft } from "../src/domain/application.t
 import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import * as Effect from "effect/Effect";
 import { prepareApplicationRequest, type ApplicationEnv } from "../src/application.ts";
+import { readApplicationForm } from "../src/application-security.ts";
 import { D1Failed } from "../src/stores/d1.ts";
 import { botOperationLayer } from "../src/operation-layer.ts";
 import { run, withDeferredTestLayer, type WithDb, runWithStores } from "./run-effect.ts";
@@ -1031,4 +1032,56 @@ test("a failing deferred join check leaves the status response unchanged", async
   assert.ok(response.headers.get("Refresh"));
   await setup.settle();
   assert.equal(setup.joinChecks().length, 1);
+});
+
+test("readApplicationForm returns 400 immediately on invalid UTF-8 in a tee branch and preserves 400 on rejected cancel", async (t) => {
+  const formRequest = (body: ReadableStream<Uint8Array>) => {
+    const init = {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+      duplex: "half",
+    };
+
+    return new Request(`${ORIGIN}/apply`, init);
+  };
+
+  const invalidSource = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([0xff]));
+    },
+  });
+
+  const [branch1, branch2] = invalidSource.tee();
+
+  t.after(async () => {
+    await Promise.all([branch1.cancel().catch(() => undefined), branch2.cancel().catch(() => undefined)]);
+  });
+
+  const invalidOutcome = await Promise.race([
+    readApplicationForm(formRequest(branch1)),
+    new Promise<"hung">(resolve => setTimeout(() => resolve("hung"), 500)),
+  ]);
+
+  assert.deepEqual(invalidOutcome, { ok: false, status: 400 });
+
+  const rejectingOversize = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(32_769).fill(97));
+    },
+    cancel() {
+      return Promise.reject(new Error("Synthetic cancel rejection"));
+    },
+  });
+
+  assert.deepEqual(await readApplicationForm(formRequest(rejectingOversize)), { ok: false, status: 400 });
+
+  const normalOversize = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(32_769).fill(97));
+      controller.close();
+    },
+  });
+
+  assert.deepEqual(await readApplicationForm(formRequest(normalOversize)), { ok: false, status: 413 });
 });

@@ -75,7 +75,9 @@ export function decodeBase64UrlStrict(encoded: string): Uint8Array<ArrayBuffer> 
   if (!STRICT_BASE64URL.test(encoded)) return null;
   const decoded = Base64Url.decode(encoded);
 
-  return Result.isSuccess(decoded) ? new Uint8Array(decoded.success) : null;
+  if (Result.isFailure(decoded) || Base64Url.encode(decoded.success) !== encoded) return null;
+
+  return new Uint8Array(decoded.success);
 }
 
 export async function hmacSha256VerifyBase64Url(

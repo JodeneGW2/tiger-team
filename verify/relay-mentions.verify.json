@@ -1,6 +1,9 @@
 {
   "family": "relay-mentions",
   "scope": "Focused offline checks. Full repository checks and deployed checks run in hosted CI.",
+  "sources": [
+    "packages/core/src/discord-id.ts"
+  ],
   "promises": [
     "Only a clear Discord refusal releases the nonmember notice claim. A timeout or server error cannot cause a second notice.",
     "A stop signal ends the relay waits without a configuration error.",

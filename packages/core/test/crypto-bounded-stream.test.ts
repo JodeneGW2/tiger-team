@@ -68,6 +68,15 @@ test("HMAC-SHA256 hex and Base64Url helpers enforce strict alphabets and constan
   assert.equal(decodeBase64UrlStrict("abc/def"), null);
   assert.equal(decodeBase64UrlStrict("YWJj="), null);
   assert.deepEqual(decodeBase64UrlStrict("YWJj"), new Uint8Array([97, 98, 99]));
+  assert.deepEqual(decodeBase64UrlStrict("_w"), new Uint8Array([255]));
+  assert.equal(decodeBase64UrlStrict("_x"), null);
+
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const lastChar = b64Sig.slice(-1);
+  const malleableLast = alphabet[alphabet.indexOf(lastChar) ^ 1];
+
+  assert.ok(malleableLast !== undefined);
+  assert.equal(await hmacSha256VerifyBase64Url(SECRET, "domain:payload", `${b64Sig.slice(0, -1)}${malleableLast}`), false);
 });
 
 test("readBoundedBytes and readStreamBytes enforce exact limit vs limit + 1 and cancel on overflow", async () => {
@@ -87,6 +96,69 @@ test("readBoundedBytes and readStreamBytes enforce exact limit vs limit + 1 and 
 
   assert.equal(await readBoundedBytes(reader, 4), null);
   assert.equal(readerCancelled, true);
+});
+
+test("readStreamBytes copies small views out of large backing buffers and skips empty chunks", async () => {
+  const limit = 4_096;
+  const expected = Uint8Array.from({ length: limit }, (_, index) => index & 0xff);
+  const sharedBacking = new Uint8Array(4_096);
+  let step = 0;
+
+  const reusedStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const index = Math.floor(step / 2);
+
+      if (index >= limit) {
+        controller.close();
+
+        return;
+      }
+
+      if (step % 2 === 0) {
+        step += 1;
+        controller.enqueue(sharedBacking.subarray(0, 0));
+
+        return;
+      }
+
+      sharedBacking[0] = index & 0xff;
+      step += 1;
+      controller.enqueue(sharedBacking.subarray(0, 1));
+    },
+  }, { highWaterMark: 0 });
+
+  const copied = await readStreamBytes(reusedStream, limit);
+
+  assert.deepEqual(copied, expected);
+  assert.ok(copied !== null && copied.buffer.byteLength <= limit);
+
+  const distinctChunks: Uint8Array[] = [];
+
+  for (let index = 0; index < limit; index += 1) {
+    const backing = new Uint8Array(4_096);
+
+    backing[0] = index & 0xff;
+    distinctChunks.push(backing.subarray(0, 0));
+    distinctChunks.push(backing.subarray(0, 1));
+  }
+
+  const exact = await readStreamBytes(streamFromChunks(distinctChunks), limit);
+
+  assert.deepEqual(exact, expected);
+  assert.ok(exact !== null && exact.buffer.byteLength <= limit);
+
+  let overflowCancelled = false;
+  const overBacking = new Uint8Array(4_096);
+
+  overBacking[0] = 1;
+
+  const overflow = await readStreamBytes(
+    streamFromChunks([...distinctChunks, overBacking.subarray(0, 1)], () => { overflowCancelled = true; }),
+    limit,
+  );
+
+  assert.equal(overflow, null);
+  assert.equal(overflowCancelled, true);
 });
 
 test("readBoundedText and readStreamText preserve split multi-byte UTF-8 and enforce exact byte limits", async () => {

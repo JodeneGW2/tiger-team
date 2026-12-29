@@ -311,3 +311,39 @@ test("a deleted event index prevents a late calendar mapping and external write"
   assert.equal(f.writes(), 0);
   assert.equal(f.database.prepare("SELECT count(*) AS count FROM event_calendar_sync WHERE event_id = ?").get(EVENT)?.count, 0);
 });
+
+test("stored calendar credentials preserve forgiving Base64 decoding and exact error statuses", async t => {
+  const f = fixture();
+
+  t.after(() => f.database.close());
+  await f.authorize();
+
+  const encoder = new TextEncoder();
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(`tiger-event-calendar-v1:${f.env.FORM_SECRET}`));
+  const aesKey = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt"]);
+  const ivBytes = new Uint8Array(12).fill(7);
+  const plaintext = encoder.encode(JSON.stringify({ accessToken: "synthetic-google-access-1", refreshToken: "synthetic-google-refresh" }));
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: ivBytes, additionalData: encoder.encode(MEMBER) }, aesKey, plaintext));
+  const encodedIv = btoa(String.fromCharCode(...ivBytes));
+  const encodedCiphertext = btoa(String.fromCharCode(...encrypted));
+  const padded = `${encodedIv}.${encodedCiphertext}`;
+  const unpadded = `${encodedIv}.${encodedCiphertext.replace(/=+$/u, "")}`;
+
+  assert.ok(encodedCiphertext.endsWith("="));
+  assert.notEqual(unpadded, padded);
+
+  f.database.prepare("UPDATE event_calendar_connections SET credentials = ? WHERE member_id = ?").run(padded, MEMBER);
+  assert.equal((await f.api("calendars")).status, 200);
+
+  f.database.prepare("UPDATE event_calendar_connections SET credentials = ? WHERE member_id = ?").run(unpadded, MEMBER);
+  assert.equal((await f.api("calendars")).status, 200);
+
+  f.database.prepare("UPDATE event_calendar_connections SET credentials = ? WHERE member_id = ?").run(` ${padded}`, MEMBER);
+  assert.equal((await f.api("calendars")).status, 200);
+
+  f.database.prepare("UPDATE event_calendar_connections SET credentials = ? WHERE member_id = ?").run("!!!!.AAAA", MEMBER);
+  assert.equal((await f.api("calendars")).status, 503);
+
+  f.database.prepare("UPDATE event_calendar_connections SET credentials = ? WHERE member_id = ?").run("missing-separator", MEMBER);
+  assert.equal((await f.api("calendars")).status, 409);
+});

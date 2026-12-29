@@ -121,9 +121,15 @@ function reply(data: CalendarReply): Response {
 function configured(env: EventCalendarEnv): boolean { return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET); }
 
 function unbase64(value: string): Uint8Array<ArrayBuffer> {
-  const decoded = Base64.decode(value);
+  const compact = value.replace(/[\t\n\f\r ]+/gu, "");
 
-  if (Result.isFailure(decoded)) throw new CalendarFailure("Connect Google Calendar again.", 409);
+  const padded = !compact.includes("=") && compact.length % 4 >= 2
+    ? compact.padEnd(compact.length + (4 - (compact.length % 4)), "=")
+    : compact;
+
+  const decoded = Base64.decode(padded);
+
+  if (Result.isFailure(decoded)) throw decoded.failure;
 
   return new Uint8Array(decoded.success);
 }
