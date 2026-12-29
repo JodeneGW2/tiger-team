@@ -6,7 +6,7 @@ import * as Result from "effect/Result";
 import * as Layer from "effect/Layer";
 import type { AttendanceDraft } from "./addon-wire.ts";
 import type { D1Database, D1PreparedStatement } from "@tiger/core/d1-types";
-import { buildAndRunD1Batch, D1Failed, runD1Batch, tryD1 } from "./d1.ts";
+import { buildAndRunD1Batch, D1Failed, d1Failure, runD1Batch, tryD1 } from "./d1.ts";
 import { lootRecordStatements, MANUAL_COPY_SQL, MANUAL_COPY_WHERE } from "./gear-store.ts";
 import { prepareSelectJobInsertStatement } from "./jobs-store.ts";
 import {
@@ -335,12 +335,8 @@ function clearAddonAttendanceStatement(db: D1Database, raidId: number, commit: s
     .bind(raidId, raidId, commit);
 }
 
-function batchRequired(operation: string): D1Failed {
-  return new D1Failed({
-    operation,
-    cause: new AddonSettlementStoreError({ code: "batch_required", reason: "D1 batch is required for the addon settlement" }),
-  });
-}
+const batchRequired = (operation: string): D1Failed =>
+  d1Failure(operation, new AddonSettlementStoreError({ code: "batch_required", reason: "D1 batch is required for the addon settlement" }));
 
 function isDropIdCollision(cause: unknown): boolean {
   return /UNIQUE constraint failed: qm_drops\.id/u.test(String(cause instanceof Error ? `${cause.message} ${String(cause.cause)}` : cause));

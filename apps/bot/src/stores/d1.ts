@@ -20,6 +20,17 @@ export const d1Failure = (operation: string, cause: unknown): D1Failed => new D1
 export const failD1 = (operation: string, cause: D1Failed["cause"]): Effect.Effect<never, D1Failed> =>
   Effect.fail(d1Failure(operation, cause));
 
+export const storeFail = <E>(
+  createCause: (input: { readonly operation: string; readonly reason: string }) => E,
+) => (operation: string, reason: string): Effect.Effect<never, D1Failed> =>
+  failD1(operation, createCause({ operation, reason }));
+
+export const batchRequiredError = <E>(
+  createCause: (input: { readonly operation: string; readonly reason: string }) => E,
+  reason: string,
+) => (operation: string): D1Failed =>
+  d1Failure(operation, createCause({ operation, reason }));
+
 export const tryD1Sync = <A>(operation: string, run: () => A): Effect.Effect<A, D1Failed> =>
   Effect.try({ try: run, catch: cause => d1Failure(operation, cause) });
 
@@ -30,17 +41,32 @@ export function likeLiteral(text: string): string {
   return text.replaceAll(/[\\%_]/gu, "\\$&");
 }
 
+export function requireD1Batch(
+  db: D1Database,
+  operation: string,
+  batchRequired: (operation: string) => D1Failed,
+): Effect.Effect<(statements: readonly D1PreparedStatement[]) => Promise<readonly D1Result[]>, D1Failed> {
+  const batch = db.batch?.bind(db);
+
+  return batch === undefined ? Effect.fail(batchRequired(operation)) : Effect.succeed(batch);
+}
+
 export function runD1Batch(
   db: D1Database,
   operation: string,
   batchRequired: (operation: string) => D1Failed,
   statements: readonly D1PreparedStatement[],
 ): Effect.Effect<readonly D1Result[], D1Failed> {
-  const batch = db.batch?.bind(db);
+  return Effect.flatMap(requireD1Batch(db, operation, batchRequired), batch => tryD1(operation, () => batch(statements)));
+}
 
-  if (batch === undefined) return Effect.fail(batchRequired(operation));
-
-  return tryD1(operation, () => batch(statements));
+export function runD1BatchWith(
+  db: D1Database,
+  operation: string,
+  batchRequired: (operation: string) => D1Failed,
+  build: () => readonly D1PreparedStatement[],
+): Effect.Effect<readonly D1Result[], D1Failed> {
+  return Effect.flatMap(requireD1Batch(db, operation, batchRequired), batch => tryD1(operation, () => batch(build())));
 }
 
 export function buildAndRunD1Batch(

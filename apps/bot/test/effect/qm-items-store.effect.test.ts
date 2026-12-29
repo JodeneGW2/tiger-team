@@ -1,4 +1,4 @@
-import { SyntheticFault, expectFailure } from "./store-fixture.ts";
+import { SyntheticFault, expectFailure, measureEffect } from "./store-fixture.ts";
 import { assert, layer } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -364,5 +364,38 @@ layer(TestStoresLayer, { buildPerTest: true })("QmItemsStore", suite => {
       assert.strictEqual(conflictErr.operation, "qm-items.reviewItems");
       assert.ok(conflictErr.cause instanceof Error);
       assert.strictEqual(conflictErr.cause.message, "Prized loot list changed while saving review");
+    }));
+
+  suite.effect("batches recordSeenItems and raidsWaitingFor queries with json_each instead of per-item loops", () =>
+    Effect.gen(function* () {
+      const { database, counted } = yield* TestDatabase;
+      const store = yield* QmItemsStore;
+
+      const batchSeen = Array.from({ length: 25 }, (_, index) => ({
+        itemId: 9001 + index,
+        itemName: index === 0 ? "crown" : `Batch Drop ${index}`,
+        quality: 4,
+        boss: "One",
+        at: AT + index,
+      }));
+
+      const seenRun = yield* measureEffect(counted, store.recordSeenItems(1, batchSeen, NOW));
+      assert.strictEqual(seenRun.value, 24);
+      assert.strictEqual(seenRun.counts.batches, 1);
+      assert.strictEqual(seenRun.counts.statements, 29, "2 batched json_each lookup SELECTs + 27 statements inside 1 batch (instead of 50 per-item SELECTs)");
+
+      database.prepare("INSERT INTO addon_devices (id, member_id, token_hash, install_name, created_at) VALUES ('dev-1', 'officer', 'hash-1', 'Main', ?)").run(NOW);
+      database.prepare("INSERT INTO raids (id, starts_at, ends_at, instance, size, status, season_id) VALUES (2, '2026-09-19T17:00:00Z', '2026-09-19T19:00:00Z', 'Synthetic 2', 10, 'done', 1)").run();
+      database.prepare("INSERT INTO addon_raid_settlements (raid_id, state, last_upload_at, updated_at) VALUES (1, 'collecting', ?, ?), (2, 'collecting', ?, ?)").run(NOW, NOW, NOW, NOW);
+      database.prepare("INSERT INTO addon_events (event_id, device_id, install_id, seq, kind, at, payload, valid, raid_id, received_at) VALUES ('ev-1', 'dev-1', 'inst-1', 1, 'award', ?, '{\"item_id\":9005}', 1, 2, ?), ('ev-2', 'dev-1', 'inst-1', 2, 'award', ?, '{\"item_id\":9010}', 1, 1, ?)").run(AT, NOW, AT, NOW);
+
+      const mappings = Array.from({ length: 15 }, (_, index) => ({
+        ref: { itemId: 9002 + index },
+        seasonId: 1,
+      }));
+
+      const mapped = yield* measureEffect(counted, store.mapItemSeasons(mappings));
+      assert.deepStrictEqual(mapped.value, { outcome: "ok", changed: 15, missing: 0, raidIds: [1, 2] });
+      assert.strictEqual(mapped.counts.statements, 16, "15 item lookups + 1 batched raidsWaitingFor SELECT instead of 30 statements");
     }));
 });

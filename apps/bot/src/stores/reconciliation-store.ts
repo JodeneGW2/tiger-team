@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { prepareBotEventStatement } from "./bot-log-store.ts";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, runD1BatchWith, tryD1, type D1Failed } from "./d1.ts";
 import { ROLE_OVERRIDES_SQL } from "./role-store.ts";
 
 export class ReconciliationStoreError extends Data.TaggedError("ReconciliationStoreError")<{
@@ -16,12 +16,7 @@ export class ReconciliationStoreError extends Data.TaggedError("ReconciliationSt
   }
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new ReconciliationStoreError({ operation, reason }),
-  }));
-}
+const batchRequired = batchRequiredError(input => new ReconciliationStoreError(input), "D1 batch is required for a nickname change");
 
 const MEMBERS_SQL = `SELECT m.id, m.display_name, m.rank, m.founding, m.duties, m.crew,
   c.class, c.role, c.spec, ${ROLE_OVERRIDES_SQL} AS role_overrides, c.first_name || ' ' || c.last_name AS name
@@ -108,27 +103,24 @@ export class ReconciliationStore extends Context.Service<ReconciliationStore, {
       deletePendingSpecReminder: memberId => Effect.asVoid(tryD1("reconciliation.deletePendingSpecReminder", () =>
         db.prepare("DELETE FROM member_spec_reminders WHERE member_id = ? AND outcome = 'pending'").bind(memberId).run())),
 
-      commitVerifiedNickname: input => {
-        if (db.batch === undefined) {
-          return failStore("reconciliation.commitVerifiedNickname", "D1 batch is required for a nickname change");
-        }
-
-        const batch = db.batch.bind(db);
-
-        return Effect.asVoid(tryD1("reconciliation.commitVerifiedNickname", () => {
+      commitVerifiedNickname: input => Effect.asVoid(runD1BatchWith(
+        db,
+        "reconciliation.commitVerifiedNickname",
+        batchRequired,
+        () => {
           const record = db.prepare(`INSERT INTO member_nickname_sets (member_id, nickname, outcome, attempted_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(member_id) DO UPDATE SET nickname = excluded.nickname, outcome = excluded.outcome, attempted_at = excluded.attempted_at`)
             .bind(input.memberId, input.target, input.outcome, input.now);
 
-          if (input.outcome === "refused") return batch([record, prepareBotEventStatement(db, input.logKey, input.line, input.now)]);
+          if (input.outcome === "refused") return [record, prepareBotEventStatement(db, input.logKey, input.line, input.now)];
 
-          return batch([
+          return [
             record,
             db.prepare("UPDATE members SET display_name = ? WHERE id = ? AND left_at IS NULL AND display_name = ?")
               .bind(input.target.normalize("NFKC"), input.memberId, input.previousDisplayName),
-          ]);
-        }));
-      },
+          ];
+        },
+      )),
 
       claimReconciliationLease: (slot, token, leaseUntil, started) => tryD1("reconciliation.claimReconciliationLease", async () => {
         const claimed = await db.prepare(`UPDATE member_reconciliation SET last_slot = ?, lease_token = ?, lease_until = ?

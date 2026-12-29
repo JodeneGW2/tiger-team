@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { storedStrings } from "./stored-strings.ts";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, requireD1Batch, storeFail, tryD1, type D1Failed } from "./d1.ts";
 import type { Actor } from "./jobs-store.ts";
 import { talentLine, TalentStore } from "./talent-store.ts";
 import { MAX_AWAY_LIST, RAIDER_RANKS, isRaidRank, characterVersion, isValidTimezone } from "./member-policy.ts";
@@ -33,12 +33,9 @@ export interface WriteObserver {
   readonly onBatchError?: (error: Error) => void;
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new MemberCommandStoreError({ operation, reason }),
-  }));
-}
+const failStore = storeFail(input => new MemberCommandStoreError(input));
+
+const batchRequired = batchRequiredError(input => new MemberCommandStoreError(input), "D1 batch support is required for member writes");
 
 function stmt(db: D1Database, query: string, values: readonly D1Value[] = []): D1PreparedStatement {
   return db.prepare(query).bind(...values);
@@ -572,23 +569,18 @@ function runBatch(
   operation: string,
   observer?: WriteObserver,
 ): Effect.Effect<readonly D1Result[], D1Failed> {
-  if (db.batch === undefined) {
-    return failStore(operation, "D1 batch support is required for member writes");
-  }
+  return Effect.flatMap(requireD1Batch(db, operation, batchRequired), execute =>
+    tryD1(operation, async () => {
+      observer?.onDispatch?.();
 
-  const execute = db.batch.bind(db);
+      try {
+        return await execute(statements);
+      } catch (error) {
+        if (error instanceof Error) observer?.onBatchError?.(error);
 
-  return tryD1(operation, async () => {
-    observer?.onDispatch?.();
-
-    try {
-      return await execute(statements);
-    } catch (error) {
-      if (error instanceof Error) observer?.onBatchError?.(error);
-
-      throw error;
-    }
-  });
+        throw error;
+      }
+    }));
 }
 
 function writeCharacter(

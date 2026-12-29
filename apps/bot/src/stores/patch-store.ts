@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, runD1BatchWith, tryD1, type D1Failed } from "./d1.ts";
 import type { PostOnceFence } from "./post-once-store.ts";
 
 export const patchbotLeaseFence = (token: string): PostOnceFence => ({
@@ -110,12 +110,7 @@ const MARK_ITEM_POSTED_SQL = "UPDATE patchbot_items SET result_ref = ?, state = 
 
 const RELEASE_POLL_LEASE_SQL = "UPDATE patchbot_state SET lease_token = NULL, lease_until = 0, last_poll_slot = CASE WHEN ? = 1 THEN ? ELSE last_poll_slot END WHERE id = 1 AND lease_token = ?";
 
-function batchRequired(operation: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new PatchStoreBatchRequired({ operation, reason: PATCH_BATCH_REQUIRED_MESSAGE }),
-  }));
-}
+const batchRequired = batchRequiredError(input => new PatchStoreBatchRequired(input), PATCH_BATCH_REQUIRED_MESSAGE);
 
 export class PatchStore extends Context.Service<PatchStore, {
   readonly saveWowhead: (items: readonly PatchStoreItemInput[], backfillLimit: number, now: string) => Effect.Effect<void, D1Failed>;
@@ -131,30 +126,28 @@ export class PatchStore extends Context.Service<PatchStore, {
 }>()("tiger/bot/PatchStore") {
   static layer(db: D1Database): Layer.Layer<PatchStore> {
     return Layer.succeed(PatchStore, PatchStore.of({
-      saveWowhead: (items, backfillLimit, now) => {
-        const batch = db.batch?.bind(db);
-
-        if (batch === undefined) return batchRequired("patch.saveWowhead");
-
-        return Effect.asVoid(tryD1("patch.saveWowhead", () => batch([
+      saveWowhead: (items, backfillLimit, now) => Effect.asVoid(runD1BatchWith(
+        db,
+        "patch.saveWowhead",
+        batchRequired,
+        () => [
           ...items.map(item => db.prepare(INSERT_WOWHEAD_ITEM_SQL)
             .bind(item.id, item.title, item.summary, item.content, item.url, item.published_at, item.published_at, now)),
           db.prepare(BACKFILL_WOWHEAD_ITEMS_SQL).bind(backfillLimit),
           db.prepare(MARK_WOWHEAD_SUCCESS_SQL).bind(now, now, now),
-        ])));
-      },
+        ],
+      )),
 
-      saveSource: (source, items, now) => {
-        const batch = db.batch?.bind(db);
-
-        if (batch === undefined) return batchRequired("patch.saveSource");
-
-        return Effect.asVoid(tryD1("patch.saveSource", () => batch([
+      saveSource: (source, items, now) => Effect.asVoid(runD1BatchWith(
+        db,
+        "patch.saveSource",
+        batchRequired,
+        () => [
           ...items.map(item => db.prepare(INSERT_SOURCE_ITEM_SQL)
             .bind(item.id, item.title, item.summary, item.content, item.url, item.published_at, item.published_at, now, source)),
           db.prepare(MARK_SOURCE_SUCCESS_SQL).bind(now, now, source),
-        ])));
-      },
+        ],
+      )),
 
       readLastSuccess: source => tryD1("patch.readLastSuccess", async () => {
         const row = source === "wowhead"

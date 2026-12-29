@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { RAID_BEFORE_SECONDS, RAID_OVERTIME_SECONDS } from "./addon-wire.ts";
 import type { D1Database, D1PreparedStatement } from "@tiger/core/d1-types";
-import { buildAndRunD1Batch, D1Failed, runD1Batch, tryD1, tryD1Sync } from "./d1.ts";
+import { buildAndRunD1Batch, D1Failed, d1Failure, runD1Batch, tryD1, tryD1Sync } from "./d1.ts";
 import { duplicateHolderStatements } from "./legendary-holders.ts";
 import { prepareLegendaryIngestStatements, type LegendaryIngestPlan } from "./legendary-reconciliation-store.ts";
 
@@ -300,12 +300,8 @@ export interface CommitAssignAmbiguousInput {
   readonly rewrites: readonly PayloadRewriteWrite[];
 }
 
-function batchRequired(operation: string): D1Failed {
-  return new D1Failed({
-    operation,
-    cause: new AddonSyncStoreError({ code: "batch_required", reason: "D1 batch is required for the addon sync" }),
-  });
-}
+const batchRequired = (operation: string): D1Failed =>
+  d1Failure(operation, new AddonSyncStoreError({ code: "batch_required", reason: "D1 batch is required for the addon sync" }));
 
 export class AddonSyncStore extends Context.Service<AddonSyncStore, {
   readonly incrementRateBucket: (bucketHash: string, expiresAt: string, limit: number) => Effect.Effect<boolean, D1Failed>;

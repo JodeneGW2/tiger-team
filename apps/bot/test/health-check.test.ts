@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { D1Database } from "@tiger/core/d1-types";
 import * as Effect from "effect/Effect";
 import { JobsStore } from "../src/stores/jobs-store.ts";
 import { processAddonSettlementJob } from "../src/addon-api.ts";
-import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
+import { countD1, openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { HEALTH_MESSAGES, runHealthCheck } from "../src/health-check.ts";
+import { HealthStore } from "../src/stores/health-store.ts";
 import { run } from "./run-effect.ts";
 
 test("each pipeline problem is one console.error with a fixed message, and a healthy pipeline logs nothing", async (t) => {
@@ -122,4 +124,36 @@ test("a delayed settlement is healthy until its scheduled wake and alerts if the
   assert.deepEqual(errors, []);
   await run({ DB: d1 }, runHealthCheck("2026-10-01T12:40:06.000Z"));
   assert.deepEqual(errors, [HEALTH_MESSAGES.stuckJob]);
+});
+
+test("runHealthCheck batches all 5 read queries into 1 D1 batch round-trip and binds draft since as a parameter", async t => {
+  const { database, d1 } = openMigratedDatabase();
+  t.after(() => database.close());
+  const preparedSql: string[] = [];
+
+  const rawBatch = d1.batch;
+
+  const instrumented: D1Database = {
+    prepare(query) {
+      preparedSql.push(query);
+
+      return d1.prepare(query);
+    },
+  };
+
+  if (rawBatch !== undefined) instrumented.batch = statements => rawBatch.call(d1, statements);
+
+  const observing = countD1(instrumented);
+
+  const now = "2026-10-01T12:00:00.000Z";
+  const measured = await observing.measure(() => run({ DB: observing }, runHealthCheck(now)));
+
+  assert.deepEqual(measured.counts, { statements: 5, batches: 1 }, "all 5 health check queries execute in 1 D1 batch");
+  assert.equal(preparedSql.some(sql => sql.includes("2026-09-30")), false, "timestamps are bound parameters, never SQL-interpolated");
+
+  const safeWithQuote = await run(d1, Effect.flatMap(HealthStore, store =>
+    store.readMissingDrafts("2026-10-01T11:45:00.000Z", "2026-09-30' OR 1=1 --"),
+  ));
+
+  assert.deepEqual(safeWithQuote, []);
 });

@@ -17,6 +17,7 @@ import { SETTABLE_RANKS } from "./stores/rank-policy.ts";
 import { dutyLabel, rankLabel } from "./labels.ts";
 import { applyMemberRoleOverrides, migrateMemberRoleOverrides } from "./member-role-overrides.ts";
 import { memberRoleConfig, MEMBER_ROLE_NAMES, type MemberRoleSettings } from "./member-roles.ts";
+import type { BulkDiscordMember } from "./member-sync.ts";
 import { desiredRankRoles, rankRoleMap, type RankRoleEnv, type RankRoleKey } from "./rank-role-sync.ts";
 import { BotLogStore } from "./stores/bot-log-store.ts";
 import { D1Failed } from "./stores/d1.ts";
@@ -292,6 +293,7 @@ export function runRoleReconciliation(
   now: string,
   transport: DiscordFetch,
   clock: () => number = Date.now,
+  bulkMembers?: ReadonlyMap<string, BulkDiscordMember>,
 ): Effect.Effect<boolean, D1Failed, ReconcileServices> {
   let config: ManagedRoles | null;
 
@@ -383,11 +385,17 @@ export function runRoleReconciliation(
 
         const skipped = yield* Effect.gen(function* () {
           const base = `/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/members/${encodeURIComponent(member.id)}`;
-          const response = yield* request(base);
+          const snapshot = bulkMembers?.get(member.id);
+          let live: ReturnType<typeof decodeGuildMember>;
 
-          if (!response.ok || response.redirected) return true;
+          if (snapshot?.roles !== undefined) {
+            live = { roles: snapshot.roles, nick: snapshot.nick, user: snapshot.user };
+          } else {
+            const response = yield* request(base);
 
-          const live = yield* decoded(decodeGuildMember)(response).pipe(discordFailed("role-reconciliation.decodeGuildMember"));
+            if (!response.ok || response.redirected) return true;
+            live = yield* decoded(decodeGuildMember)(response).pipe(discordFailed("role-reconciliation.decodeGuildMember"));
+          }
 
           const held = live.roles;
           const shown = live.nick?.trim() || live.user?.global_name || live.user?.username || null;

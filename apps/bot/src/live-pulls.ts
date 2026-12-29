@@ -12,7 +12,7 @@ import { BotHistoryStore } from "./stores/bot-history-store.ts";
 import { JobsStore, type JobClaimListener, type JobRecord } from "./stores/jobs-store.ts";
 import { LogReportStore } from "./stores/log-report-store.ts";
 import { PostOnceStore } from "./stores/post-once-store.ts";
-import { PullStore, type LiveWatchRow, type PullCandidate, type PullGroup, type PullGroupTimes, type PullRef, type PullRow, type PullScope } from "./stores/pull-store.ts";
+import { LIVE_WATCH_FRESH_MS, PullStore, type LiveWatchRow, type PullCandidate, type PullGroup, type PullGroupTimes, type PullRef, type PullRow, type PullScope } from "./stores/pull-store.ts";
 import { RaidSnapshotStore } from "./stores/raid-snapshot-store.ts";
 import { SettingsStore } from "./stores/settings-store.ts";
 import type { ReadOnlyTextTool } from "@tiger/core/text-model";
@@ -42,7 +42,9 @@ export const LIVE_PULL_SETTING = "live_pull_analysis";
 
 const LIVE_PULL_JOB_KIND = "live_pull_analysis";
 
-const LIVE_FRESH_MS = 10 * 60_000;
+const LIVE_FRESH_MS = LIVE_WATCH_FRESH_MS;
+
+const MEMBER_GROUP_CONCURRENCY = 8;
 
 const CLOCK_SKEW_MS = 60_000;
 
@@ -219,8 +221,8 @@ function refreshMemberGroups(env: LivePullEnv, now: string): Effect.Effect<void,
     const pulls = yield* PullStore;
     const events = yield* pulls.listActiveMemberEventIds(now, MEMBER_CHECKS);
 
-    for (const id of events) {
-      yield* Effect.gen(function* () {
+    yield* Effect.forEach(events, id =>
+      Effect.gen(function* () {
         const stub = objects.getByName(id);
         const event = yield* tryD1("live-pulls.readMemberEvent", () => stub.read());
 
@@ -231,8 +233,7 @@ function refreshMemberGroups(env: LivePullEnv, now: string): Effect.Effect<void,
         }
       }).pipe(Effect.catch(() => Effect.sync(() => {
         console.warn(JSON.stringify({ event: "live_pull_watch", outcome: "member_check_failed" }));
-      })));
-    }
+      }))), { concurrency: MEMBER_GROUP_CONCURRENCY, discard: true });
   });
 }
 

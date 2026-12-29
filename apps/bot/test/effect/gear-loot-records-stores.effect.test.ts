@@ -195,4 +195,32 @@ layer(TestStoresLayer, { buildPerTest: true })("GearStore and LootRecordsStore",
       if (!(lrError instanceof LootRecordsStoreError)) assert.fail("Expected LootRecordsStoreError instance.");
       assert.strictEqual(lrError.reason, "D1 batch is required for bench removal with recount");
     }));
+
+  suite.effect("batches addonRecords actor display name lookups into 1 D1 query", () =>
+    Effect.gen(function* () {
+      const { database, counted } = yield* TestDatabase;
+      const store = yield* LootRecordsStore;
+
+      for (let index = 1; index <= 10; index += 1) {
+        const actorId = `actor-${index}`;
+        database.prepare("INSERT INTO members (id, display_name, rank, duties, joined_at) VALUES (?, ?, 'officer', '[]', ?)").run(actorId, `Actor Display ${index}`, NOW);
+
+        if (index % 2 === 0) {
+          database.prepare("INSERT INTO characters (member_id, first_name, last_name, class, spec, role, is_main) VALUES (?, ?, 'Main', 'WARRIOR', 'Arms', 'melee', 1)").run(actorId, `Hero${index}`);
+        }
+
+        database.prepare(`INSERT INTO loot_incidents (kind, raid_id, item_name, from_member_id, to_member_id, summary, source, source_key, recorded_by, recorded_at, resolution, resolved_by, resolved_at)
+          VALUES ('wrong_delivery', 1, ?, 'm1', 'm2', 'note', 'officer', ?, ?, ?, 'done', ?, ?)`)
+          .run(`Item ${index}`, `k-batch-${index}`, actorId, NOW, index === 10 ? "officer" : actorId, NOW);
+      }
+
+      const measured = yield* measureEffect(counted, store.addonRecords(1));
+
+      assert.strictEqual(measured.counts.statements, 3, "1 incident SELECT + 1 batched actor name SELECT + 1 benchMarks SELECT");
+      assert.strictEqual(measured.counts.batches, 0);
+      assert.strictEqual(measured.value.incidents.length, 10);
+      assert.strictEqual(measured.value.incidents.find(item => item.item === "Item 2")?.recorded_by, "Hero2 Main");
+      assert.strictEqual(measured.value.incidents.find(item => item.item === "Item 1")?.recorded_by, "Actor Display 1");
+      assert.strictEqual(measured.value.incidents.find(item => item.item === "Item 10")?.resolved_by, "Officer");
+    }));
 });

@@ -146,6 +146,15 @@ const LIST_WATCHES_SQL = "SELECT scope, group_id, report_code FROM live_watch";
 
 const LIST_FRESH_WATCHES_SQL = "SELECT scope, group_id, report_code FROM live_watch WHERE julianday(evidence_at) >= julianday(?)";
 
+export const LIVE_WATCH_FRESH_MS = 10 * 60_000;
+
+export async function hasFreshLivePullWatches(db: D1Database, now: string): Promise<boolean> {
+  const cutoff = new Date(Date.parse(now) - LIVE_WATCH_FRESH_MS).toISOString();
+  const row = await db.prepare(`${LIST_FRESH_WATCHES_SQL} LIMIT 1`).bind(cutoff).first<LiveWatchRow>();
+
+  return row !== null;
+}
+
 const UPDATE_WATCH_EVIDENCE_SQL = "UPDATE live_watch SET evidence_at = ? WHERE scope = ? AND group_id = ?";
 
 const READ_RAID_CREW_TITLE_SQL = "SELECT CASE WHEN title <> '' THEN title ELSE instance END AS title FROM raids WHERE id = ?";

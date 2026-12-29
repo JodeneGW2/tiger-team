@@ -710,12 +710,16 @@ export class LootRecordsStore extends Context.Service<LootRecordsStore, {
 
         const incidents = rows.results.map(toIncident);
         const names = new Map<string, string>();
+        const actorIds = [...new Set(incidents.flatMap(incident => [incident.recordedBy, incident.resolvedBy]).filter(id => id !== null))];
 
-        for (const id of new Set(incidents.flatMap(incident => [incident.recordedBy, incident.resolvedBy]).filter(id => id !== null))) {
-          const row = yield* tryD1("loot-records.addonRecords.name", () =>
-            db.prepare(`SELECT ${NAME_SQL("?")} AS name`).bind(id, id).first<{ readonly name: string | null }>());
+        for (let offset = 0; offset < actorIds.length; offset += 500) {
+          const chunk = actorIds.slice(offset, offset + 500);
 
-          names.set(id, row?.name ?? id);
+          const resolved = yield* tryD1("loot-records.addonRecords.name", () =>
+            db.prepare(`SELECT ids.value AS id, ${NAME_SQL("ids.value")} AS name FROM json_each(?) AS ids`)
+              .bind(JSON.stringify(chunk)).all<{ readonly id: string; readonly name: string | null }>());
+
+          for (const row of resolved.results) names.set(row.id, row.name ?? row.id);
         }
 
         const bench = raidId === null ? [] : yield* benchMarks(raidId);

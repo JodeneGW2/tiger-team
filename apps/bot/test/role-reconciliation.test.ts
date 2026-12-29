@@ -8,6 +8,7 @@ import { JobsStore } from "../src/stores/jobs-store.ts";
 import { SETTABLE_RANKS } from "../src/stores/rank-policy.ts";
 import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { roleSummary, managedRoles, desiredManagedRoles, managedRoleDiff, runRoleReconciliation, type ReconcileMember } from "../src/role-reconciliation.ts";
+import { fetchServerMemberSnapshot } from "../src/member-sync.ts";
 import { syncRankRoles } from "../src/rank-role-sync.ts";
 import { assignCrew } from "../src/crew.ts";
 import { PROD_VARS } from "../prod-vars.ts";
@@ -384,4 +385,83 @@ test("the role summary keeps its final count when Discord adds the retry marker"
     assert.ok(content.endsWith(`\n+${rows.length - shown.length} more`));
     assert.ok(withHiddenMarker({ content }, "role-reconciled:123").content?.startsWith(content));
   }
+});
+
+test("bulk member snapshot reconciles 50 members with 0 per-member GET requests while repairing drift and falling back when missing", async t => {
+  const { database, d1 } = openMigratedDatabase();
+  t.after(() => database.close());
+
+  const sent: string[] = [];
+  const env = { ...PROD_VARS, ...MEMBER_ROLE_SETTINGS, DB: d1, DISCORD_BOT_TOKEN: "test-token", DISCORD_CREW_ROLE_IDS: undefined, JOBS: { async send(job: { readonly id: string }) { sent.push(job.id); } } };
+  const config = managedRoles(env);
+  assert.ok(config);
+
+  const raiderRole = config.ranks.get("raider");
+  const warriorRole = CLASS_IDS.warrior;
+  const tankRole = RAID_IDS.tank;
+  const mageRole = CLASS_IDS.mage;
+  assert.ok(raiderRole && warriorRole && tankRole && mageRole);
+
+  const memberRoles = new Map<string, Set<string>>();
+  const bulkPage: Array<{ readonly user: { readonly id: string; readonly username: string }; readonly roles: readonly string[] }> = [];
+
+  for (let index = 0; index < 50; index += 1) {
+    const id = String(500000000000000001n + BigInt(index));
+    const drifted = index === 10 || index === 25;
+    const held = drifted ? new Set([raiderRole, mageRole, UNMANAGED]) : new Set([raiderRole, warriorRole, tankRole, UNMANAGED]);
+
+    database.prepare("INSERT INTO members (id, display_name, rank, founding, duties, joined_at) VALUES (?, ?, 'raider', 0, '[]', ?)").run(id, `Raider ${index}`, NOW);
+    database.prepare("INSERT INTO characters (member_id, first_name, last_name, class, spec, role, is_main) VALUES (?, ?, 'Main', 'Warrior', 'protection', 'tank', 1)").run(id, `Raider${index}`);
+    memberRoles.set(id, held);
+    bulkPage.push({ user: { id, username: `Raider ${index}` }, roles: [...held] });
+  }
+
+  const missingId = "500000000000000099";
+  database.prepare("INSERT INTO members (id, display_name, rank, founding, duties, joined_at) VALUES (?, 'Fallback Member', 'raider', 0, '[]', ?)").run(missingId, NOW);
+  database.prepare("INSERT INTO characters (member_id, first_name, last_name, class, spec, role, is_main) VALUES (?, 'Fallback', 'Main', 'Warrior', 'protection', 'tank', 1)").run(missingId);
+  memberRoles.set(missingId, new Set([raiderRole, UNMANAGED]));
+
+  const calls: Array<{ readonly method: string; readonly path: string }> = [];
+
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    calls.push({ method, path: `${url.pathname}${url.search}` });
+
+    if (method === "GET" && url.pathname.endsWith("/members")) {
+      return Response.json(bulkPage);
+    }
+
+    const parts = url.pathname.split("/");
+    const memberIndex = parts.indexOf("members");
+    const memberId = memberIndex >= 0 ? (parts[memberIndex + 1] ?? "") : "";
+    const held = memberRoles.get(memberId);
+
+    if (method === "GET" && held !== undefined) {
+      return Response.json({ roles: [...held] });
+    }
+
+    const roleId = parts.at(-1) ?? "";
+
+    if (method === "PUT" && held !== undefined) held.add(roleId);
+
+    if (method === "DELETE" && held !== undefined) held.delete(roleId);
+
+    return new Response(null, { status: 204 });
+  };
+
+  const limited = withDiscordGlobalLimit(transport, createDiscordGlobalLimit());
+  const snapshot = await run(env.DB, fetchServerMemberSnapshot(env, limited));
+  assert.ok(snapshot !== null);
+  assert.equal(snapshot.size, 50);
+
+  calls.length = 0;
+  await run(env.DB, runRoleReconciliation(env, NOW, limited, () => Date.parse(NOW), snapshot));
+
+  const perMemberGets = calls.filter(call => call.method === "GET" && /\/members\/\d+$/u.test(call.path));
+  assert.deepEqual(perMemberGets.map(call => call.path.split("/").at(-1)), [missingId], "0 per-member GETs for the 50 bulk-snapshot members, 1 fallback GET for the missing member");
+  assert.deepEqual(memberRoles.get("500000000000000011"), new Set([raiderRole, warriorRole, tankRole, UNMANAGED]));
+  assert.deepEqual(memberRoles.get("500000000000000026"), new Set([raiderRole, warriorRole, tankRole, UNMANAGED]));
+  assert.deepEqual(memberRoles.get(missingId), new Set([raiderRole, warriorRole, tankRole, UNMANAGED]));
+  assert.equal(sent.length, 1);
 });

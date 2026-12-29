@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, requireD1Batch, tryD1, type D1Failed } from "./d1.ts";
 import {
   GUILD_NAME,
   GUILD_ROSTER_MAX_AGE_SECONDS,
@@ -28,12 +28,7 @@ export class RosterNameStoreError extends Data.TaggedError("RosterNameStoreError
   }
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new RosterNameStoreError({ operation, reason }),
-  }));
-}
+const batchRequired = batchRequiredError(input => new RosterNameStoreError(input), "D1 batch is required for reported characters");
 
 export interface SeenCharacter {
   readonly name: string;
@@ -350,14 +345,9 @@ export class RosterNameStore extends Context.Service<RosterNameStore, {
       return RosterNameStore.of({
         readGameNames: now => tryD1("roster-name.readGameNames", () => queryGameNames(db, now)),
 
-        reconcileRosterNames: now => {
-          if (db.batch === undefined) {
-            return failStore("roster-name.reconcileRosterNames", "D1 batch is required for reported characters");
-          }
-
-          const executeBatch = db.batch.bind(db);
-
-          return tryD1("roster-name.reconcileRosterNames", async () => {
+        reconcileRosterNames: now => Effect.flatMap(
+          requireD1Batch(db, "roster-name.reconcileRosterNames", batchRequired),
+          executeBatch => tryD1("roster-name.reconcileRosterNames", async () => {
             const game = await queryGameNames(db, now);
 
             if (game === null) return null;
@@ -377,13 +367,11 @@ export class RosterNameStore extends Context.Service<RosterNameStore, {
             for (let start = 0; start < groups.length; start += RENAMES_PER_BATCH) await executeBatch(groups.slice(start, start + RENAMES_PER_BATCH).flat());
 
             return game.eventId;
-          });
-        },
+          }),
+        ),
 
         observeMemberRosterNames: (key, characters, now) => Effect.gen(function* () {
-            if (db.batch === undefined) {
-              return yield* failStore("roster-name.observeMemberRosterNames", "D1 batch is required for reported characters");
-            }
+            yield* requireD1Batch(db, "roster-name.observeMemberRosterNames", batchRequired);
 
             const rows = new Map<string, { name: string; className: string | null }>();
 

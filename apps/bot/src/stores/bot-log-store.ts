@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, runD1BatchWith, tryD1, type D1Failed } from "./d1.ts";
 import { prepareValuesJobInsertStatement } from "./jobs-store.ts";
 
 export interface FallbackHourRow {
@@ -53,12 +53,8 @@ export function prepareBotEventStatement(
   return db.prepare("INSERT OR IGNORE INTO bot_log_events (key, line, created_at) VALUES (?, ?, ?)").bind(key, botEventText(line), now);
 }
 
-function batchRequired(operation: string, reason: string): D1Failed {
-  return new D1Failed({
-    operation,
-    cause: new BotLogBatchRequired({ operation, reason }),
-  });
-}
+const batchRequired = (reason: string) =>
+  batchRequiredError(input => new BotLogBatchRequired(input), reason);
 
 export class BotLogStore extends Context.Service<BotLogStore, {
   readonly insertEvent: (key: string, line: string, now: string) => Effect.Effect<void, D1Failed>;
@@ -84,18 +80,15 @@ export class BotLogStore extends Context.Service<BotLogStore, {
         (await db.prepare("SELECT hour, reason, calls FROM ai_fallback_hours WHERE hour < ? ORDER BY hour, calls DESC, reason")
           .bind(beforeHour).all<FallbackHourRow>()).results),
 
-      commitFallbackHour: (hour, key, line, now) => {
-        if (db.batch === undefined) {
-          return Effect.fail(batchRequired("bot-log.commitFallbackHour", "D1 batch is required for fallback logs"));
-        }
-
-        const batch = db.batch.bind(db);
-
-        return Effect.asVoid(tryD1("bot-log.commitFallbackHour", () => batch([
+      commitFallbackHour: (hour, key, line, now) => Effect.asVoid(runD1BatchWith(
+        db,
+        "bot-log.commitFallbackHour",
+        batchRequired("D1 batch is required for fallback logs"),
+        () => [
           ...line === null ? [] : [prepareBotEventStatement(db, key, line, now)],
           db.prepare("DELETE FROM ai_fallback_hours WHERE hour = ?").bind(hour),
-        ])));
-      },
+        ],
+      )),
 
       listPendingAwayLogs: limit => tryD1("bot-log.listPendingAwayLogs", async () =>
         (await db.prepare(`SELECT i.action_id, i.member_id, i.from_date, i.to_date, i.reason_class, m.display_name
@@ -104,18 +97,15 @@ export class BotLogStore extends Context.Service<BotLogStore, {
     ORDER BY i.created_at, i.action_id
     LIMIT ?`).bind(limit).all<PendingAwayLogRow>()).results),
 
-      commitAwayLog: (actionId, key, line, now) => {
-        if (db.batch === undefined) {
-          return Effect.fail(batchRequired("bot-log.commitAwayLog", "D1 batch is required for away log recovery"));
-        }
-
-        const batch = db.batch.bind(db);
-
-        return Effect.asVoid(tryD1("bot-log.commitAwayLog", () => batch([
+      commitAwayLog: (actionId, key, line, now) => Effect.asVoid(runD1BatchWith(
+        db,
+        "bot-log.commitAwayLog",
+        batchRequired("D1 batch is required for away log recovery"),
+        () => [
           prepareBotEventStatement(db, key, line, now),
           db.prepare("DELETE FROM away_log_intents WHERE action_id = ?").bind(actionId),
-        ])));
-      },
+        ],
+      )),
 
       pruneDelivered: cutoff => Effect.asVoid(tryD1("bot-log.pruneDelivered", () =>
         db.prepare(`DELETE FROM bot_log_events WHERE created_at < ? AND batch IS NOT NULL
@@ -132,23 +122,18 @@ export class BotLogStore extends Context.Service<BotLogStore, {
         (await db.prepare(`SELECT batch, line FROM bot_log_events AS e WHERE batch IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM jobs WHERE job_key = e.batch) ORDER BY batch, created_at, rowid`).all<OpenBotLogRow>()).results),
 
-      enqueueBatchJobs: (jobs, now) => {
-        if (db.batch === undefined) {
-          return Effect.fail(batchRequired("bot-log.enqueueBatchJobs", "D1 batch is required for the bot log"));
-        }
-
-        const batch = db.batch.bind(db);
-
-        return Effect.asVoid(tryD1("bot-log.enqueueBatchJobs", () => batch(
-          jobs.map(({ id, payload }) => prepareValuesJobInsertStatement(db, {
-            id,
-            jobKey: id,
-            kind: "raid_command_post",
-            payload,
-            now,
-          })),
-        )));
-      },
+      enqueueBatchJobs: (jobs, now) => Effect.asVoid(runD1BatchWith(
+        db,
+        "bot-log.enqueueBatchJobs",
+        batchRequired("D1 batch is required for the bot log"),
+        () => jobs.map(({ id, payload }) => prepareValuesJobInsertStatement(db, {
+          id,
+          jobKey: id,
+          kind: "raid_command_post",
+          payload,
+          now,
+        })),
+      )),
     }));
   }
 }

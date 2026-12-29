@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DatabaseSync } from "node:sqlite";
+import type { D1Database } from "@tiger/core/d1-types";
 import * as Effect from "effect/Effect";
 import { PublicStore } from "../src/stores/public-store.ts";
 import { GuildSyncStore } from "../src/stores/guild-sync-store.ts";
 import { setRank } from "../src/domain/members.ts";
-import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
+import { countD1, openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { decodeEventInput, roleOptions, type EventChange, type GuildEvent } from "../src/events-domain.ts";
 import type { EventNamespace } from "../src/events-object.ts";
 import { syncRaidRecord } from "../src/events-raid-record.ts";
@@ -658,4 +659,79 @@ test("a confirmed departure removes current boss duties and queues refresh even 
   const report = await run(env.DB, raidCheckReport(STAYER, String(raidId), at));
   assert.match(report, /Boss One: 0\/1 read/u);
   assert.doesNotMatch(report, /Member 1/u);
+});
+
+test("display name updates for multiple active members run in a single D1 batch", async t => {
+  const { database, d1, env } = setup();
+  t.after(() => database.close());
+
+  const page: Array<{ readonly user: { readonly id: string; readonly username: string }; readonly nick: string; readonly roles: readonly string[] }> = [
+    { user: { id: "300000000000000001", username: "m1" }, nick: "Member 1", roles: [] },
+    { user: { id: "300000000000000002", username: "m2" }, nick: "Member 2", roles: [] },
+    { user: { id: "300000000000000003", username: "m3" }, nick: "Member 3", roles: [] },
+  ];
+
+  for (let index = 0; index < 12; index += 1) {
+    const id = String(300000000000000100n + BigInt(index));
+    database.prepare("INSERT INTO members (id, display_name, rank, duties, joined_at) VALUES (?, ?, 'raider', '[]', '2026-08-01T00:00:00.000Z')").run(id, `Old Name ${index}`);
+    page.push({ user: { id, username: `user${index}` }, nick: `Renamed ${index}`, roles: ["800000000000000001"] });
+  }
+
+  let directDisplayNameRuns = 0;
+  const rawBatch = d1.batch;
+  const rawMap = new WeakMap<ReturnType<typeof d1.prepare>, ReturnType<typeof d1.prepare>>();
+
+  const instrumented: D1Database = {
+    prepare(query) {
+      const stmt = d1.prepare(query);
+
+      if (!query.startsWith("UPDATE members SET display_name = ?")) return stmt;
+
+      const wrap = (inner: typeof stmt): typeof stmt => {
+        const wrapped: typeof stmt = {
+          bind: (...values) => wrap(inner.bind(...values)),
+          run: () => {
+            directDisplayNameRuns += 1;
+
+            return inner.run();
+          },
+          first: <T extends object>() => inner.first<T>(),
+          all: <T extends object>() => inner.all<T>(),
+        };
+
+        rawMap.set(wrapped, inner);
+
+        return wrapped;
+      };
+
+      return wrap(stmt);
+    },
+  };
+
+  if (rawBatch !== undefined) instrumented.batch = statements => rawBatch.call(d1, statements.map(item => rawMap.get(item) ?? item));
+
+  const counted = countD1(instrumented);
+  let rosterChanges = 0;
+  let capturedSize = 0;
+  const fetchPage: typeof fetch = async () => Response.json(page);
+
+  const measured = await counted.measure(() =>
+    run(counted, runMemberSync(
+      env,
+      "2026-09-23T20:10:00.000Z",
+      withDiscordGlobalLimit(fetchPage, createDiscordGlobalLimit()),
+      () => { rosterChanges += 1; },
+      snapshot => { capturedSize = snapshot.size; },
+    )),
+  );
+
+  assert.equal(rosterChanges, 1);
+  assert.equal(capturedSize, 15);
+  assert.equal(directDisplayNameRuns, 0, "all 12 display_name updates run through db.batch, 0 standalone UPDATE runs");
+  assert.equal(measured.counts.batches, 3, "syncSeenMembers + batched updateDisplayNames + closeDepartedReminders");
+
+  for (let index = 0; index < 12; index += 1) {
+    const id = String(300000000000000100n + BigInt(index));
+    assert.equal(database.prepare("SELECT display_name FROM members WHERE id = ?").get(id)?.["display_name"], `Renamed ${index}`);
+  }
 });

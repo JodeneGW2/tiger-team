@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, D1Failed, runD1BatchWith, tryD1 } from "./d1.ts";
 
 export type BountyRole = "recruit" | "tank" | "healer";
 
@@ -173,22 +173,13 @@ const DEPARTED_RUNS_SQL = `
     JOIN members m ON m.id = r.member_id
     WHERE u.state = 'open' AND r.ended_at IS NULL AND m.left_at IS NOT NULL`;
 
-function runBatch(
+const batchRequired = batchRequiredError(input => new BountyStoreError(input), "D1 batch is required for the Bounty Board");
+
+const runBatch = (
   db: D1Database,
   operation: string,
   build: () => readonly D1PreparedStatement[],
-): Effect.Effect<readonly D1Result[], D1Failed> {
-  if (db.batch === undefined) {
-    return Effect.fail(new D1Failed({
-      operation,
-      cause: new BountyStoreError({ operation, reason: "D1 batch is required for the Bounty Board" }),
-    }));
-  }
-
-  const batch = db.batch.bind(db);
-
-  return tryD1(operation, () => batch(build()));
-}
+): Effect.Effect<readonly D1Result[], D1Failed> => runD1BatchWith(db, operation, batchRequired, build);
 
 export class BountyStore extends Context.Service<BountyStore, {
   readonly listAudience: (since: string) => Effect.Effect<readonly BountyAudienceRow[], D1Failed>;

@@ -7,7 +7,7 @@ import { parseSkill, SKILLS } from "../src/agent-skills.ts";
 import { POST_LIMIT, splitPost } from "../src/discord-format.ts";
 import { createDiscordGlobalLimit, withDiscordGlobalLimit } from "@tiger/core/discord";
 import { warcraftLogsOfficerTools } from "../src/agent-warcraftlogs.ts";
-import { LIVE_PULL_SETTING, LIVE_PULL_TIMEOUT_MS, cleanAnalysis, headerOf, liveNightSystem, livePullSystem, livePullsEnabled, postText, setLivePulls, threadNameOf } from "../src/live-pulls.ts";
+import { LIVE_PULL_SETTING, LIVE_PULL_TIMEOUT_MS, cleanAnalysis, headerOf, liveNightSystem, livePullSystem, livePullsEnabled, postText, runLivePullWatcher, setLivePulls, threadNameOf } from "../src/live-pulls.ts";
 import { effectTools } from "./bound-tools.ts";
 import { run, runPure } from "./run-effect.ts";
 import { LIVE_NIGHT_TOOL_NAMES, LIVE_PULL_TOOL_NAMES } from "../src/capabilities/live-pull.ts";
@@ -926,4 +926,39 @@ test("setLivePulls and live_pull_analysis report actual setting transitions, pre
   assert.deepEqual(await callSetting(OFFICER_ID, { enabled: true }, t4), { enabled: true, changed: true });
   assert.deepEqual(await callSetting(OFFICER_ID, { enabled: true }, t5), { enabled: true, changed: false });
   assert.match(String((await callSetting(MEMBER_ID, { enabled: false }, t6))["error"]), /Only current officers/u);
+});
+
+test("refreshMemberGroups bounds concurrent EventObject DO reads to 8", async () => {
+  const s = stack();
+
+  for (let index = 0; index < 20; index += 1) {
+    const eventId = `mem-ev-${String(index).padStart(2, "0")}`;
+    s.f.database.prepare("INSERT INTO event_index (id, channel_id, starts_at, ends_at, status, created_at, indexed_version) VALUES (?, '300000000000000001', '2026-12-14T02:00:00.000Z', '2026-12-14T04:00:00.000Z', 'published', ?, 1)").run(eventId, LIVE_NOW);
+  }
+
+  let active = 0;
+  let peak = 0;
+  let reads = 0;
+
+  const objects = {
+    getByName(id: string) {
+      return {
+        async read() {
+          reads += 1;
+          active += 1;
+          peak = Math.max(peak, active);
+          await new Promise<void>(resolve => setTimeout(resolve, 10));
+          active -= 1;
+
+          return { kind: "raid" as const, unofficial: true, status: "published" as const, title: `Title ${id}` };
+        },
+      };
+    },
+  };
+
+  await run(s.f.db, runLivePullWatcher({ ...s.env, EVENT_OBJECT: objects }, LIVE_NOW, withDiscordGlobalLimit(s.transport, createDiscordGlobalLimit())));
+
+  assert.equal(reads, 20);
+  assert.ok(peak > 1 && peak <= 8, `expected bounded concurrency in (1, 8], observed peak=${peak}`);
+  assert.equal(s.f.database.prepare("SELECT COUNT(*) AS n FROM member_live_groups WHERE active = 1").get()?.["n"], 20);
 });

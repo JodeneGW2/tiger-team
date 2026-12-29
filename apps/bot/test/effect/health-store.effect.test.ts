@@ -1,4 +1,4 @@
-import { SyntheticFault, TestDatabase, TestStoresLayer, expectD1Failure } from "./store-fixture.ts";
+import { SyntheticFault, TestDatabase, TestStoresLayer, expectD1Failure, measureEffect } from "./store-fixture.ts";
 import { assert, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HealthStore } from "../../src/stores/health-store.ts";
@@ -53,6 +53,38 @@ layer(TestStoresLayer, { buildPerTest: true })("HealthStore", suite => {
         failedJobs: 2,
         stuckJobs: 1,
       });
+
+      const { counted } = yield* TestDatabase;
+
+      const snapshotRun = yield* measureEffect(counted, store.readHealthCheckSnapshot({
+        cardBefore: "2026-12-13T15:20:00.000Z",
+        draftBefore: "2026-12-13T15:15:00.000Z",
+        draftSince: "2026-12-12T15:30:00.000Z",
+        failedSince: "2026-12-13T15:25:00.000Z",
+        stuckBefore: "2026-12-13T15:00:00.000Z",
+        missedSince: "2026-12-06T15:30:00.000Z",
+      }));
+
+      assert.deepStrictEqual(snapshotRun.counts, { statements: 5, batches: 1 });
+      assert.deepStrictEqual(snapshotRun.value, {
+        missingCards: cards,
+        missingDrafts: drafts,
+        failedJobs: failed,
+        stuckJobs: stuck,
+        missedFailedJobs: missed,
+      });
+
+      const digestSummaryRun = yield* measureEffect(counted, store.readDigestSummary(NOW));
+      assert.deepStrictEqual(digestSummaryRun.counts, { statements: 2, batches: 1 });
+      assert.deepStrictEqual(digestSummaryRun.value, summary);
+
+      const raidCountsRun = yield* measureEffect(counted, store.readNextRaidCounts(1, "2026-12-13"));
+      assert.deepStrictEqual(raidCountsRun.counts, { statements: 1, batches: 0 });
+      assert.deepStrictEqual(raidCountsRun.value, raidCounts);
+
+      const digestCountsRun = yield* measureEffect(counted, store.readDigestCounts("2026-12-12T15:30:00.000Z", "2026-12-13T15:15:00.000Z"));
+      assert.deepStrictEqual(digestCountsRun.counts, { statements: 1, batches: 0 });
+      assert.deepStrictEqual(digestCountsRun.value, digestCounts);
     }));
 
   suite.effect("maps sync prepare failures to D1Failed", () =>

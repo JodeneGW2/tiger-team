@@ -945,3 +945,27 @@ test("scheduled maintenance handlers survive circular error causes and classify 
   assert.ok(events.some(entry => entry.name === "maintenance_failed" && entry.attributes["operation"] === "founding_ranks" && entry.attributes["code"] === "unknown"));
   assert.ok(events.some(entry => entry.name === "maintenance_failed" && entry.attributes["operation"] === "bot_log" && entry.attributes["code"] === "unknown"));
 });
+
+test("an idle extra-minute tick skips botOperationLayer construction while an active live watch opens the runtime", async t => {
+  const at = tickFixture(t);
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "info", () => {});
+  const { counts, env: scheduled } = countedEnv(at);
+  const env = { ...scheduled, ...liveWatchSettings() };
+  routeDiscordToFake({ PUBLIC_SITE_ORIGIN: env.PUBLIC_SITE_ORIGIN, DISCORD_FAKE: { fetch: at.transport } });
+
+  const tracker = trackAllStores(t);
+  const extraMinute = Date.parse("2026-10-03T22:01:00.000Z");
+
+  await worker.scheduled({ scheduledTime: extraMinute }, env);
+
+  assert.equal(counts.liveWatch, 1, "one lightweight live_watch query ran");
+  assert.equal(tracker.totalCalls(), 0, "zero store layers were built when no watch was active");
+  tracker.assertOpens(0, "zero runtimes opened on idle extra minute");
+
+  at.database.prepare("INSERT INTO live_watch (scope, group_id, report_code, evidence_at) VALUES ('raid', '1', 'AbCdEfGh12345678', '2026-10-03T22:00:00.000Z')").run();
+  await worker.scheduled({ scheduledTime: extraMinute + 60_000 }, env);
+
+  assert.ok(tracker.totalCalls() > 0, "active live watch constructs the operation layer");
+  tracker.assertOpens(1, "active live watch opens and disposes one runtime");
+});

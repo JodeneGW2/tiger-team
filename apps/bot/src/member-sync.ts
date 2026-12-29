@@ -6,13 +6,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { recoverEffectWith, reportDefect } from "./background-failures.ts";
 import { logBotEvent, plainName } from "./bot-log.ts";
+import { Snowflake } from "./capabilities/discord-id.ts";
 import type { EventNamespace } from "./events-object.ts";
 import { syncRaidRecord } from "./events-raid-record.ts";
 import { rankLabel } from "./labels.ts";
 import { BotLogStore } from "./stores/bot-log-store.ts";
 import { D1Failed } from "./stores/d1.ts";
 import { EventRaidStore } from "./stores/event-raid-store.ts";
-import { GuildSyncStore, GuildSyncStoreError, snapshotSlot } from "./stores/guild-sync-store.ts";
+import { GuildSyncStore, GuildSyncStoreError, snapshotSlot, type DisplayNameUpdate } from "./stores/guild-sync-store.ts";
 import { JobsStore } from "./stores/jobs-store.ts";
 
 export interface SyncEnv {
@@ -21,6 +22,32 @@ export interface SyncEnv {
   readonly DISCORD_GUILD_ID: string;
   readonly DISCORD_OFFICERS_CHANNEL_ID?: string;
   readonly EVENT_OBJECT?: EventNamespace;
+}
+
+export interface BulkDiscordMemberUser {
+  readonly username?: string | null;
+  readonly global_name?: string | null;
+}
+
+export interface BulkDiscordMember {
+  readonly id: string;
+  readonly shownName: string;
+  readonly roles?: readonly string[];
+  readonly nick?: string | null;
+  readonly user?: BulkDiscordMemberUser;
+}
+
+interface MutableBulkDiscordMemberUser {
+  username?: string | null;
+  global_name?: string | null;
+}
+
+interface MutableBulkDiscordMember {
+  id: string;
+  shownName: string;
+  roles?: readonly string[];
+  nick?: string | null;
+  user: BulkDiscordMemberUser;
 }
 
 export type GuildSyncServices = GuildSyncStore | BotLogStore | JobsStore | EventRaidStore;
@@ -48,11 +75,15 @@ const decodeMemberPageOption = Schema.decodeUnknownOption(Schema.Array(Schema.St
     global_name: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   nick: Schema.optional(Schema.NullOr(Schema.String)),
+  roles: Schema.optional(Schema.Array(Snowflake)),
 })));
 
-function fetchServerMemberIds(env: SyncEnv, transport: DiscordFetch): Effect.Effect<ReadonlyMap<string, string> | null, D1Failed> {
+export function fetchServerMemberSnapshot(
+  env: SyncEnv,
+  transport: DiscordFetch,
+): Effect.Effect<ReadonlyMap<string, BulkDiscordMember> | null, D1Failed> {
   return Effect.gen(function* () {
-    const ids = new Map<string, string>();
+    const members = new Map<string, BulkDiscordMember>();
     let after = "0";
     let afterBig = 0n;
 
@@ -72,16 +103,29 @@ function fetchServerMemberIds(env: SyncEnv, transport: DiscordFetch): Effect.Eff
       for (const entry of page.value) {
         const entryId = BigInt(entry.user.id);
 
-        if (entryId <= afterBig || entryId > MAX_UINT64 || ids.has(entry.user.id)) return null;
+        if (entryId <= afterBig || entryId > MAX_UINT64 || members.has(entry.user.id)) return null;
 
         added += 1;
-        ids.set(entry.user.id, entry.nick?.trim() || entry.user.global_name || entry.user.username || entry.user.id);
+        const shownName = entry.nick?.trim() || entry.user.global_name || entry.user.username || entry.user.id;
+        const user: MutableBulkDiscordMemberUser = {};
+
+        if (entry.user.username !== undefined) user.username = entry.user.username;
+
+        if (entry.user.global_name !== undefined) user.global_name = entry.user.global_name;
+
+        const memberSnapshot: MutableBulkDiscordMember = { id: entry.user.id, shownName, user };
+
+        if (entry.roles !== undefined) memberSnapshot.roles = entry.roles;
+
+        if (entry.nick !== undefined) memberSnapshot.nick = entry.nick;
+
+        members.set(entry.user.id, memberSnapshot);
       }
 
       const last = page.value.at(-1)?.user.id;
 
       if (page.value.length < PAGE) {
-        return ids.size === 0 ? null : ids;
+        return members.size === 0 ? null : members;
       }
 
       if (last === undefined || added === 0) return null;
@@ -91,12 +135,12 @@ function fetchServerMemberIds(env: SyncEnv, transport: DiscordFetch): Effect.Eff
       after = last;
       afterBig = nextAfter;
     }
-  }).pipe(Effect.mapError(cause => new D1Failed({ operation: "member-sync.fetchServerMemberIds", cause: cause })));
+  }).pipe(Effect.mapError(cause => new D1Failed({ operation: "member-sync.fetchServerMemberIds", cause })));
 }
 
-function persistServerSnapshot(ids: ReadonlyMap<string, string>, seenAt: number): Effect.Effect<void, D1Failed, GuildSyncStore> {
+function persistServerSnapshot(members: ReadonlyMap<string, BulkDiscordMember>, seenAt: number): Effect.Effect<void, D1Failed, GuildSyncStore> {
   const slot = snapshotSlot(seenAt);
-  const factsJson = JSON.stringify([...ids].map(([id, name]) => ({ id, name })));
+  const factsJson = JSON.stringify([...members].map(([id, member]) => ({ id, name: member.shownName })));
 
   return withGuildSync(store => store.saveServerSnapshot(slot, factsJson));
 }
@@ -106,12 +150,12 @@ export function serverMemberIds(
   transport: DiscordFetch,
 ): Effect.Effect<ReadonlyMap<string, string> | null, D1Failed, GuildSyncStore> {
   return Effect.gen(function* () {
-    const ids = yield* fetchServerMemberIds(env, transport);
+    const members = yield* fetchServerMemberSnapshot(env, transport);
 
-    if (ids === null) return null;
-    yield* persistServerSnapshot(ids, Date.now());
+    if (members === null) return null;
+    yield* persistServerSnapshot(members, Date.now());
 
-    return ids;
+    return new Map([...members].map(([id, member]) => [id, member.shownName]));
   });
 }
 
@@ -170,9 +214,10 @@ export function runMemberSync(
   now: string,
   transport: DiscordFetch,
   onRosterChange?: () => void,
+  onSnapshot?: (snapshot: ReadonlyMap<string, BulkDiscordMember>) => void,
 ): Effect.Effect<"member_list_unavailable" | void, D1Failed, GuildSyncServices> {
   return Effect.gen(function* () {
-    const present = yield* fetchServerMemberIds(env, transport);
+    const present = yield* fetchServerMemberSnapshot(env, transport);
 
     if (present === null) {
       yield* logBotEvent(`member-check:${now.slice(0, 13)}`, "Member check skipped: Discord did not return the member list.", now);
@@ -180,12 +225,15 @@ export function runMemberSync(
       return "member_list_unavailable";
     }
 
+    onSnapshot?.(present);
     yield* persistServerSnapshot(present, Date.parse(now));
     yield* withGuildSync(store => store.syncSeenMembers(JSON.stringify([...present.keys()]), now));
     const tracked = yield* withGuildSync(store => store.listTrackedMembers());
     let changed = false;
 
     yield* Effect.gen(function* () {
+      const pendingRenames: DisplayNameUpdate[] = [];
+
       for (const member of tracked) {
         if (member.left_at === null && !present.has(member.id)) {
           const key = `member-sync:left:${member.id}:${now}`;
@@ -195,14 +243,18 @@ export function runMemberSync(
         } else if (member.left_at !== null && present.has(member.id)) {
           yield* tellOfficers(env, `member-sync:returned:${member.id}:${member.left_at}`, `${member.display_name} is back in the Discord. They were ${rankLabel(member.rank)}. Restore them with \`/officer members rank\`. Their loot record is still there.`, now);
         } else if (member.left_at === null) {
-          const shown = serverName(present.get(member.id));
+          const shown = serverName(present.get(member.id)?.shownName);
 
           if (shown === null) continue;
 
           if (shown !== member.id && shown !== member.display_name) {
-            if (yield* withGuildSync(store => store.updateDisplayName(member.id, shown))) changed = true;
+            pendingRenames.push({ memberId: member.id, shown });
           }
         }
+      }
+
+      if (pendingRenames.length > 0 && (yield* withGuildSync(store => store.updateDisplayNames(pendingRenames)))) {
+        changed = true;
       }
     }).pipe(Effect.ensuring(Effect.sync(() => {
       if (changed) onRosterChange?.();

@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, requireD1Batch, runD1Batch, storeFail, tryD1, type D1Failed } from "./d1.ts";
 
 export interface MemberUpdateKey {
   readonly memberId: string;
@@ -23,12 +23,11 @@ export class MemberKeyStoreError extends Data.TaggedError("MemberKeyStoreError")
   }
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new MemberKeyStoreError({ operation, reason }),
-  }));
-}
+const failStore = storeFail(input => new MemberKeyStoreError(input));
+
+const memberBatchRequired = batchRequiredError(input => new MemberKeyStoreError(input), "D1 batch is required for member updates");
+
+const rosterBatchRequired = batchRequiredError(input => new MemberKeyStoreError(input), "D1 batch is required for the guild roster review");
 
 const liveKeySchema = Schema.Struct({ live: Schema.Literals([0, 1]) });
 
@@ -46,13 +45,7 @@ export function runMemberBatch(
   statements: readonly D1PreparedStatement[],
   operation = "member-key.runMemberBatch",
 ): Effect.Effect<readonly D1Result[], D1Failed> {
-  if (db.batch === undefined) {
-    return failStore(operation, "D1 batch is required for member updates");
-  }
-
-  const execute = db.batch.bind(db);
-
-  return tryD1(operation, () => execute(statements)).pipe(
+  return runD1Batch(db, operation, memberBatchRequired, statements).pipe(
     Effect.flatMap(batch =>
       batch.length !== statements.length || batch.some(result => !result.success)
         ? failStore(operation, "Member update batch failed")
@@ -258,16 +251,11 @@ export class MemberKeyStore extends Context.Service<MemberKeyStore, {
         db.prepare("INSERT INTO guild_roster_events (event_id, outcome, decided_at) VALUES (?, ?, ?) ON CONFLICT (event_id) DO NOTHING").bind(eventId, outcome, now).run(),
       )),
 
-      applyGuildRoster: input => {
-        const { eventId, roster, now } = input;
+      applyGuildRoster: input => Effect.flatMap(
+        requireD1Batch(db, "member-key.applyGuildRoster", rosterBatchRequired),
+        executeBatch => tryD1("member-key.applyGuildRoster", async () => {
+          const { eventId, roster, now } = input;
 
-        if (db.batch === undefined) {
-          return failStore("member-key.applyGuildRoster", "D1 batch is required for the guild roster review");
-        }
-
-        const executeBatch = db.batch.bind(db);
-
-        return tryD1("member-key.applyGuildRoster", async () => {
           const authorized = `SELECT 1 FROM addon_events e JOIN addon_devices a ON a.id = e.device_id AND a.revoked_at IS NULL
     JOIN members m ON m.id = a.member_id AND m.left_at IS NULL AND m.rank IN ('gm', 'officer')
     WHERE e.event_id = ? AND a.member_id = ? AND e.kind = 'guild_roster' AND e.valid = 1`;
@@ -331,8 +319,8 @@ export class MemberKeyStore extends Context.Service<MemberKeyStore, {
           const opened = results.slice(2, -1).reduce((total, result) => total + (result.meta.changes ?? 0), 0);
 
           return { outcome: "applied", opened, resolved: (results[0]?.meta.changes ?? 0) + (results[1]?.meta.changes ?? 0) };
-        });
-      },
+        }),
+      ),
 
       listFlagsToAnnounce: () => tryD1("member-key.listFlagsToAnnounce", async () => {
         const rows = await db.prepare(`SELECT f.id, f.opened_event_id AS event_id, m.display_name, f.missing FROM guild_roster_flags f JOIN members m ON m.id = f.member_id
