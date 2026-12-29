@@ -1,3 +1,4 @@
+import { sha256Bytes } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -48,7 +49,7 @@ const DENIED_WORDS = new Set([
 ]);
 
 export async function chooseProvider(messageId: string): Promise<GifProvider> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`gif:${messageId}`)));
+  const hash = await sha256Bytes(`gif:${messageId}`);
 
   return (hash[0] ?? 0) % 2 === 0 ? "giphy" : "klipy";
 }

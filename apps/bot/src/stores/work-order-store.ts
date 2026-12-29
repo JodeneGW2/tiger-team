@@ -1,4 +1,5 @@
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
+import { Snowflake } from "@tiger/core/discord-id";
 import type { D1Database } from "@tiger/core/d1-types";
 import { sourcesOf, sqlStateList, targetSql } from "@tiger/core/lifecycle/table";
 import {
@@ -103,7 +104,7 @@ export interface WorkOrderLists {
 const storeFailure = (operation: string, reason: string): D1Failed =>
   new D1Failed({ operation, cause: new Error(reason) });
 
-const snowflake = Schema.String.check(Schema.isPattern(/^\d{17,20}$/u));
+const snowflake = Snowflake;
 
 const plainText = (max: number, min = 0) => Schema.String.check(Schema.makeFilter(isWorkOrderText)).pipe(
   Schema.decodeTo(
@@ -196,11 +197,10 @@ function cleanView(row: WorkOrderView): WorkOrderView {
   };
 }
 
-async function contentDigest(input: CreateWorkOrderInput): Promise<string> {
+function contentDigest(input: CreateWorkOrderInput): Promise<string> {
   const content = JSON.stringify([input.recipe, input.quantity, input.materials, input.targetMemberId ?? "", input.note ?? ""]);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
 
-  return Hex.encode(new Uint8Array(digest));
+  return sha256Hex(content);
 }
 
 const VISIBLE = "(o.target_member_id IS NULL OR o.target_member_id = ? OR o.requester_id = ?)";

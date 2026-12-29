@@ -1,5 +1,5 @@
 import { plainName } from "@tiger/core/name-fold";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 
 export interface CharacterVersionInput {
   readonly id: number;
@@ -19,10 +19,8 @@ export function isRaidRank(rank: string): boolean {
   return RAIDER_RANKS.some(value => value === rank) || rank === "officer" || rank === "gm";
 }
 
-export async function characterVersion(character: CharacterVersionInput): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${character.id}|${character.firstName}|${character.lastName}|${character.className}|${character.spec}|${character.role}|${character.isMain ? 1 : 0}`)));
-
-  return Hex.encode(bytes.subarray(0, 5));
+export function characterVersion(character: CharacterVersionInput): Promise<string> {
+  return sha256Hex(`${character.id}|${character.firstName}|${character.lastName}|${character.className}|${character.spec}|${character.role}|${character.isMain ? 1 : 0}`, 5);
 }
 
 export function parseCharacterName(value: string): { readonly firstName: string; readonly lastName: string } | null {

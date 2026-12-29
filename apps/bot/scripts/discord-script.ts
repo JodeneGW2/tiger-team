@@ -3,9 +3,10 @@ import { resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { DISCORD_SNOWFLAKE_PATTERN } from "@tiger/core/discord-id";
 import { createDiscordGlobalLimit, discordFetchWithRetry, withDiscordGlobalLimit } from "@tiger/core/discord";
 
-export const snowflake = Schema.String.check(Schema.isPattern(/^\d{17,20}$/u));
+export const snowflake = Schema.String.check(Schema.isPattern(DISCORD_SNOWFLAKE_PATTERN));
 
 export const bitset = Schema.String.check(Schema.isPattern(/^\d+$/u));
 

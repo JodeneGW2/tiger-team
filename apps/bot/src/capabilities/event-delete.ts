@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { defineContract, implement, strictFields } from "./contract.ts";
 import { canManageRun } from "./event-management.ts";
-import { assertEventSnapshot } from "./event-refusal.ts";
+import { assertEventSnapshot, failUnavailable, refuse } from "./event-refusal.ts";
 import { PlainJsonInput } from "./effect-parameters.ts";
 import { EventId, EventKind, EventStatus, EventVersion, CancelInput } from "./events-inputs.ts";
 import type { RunMember } from "./events.ts";
@@ -199,25 +199,6 @@ function ownerRefusalReason(status: EventDeleteOwnerRefusalStatus, message: stri
   return /^(?:This event|The run) changed/u.test(message) ? "stale" : "conflict";
 }
 
-function refuse(
-  eventId: string,
-  source: EventDeleteSource,
-  status: EventDeleteRefusalStatus,
-  reason: EventDeleteRefusalReason,
-  message: string,
-): Effect.Effect<never, EventDeleteFailure> {
-  return Effect.fail<EventDeleteFailure>({ outcome: "refused", eventId, source, reason, status, message });
-}
-
-function unavailable(
-  eventId: string,
-  source: EventDeleteSource,
-  reason: EventDeleteUnavailableReason,
-  message: string,
-): Effect.Effect<never, EventDeleteFailure> {
-  return Effect.fail<EventDeleteFailure>({ outcome: "unavailable_evidence", eventId, source, reason, message });
-}
-
 export const eventDelete = implement(eventDeleteContract, input => Effect.gen(function*() {
   const { source } = yield* EventDeleteRequest;
   const access = yield* EventDeleteAccess;
@@ -228,7 +209,7 @@ export const eventDelete = implement(eventDeleteContract, input => Effect.gen(fu
     source,
   }).pipe(Effect.catchTags({
     EventDeleteDenied: denied => refuse(input.eventId, source, denied.status, denied.reason, denied.message),
-    EventDeleteEvidenceUnavailable: missing => unavailable(input.eventId, source, missing.reason, missing.message),
+    EventDeleteEvidenceUnavailable: missing => failUnavailable({ eventId: input.eventId, source, reason: missing.reason }, missing.message),
   }));
 
   yield* assertEventSnapshot(input.eventId, authorized, true);
@@ -247,7 +228,7 @@ export const eventDelete = implement(eventDeleteContract, input => Effect.gen(fu
   }
 
   const hasCopies = yield* access.hasCalendarCopies({ eventId: input.eventId }).pipe(
-    Effect.catchTag("EventDeleteEvidenceUnavailable", missing => unavailable(input.eventId, source, missing.reason, missing.message)),
+    Effect.catchTag("EventDeleteEvidenceUnavailable", missing => failUnavailable({ eventId: input.eventId, source, reason: missing.reason }, missing.message)),
   );
 
   if (hasCopies) {
@@ -258,7 +239,7 @@ export const eventDelete = implement(eventDeleteContract, input => Effect.gen(fu
     eventId: input.eventId,
     expectedVersion: input.version,
   }).pipe(Effect.catchTags({
-    EventDeleteEvidenceUnavailable: missing => unavailable(input.eventId, source, missing.reason, missing.message),
+    EventDeleteEvidenceUnavailable: missing => failUnavailable({ eventId: input.eventId, source, reason: missing.reason }, missing.message),
     EventDeleteCommitUnknown: unknown => Effect.fail<EventDeleteFailure>({
       outcome: "unknown_commit",
       eventId: input.eventId,

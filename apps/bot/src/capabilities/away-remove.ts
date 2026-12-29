@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import type { AwayRemoveClaimedOutcome, AwayRemoveOutcome } from "../stores/member-command-store.ts";
 import { isRaidRank } from "../stores/member-policy.ts";
 import { AGENT_TOOLS } from "../agent-tool-registry.ts";
+import { assertActor, failRefusal, failUnavailable } from "./event-refusal.ts";
 import { wireTool } from "./projection.ts";
 import { Refusal, defineContract, implement, lazyValue, strictFields } from "./contract.ts";
 import { jsonInputWithMessage, strictParameters } from "./effect-parameters.ts";
@@ -189,66 +190,35 @@ export const removeMyTimeOffContract = defineContract({
   annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
 });
 
-function refuse(
-  noticeId: string,
-  source: AwayRemoveSource,
-  status: AwayRemoveRefusalStatus,
-  reason: AwayRemoveRefusalReason,
-  message: string,
-): Effect.Effect<never, AwayRemoveFailure> {
-  return Effect.fail<AwayRemoveFailure>({ outcome: "refused", noticeId, source, reason, status, message });
-}
-
-function failUnavailable(
-  noticeId: string,
-  source: AwayRemoveSource,
-  reason: AwayRemoveUnavailableReason,
-  message: string,
-): Effect.Effect<never, AwayRemoveFailure> {
-  return Effect.fail<AwayRemoveFailure>({ outcome: "unavailable_evidence", noticeId, source, reason, message });
-}
-
-function failUnknownCommit(
-  noticeId: string,
-  source: AwayRemoveSource,
-  message: string,
-): Effect.Effect<never, AwayRemoveFailure> {
-  return Effect.fail<AwayRemoveFailure>({ outcome: "unknown_commit", noticeId, source, message });
-}
-
 export const awayRemove = implement(removeMyTimeOffContract, input => Effect.gen(function*() {
   const { source } = yield* AwayRemoveRequest;
   const { authorize } = yield* AwayRemoveAccess;
+  const scope = { noticeId: input.noticeId, source };
 
-  const authorized = yield* authorize({
-    noticeId: input.noticeId,
-    source,
-  }).pipe(Effect.catchTags({
-    AwayRemoveDenied: denied => refuse(input.noticeId, source, denied.status, denied.reason, denied.message),
-    AwayRemoveEvidenceUnavailable: missing => failUnavailable(input.noticeId, source, missing.reason, missing.message),
+  const authorized = yield* authorize(scope).pipe(Effect.catchTags({
+    AwayRemoveDenied: denied => failRefusal(scope, denied.status, denied.reason, denied.message),
+    AwayRemoveEvidenceUnavailable: missing => failUnavailable({ ...scope, reason: missing.reason }, missing.message),
   }));
 
-  if (authorized.memberId.trim() === "") {
-    return yield* Effect.die(new Error("Authorization returned an empty memberId."));
-  }
+  yield* assertActor(authorized.memberId);
 
   if (!isRaidRank(authorized.rank)) {
-    return yield* refuse(input.noticeId, source, 403, "forbidden", AWAY_REMOVE_FORBIDDEN_MESSAGE);
+    return yield* failRefusal(scope, 403, "forbidden", AWAY_REMOVE_FORBIDDEN_MESSAGE);
   }
 
   const outcome = yield* authorized.remove({ noticeId: input.noticeId }).pipe(Effect.catchTags({
-    AwayRemoveCommitUnknown: unknown => failUnknownCommit(input.noticeId, source, unknown.message),
-    AwayRemoveEvidenceUnavailable: missing => failUnavailable(input.noticeId, source, missing.reason, missing.message),
+    AwayRemoveCommitUnknown: unknown => Effect.fail<AwayRemoveFailure>({ outcome: "unknown_commit", ...scope, message: unknown.message }),
+    AwayRemoveEvidenceUnavailable: missing => failUnavailable({ ...scope, reason: missing.reason }, missing.message),
   }));
 
   return yield* Match.value(outcome).pipe(
     Match.when("claim_lost", current => source !== "addon"
       ? Effect.die(new Error("Only the installer can lose a calendar claim."))
       : Effect.fail<AwayRemoveFailure>({ outcome: current, noticeId: input.noticeId, source })),
-    Match.whenOr("removed", "already_removed", current => Effect.succeed({ outcome: current, noticeId: input.noticeId, source })),
-    Match.when("not_member", () => refuse(input.noticeId, source, 403, "not_member", AWAY_REMOVE_NOT_MEMBER_MESSAGE)),
-    Match.when("forbidden", () => refuse(input.noticeId, source, 403, "forbidden", AWAY_REMOVE_FORBIDDEN_MESSAGE)),
-    Match.when("not_found", () => refuse(input.noticeId, source, 404, "not_found", AWAY_REMOVE_NOT_FOUND_MESSAGE)),
+    Match.whenOr("removed", "already_removed", current => Effect.succeed({ outcome: current, ...scope })),
+    Match.when("not_member", () => failRefusal(scope, 403, "not_member", AWAY_REMOVE_NOT_MEMBER_MESSAGE)),
+    Match.when("forbidden", () => failRefusal(scope, 403, "forbidden", AWAY_REMOVE_FORBIDDEN_MESSAGE)),
+    Match.when("not_found", () => failRefusal(scope, 404, "not_found", AWAY_REMOVE_NOT_FOUND_MESSAGE)),
     Match.exhaustive,
   );
 }));

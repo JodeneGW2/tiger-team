@@ -14,7 +14,7 @@ import { prepareAnswerControl, decodeAnswer, discordAnswer } from "../src/discor
 import { openTrialReview } from "../src/domain/review-commands.ts";
 import { decodeEventInput, roleOptions, type GuildEvent } from "../src/events-domain.ts";
 import { moveOptionalRaidCards, syncRaidRecord } from "../src/events-raid-record.ts";
-import { awayNames, omittedMembers, rosterSeats } from "../src/events-roster.ts";
+import { awayNames, rosterSeats } from "../src/events-roster.ts";
 import { drainPendingSignupObligations, projectSignupCharacter, projectSignupWithdrawal } from "../src/events-signup-projection.ts";
 import type { EventNamespace } from "../src/events-object.ts";
 import { FencedWrite, beginSending, completeEntry, fencedTransport, prepareEntry, readEntry, writerHolds } from "../src/operation-journal.ts";
@@ -106,10 +106,6 @@ test("C1-4 main paths run", async t => {
 
   await check("awayNames", async (_database, _d1, counted) => {
     assert.deepEqual(await run(counted, awayNames(EV, [M1])), []);
-  });
-
-  await check("omittedMembers", async (_database, _d1, counted) => {
-    assert.equal((await run(counted, omittedMembers(EV))).size, 0);
   });
 
   await check("drainPendingSignupObligations (1)", async (_database, d1, counted) => {

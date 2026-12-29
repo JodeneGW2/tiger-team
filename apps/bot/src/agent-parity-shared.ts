@@ -1,5 +1,5 @@
 import type { LeaseLost } from "./capabilities/lease.ts";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import { callIdOrNew, type Call } from "./capabilities/tool-call.ts";
 import { OFFICERS_ONLY } from "./capabilities/raid-common.ts";

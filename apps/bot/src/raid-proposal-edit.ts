@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import type { ProposalEdit } from "./capabilities/raid-officer.ts";
 import { readRosterProposal } from "./domain/raid-commands.ts";
 import type { NamedSeatInput, RaidRosterProposal } from "./stores/raid-store.ts";
-import { gameNames } from "./game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 import { type D1Failed } from "./stores/d1.ts";
 import { RaidStore, seatNameLookup } from "./stores/raid-store.ts";
 import { RosterStore } from "./stores/roster-store.ts";

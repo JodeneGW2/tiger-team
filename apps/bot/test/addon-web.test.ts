@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import * as Schema from "effect/Schema";
-import { sha256Hex } from "../src/sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { prepareAddonRequest, type AddonEnv } from "../src/addon-api.ts";
 import { handleAddonWebRequest, platformFor, type AddonWebEnv } from "../src/addon-web.ts";

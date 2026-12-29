@@ -9,7 +9,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import * as Schema from "effect/Schema";
 import { looseStruct } from "@tiger/core/schema";
 import { buildRosterProposal, confirmRosterProposal, createProposalAction, setSignupGroups } from "../src/domain/raid-commands.ts";
-import { sha256Hex } from "../src/sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import type { D1Database, D1PreparedStatement } from "@tiger/core/d1-types";
 import { UPLOAD, openFixture } from "./core/addon-fixture.ts";
 import { prepareAddonRequest, runAddonSettlementMaintenance } from "../src/addon-api.ts";

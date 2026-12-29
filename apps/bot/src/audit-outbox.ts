@@ -1,3 +1,4 @@
+import { DISCORD_SNOWFLAKE_PATTERN } from "@tiger/core/discord-id";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import { AUDIT_PHRASES, type AuditCode } from "./audit-codes.ts";
@@ -26,8 +27,6 @@ const LABELS: Record<AuditKind, Record<AuditResult, string>> = {
 };
 
 const MAX_TARGETS = 5;
-
-const snowflakeId = /^\d{17,20}$/u;
 
 const oneLine = (text: string, limit: number) => text.replace(/\s+/gu, " ").trim().slice(0, limit);
 
@@ -97,7 +96,7 @@ export function createsWithoutUndo(message: string, plan: DiscordAdminPlan): Eff
 }
 
 export function targetsOf(step: DiscordAdminPlan["steps"][number], created: string | null): string[] {
-  const mentions = (open: string, ids: readonly string[]) => ids.flatMap(id => snowflakeId.test(id) ? [`<${open}${id}>`] : []);
+  const mentions = (open: string, ids: readonly string[]) => ids.flatMap(id => DISCORD_SNOWFLAKE_PATTERN.test(id) ? [`<${open}${id}>`] : []);
   const createdIds = created === null ? [] : [created];
 
   return [...new Set([
@@ -223,7 +222,7 @@ export const replyOf = Effect.fnUntraced(function* (env: AuditEnv, requestId: st
   const posted = request.reply_job_id === null ? null : yield* store.getJob(request.reply_job_id);
   const id = posted?.result_ref?.split(":").at(-1) ?? request.reply_id;
 
-  if (id !== null && id !== undefined && snowflakeId.test(id)) return { id, link: `https://discord.com/channels/${env.DISCORD_GUILD_ID}/${request.channel_id}/${id}` };
+  if (id !== null && id !== undefined && DISCORD_SNOWFLAKE_PATTERN.test(id)) return { id, link: `https://discord.com/channels/${env.DISCORD_GUILD_ID}/${request.channel_id}/${id}` };
 
   return posted !== null && posted.state !== "failed" ? "wait" : null;
 });

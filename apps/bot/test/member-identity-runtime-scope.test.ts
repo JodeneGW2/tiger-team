@@ -39,7 +39,7 @@ import { applyMemberCrafts, searchGuildCrafts } from "../src/domain/addon-crafts
 import { craftHash } from "../src/stores/craft-format.ts";
 import { awayList, characterAdd, memberProfile, setProfileSettings } from "../src/domain/member-commands.ts";
 import { readGuildTimeOff, setRank } from "../src/domain/members.ts";
-import { sha256Hex } from "../src/sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { CLASS_IDS, MEMBER_ROLE_SETTINGS, RAID_IDS } from "./member-role-fixtures.ts";
 import { patchbotFixture } from "./patchbot-fixture.ts";
 import { trackAllStores } from "./store-runtime-tracker.ts";

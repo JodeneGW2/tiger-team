@@ -1,4 +1,4 @@
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "./crypto.ts";
 
 export interface Credit {
   readonly num: bigint;
@@ -138,11 +138,10 @@ export function outsideReason(selected: ClaimGroupName, claim: Claim): string {
 }
 
 export async function drawOrder(seed: string, ledger: Ledger, memberIds: readonly string[]): Promise<readonly string[]> {
-  const keyed = await Promise.all(memberIds.map(async memberId => {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${seed}:${ledger}:${memberId}`)));
-
-    return { memberId, key: Hex.encode(digest) };
-  }));
+  const keyed = await Promise.all(memberIds.map(async memberId => ({
+    memberId,
+    key: await sha256Hex(`${seed}:${ledger}:${memberId}`),
+  })));
 
   return keyed.sort((left, right) => left.key.localeCompare(right.key) || left.memberId.localeCompare(right.memberId)).map(entry => entry.memberId);
 }

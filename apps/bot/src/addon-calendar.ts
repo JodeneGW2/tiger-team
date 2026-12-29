@@ -1,7 +1,7 @@
+import { readStreamBytes } from "@tiger/core/bounded-stream";
+import { sha256Hex } from "@tiger/core/crypto";
 import { guildLocalDate } from "./stores/guild-date.ts";
-import { sha256Hex } from "./sha256-hex.ts";
 import { given } from "./capabilities/given.ts";
-import { readCapped } from "./link-reader.ts";
 import type { DiscordFetch } from "@tiger/core/discord";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
@@ -737,12 +737,8 @@ function settle(claim: CommandClaim, decision: Exclude<Decision, { readonly outc
 }
 
 async function readCommand(request: Request): Promise<Command | null> {
-  const reader = request.body?.getReader();
-
-  if (reader === undefined) return null;
-
   try {
-    const bytes = await readCapped(reader, MAX_BODY_BYTES);
+    const bytes = await readStreamBytes(request.body, MAX_BODY_BYTES);
 
     if (bytes === null) return null;
     const parsed = decodeCommand(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
@@ -750,8 +746,6 @@ async function readCommand(request: Request): Promise<Command | null> {
     return Option.isSome(parsed) ? parsed.value : null;
   } catch {
     return null;
-  } finally {
-    reader.releaseLock();
   }
 }
 

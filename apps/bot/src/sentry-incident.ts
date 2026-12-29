@@ -1,4 +1,4 @@
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Match from "effect/Match";
 import type { DiagnosticDetail, DiagnosticUploader } from "./domain/addon-diagnostics.ts";
 

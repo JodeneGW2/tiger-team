@@ -27,7 +27,7 @@ import {
 } from "./capabilities/raid-officer.ts";
 import type { Call } from "./capabilities/tool-call.ts";
 import type { ReadOnlyTextTool } from "@tiger/core/text-model";
-import { gameNames } from "./game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 import { raidCheckReport } from "./raid-check.ts";
 import { rosterProposalCard } from "./raid-commands.ts";
 import { raidLabel } from "./raid-label.ts";

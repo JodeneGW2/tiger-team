@@ -1,4 +1,4 @@
-import { readBoundedText } from "./bounded-text.ts";
+import { readBoundedText } from "@tiger/core/bounded-stream";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

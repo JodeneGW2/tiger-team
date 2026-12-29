@@ -1,3 +1,4 @@
+import { Snowflake } from "@tiger/core/discord-id";
 import type { D1Database } from "@tiger/core/d1-types";
 import { positiveInt } from "@tiger/core/schema";
 import * as Context from "effect/Context";
@@ -9,8 +10,6 @@ import { tryD1, tryD1Sync, type D1Failed } from "./d1.ts";
 
 const EVENT_ID_PATTERN = /^[a-f0-9]{16}$/u;
 
-const CHANNEL_ID_PATTERN = /^\d{17,20}$/u;
-
 const DIGEST_PATTERN = /^[a-f0-9]{64}$/u;
 
 const STATES_PATTERN = /^[usmdc]{2,52}$/u;
@@ -18,7 +17,7 @@ const STATES_PATTERN = /^[usmdc]{2,52}$/u;
 const repeatRowSchema = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(EVENT_ID_PATTERN)),
   creator_id: Schema.String.check(Schema.isMinLength(1)),
-  channel_id: Schema.String.check(Schema.isPattern(CHANNEL_ID_PATTERN)),
+  channel_id: Snowflake,
   key_digest: Schema.String.check(Schema.isPattern(DIGEST_PATTERN)),
   input_digest: Schema.String.check(Schema.isPattern(DIGEST_PATTERN)),
   input_json: Schema.NullOr(Schema.String),

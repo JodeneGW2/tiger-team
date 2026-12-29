@@ -655,7 +655,7 @@ test("the relay can stage a hoisted Effect and rejects a missing entry point imp
   const workspace = join(root, "checkout");
   const source = fileURLToPath(new URL("../../../", import.meta.url));
 
-  for (const path of ["package.json", "apps/relay/package.json", "apps/relay/src", "apps/relay/stage.sh", "packages/core/package.json", "packages/core/src/discord-gateway.ts", "packages/core/src/relay-ingress.ts", "packages/core/src/request-hooks.ts", "packages/core/src/schema.ts"]) {
+  for (const path of ["package.json", "apps/relay/package.json", "apps/relay/src", "apps/relay/stage.sh", "packages/core/package.json", "packages/core/src/bounded-stream.ts", "packages/core/src/crypto.ts", "packages/core/src/discord-gateway.ts", "packages/core/src/discord-id.ts", "packages/core/src/relay-ingress.ts", "packages/core/src/request-hooks.ts", "packages/core/src/schema.ts"]) {
     cpSync(join(source, path), join(workspace, path), { recursive: true });
   }
 

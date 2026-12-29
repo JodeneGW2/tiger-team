@@ -1,3 +1,5 @@
+import { readBoundedText } from "@tiger/core/bounded-stream";
+import { Base64 } from "effect/encoding";
 import type { AuctionPrice } from "./capabilities/auction.ts";
 import { cleanAuctionSnapshots, stageAuctionSnapshot, type AuctionBucket } from "./auction-snapshot.ts";
 import * as Effect from "effect/Effect";
@@ -133,31 +135,21 @@ async function readCapped(response: Response): Promise<string> {
   const reader = response.body?.getReader();
 
   if (reader === undefined) return "";
-  const decoder = new TextDecoder();
-  let text = "";
-  let bytes = 0;
 
-  for (;;) {
-    let part: ReadableStreamReadResult<Uint8Array>;
+  let text: string | null;
 
-    try {
-      part = await reader.read();
-    } catch {
-      throw new AhFailure("network");
-    }
-
-    if (part.done) break;
-    bytes += part.value.byteLength;
-
-    if (bytes > MAX_REPLY_BYTES) {
-      await reader.cancel();
-      throw new AhFailure("reply_too_large");
-    }
-
-    text += decoder.decode(part.value, { stream: true });
+  try {
+    text = await readBoundedText(reader, MAX_REPLY_BYTES);
+  } catch {
+    throw new AhFailure("network");
   }
 
-  return text + decoder.decode();
+  if (text === null) {
+    await reader.cancel();
+    throw new AhFailure("reply_too_large");
+  }
+
+  return text;
 }
 
 async function send(transport: typeof fetch, url: string, init: RequestInit): Promise<Response> {
@@ -186,7 +178,7 @@ async function tokenFor(config: AhConfig, transport: typeof fetch, now: number, 
 
   const response = await send(transport, TOKEN_URL, {
     method: "POST",
-    headers: { authorization: `Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`, "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    headers: { authorization: `Basic ${Base64.encode(`${config.clientId}:${config.clientSecret}`)}`, "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: "grant_type=client_credentials",
   });
 

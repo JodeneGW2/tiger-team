@@ -47,13 +47,6 @@ export interface ActiveOnDemandPage {
   readonly total: number;
 }
 
-export interface LegacySurveyResponseRow {
-  readonly time_used: number;
-  readonly expectations: number;
-  readonly fairness: number;
-  readonly comment: string | null;
-}
-
 export interface SurveyRecipientCandidateRow {
   readonly id: string;
   readonly display_name: string;
@@ -131,7 +124,6 @@ export class SurveyStoreError extends Data.TaggedError("SurveyStoreError")<{
 }
 
 export class SurveyStore extends Context.Service<SurveyStore, {
-  readonly listLegacyResponses: (period: string) => Effect.Effect<readonly LegacySurveyResponseRow[], D1Failed>;
   readonly readCampaign: (id: string) => Effect.Effect<SurveyCampaignRow | null, D1Failed>;
   readonly listOnDemandPage: (offset: number) => Effect.Effect<readonly SurveyCampaignRow[], D1Failed>;
   readonly listActiveOnDemand: (offset: number) => Effect.Effect<ActiveOnDemandPage, D1Failed>;
@@ -161,9 +153,6 @@ export class SurveyStore extends Context.Service<SurveyStore, {
 }>()("tiger/bot/SurveyStore") {
   static layer(db: D1Database): Layer.Layer<SurveyStore> {
     return Layer.succeed(SurveyStore, SurveyStore.of({
-      listLegacyResponses: period => tryD1("survey.listLegacyResponses", async () =>
-        (await db.prepare("SELECT time_used, expectations, fairness, comment FROM survey_responses WHERE period = ?").bind(period).all<LegacySurveyResponseRow>()).results),
-
       readCampaign: id => tryD1("survey.readCampaign", async () => {
         const row = await db.prepare(`SELECT ${COLUMNS} FROM survey_campaigns WHERE id = ?`).bind(id).first();
 

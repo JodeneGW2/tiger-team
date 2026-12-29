@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { isValidUrl, strictFields } from "@tiger/core/schema";
-import { postName } from "./game-name.ts";
+import { postName } from "@tiger/core/game-name";
 import { type D1Failed } from "./stores/d1.ts";
 import { PrepDraftStore, type PrepRosterMember } from "./stores/prep-draft-store.ts";
 

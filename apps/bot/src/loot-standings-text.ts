@@ -2,7 +2,7 @@ import type { LegendaryBoard } from "./domain/legendary-actions.ts";
 import { GUILD_TIME_ZONE } from "@tiger/core/raid-schedule";
 import type { AwardKind, SeasonAward, StandingRow } from "./stores/quartermaster-store.ts";
 import type { Ledger } from "@tiger/core/quartermaster";
-import { NO_CHARACTER, postName } from "./game-name.ts";
+import { NO_CHARACTER, postName } from "@tiger/core/game-name";
 import { section } from "./discord-format.ts";
 
 export const MESSAGE_LIMIT = 1_950;

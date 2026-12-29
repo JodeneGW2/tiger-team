@@ -1,3 +1,5 @@
+import { catchCapabilityStoreError, runCapabilityWithStore, type StoreQueryRunner } from "./capability-query.ts";
+import { failureOutcome } from "./store-effects.ts";
 import { toError } from "@tiger/core/error";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -71,12 +73,10 @@ function specToolError(
 
 type SpecService = MemberCommandStore;
 
-type SpecQueryRunner = <A>(program: Effect.Effect<A, D1Failed, SpecService>) => Effect.Effect<A, D1Failed>;
-
 function makeServices(
   env: SetMyCharacterSpecEnv,
   request: SetMyCharacterSpecActionRequest,
-  runQuery: SpecQueryRunner,
+  runQuery: StoreQueryRunner<SpecService>,
   onCause: (error: D1Failed) => void,
 ) {
   return Context.make(RequestTime, { now: request.now }).pipe(
@@ -93,19 +93,14 @@ function makeServices(
           }));
         }
 
-        return tryD1("set-my-character-spec.access", () => verifyCharacterReadToken(secret, request.memberId, request.requestId, readToken)).pipe(
-          Effect.catch(error => {
-            const lease = findLeaseLost(error);
-
-            if (lease !== null) return Effect.die(lease);
-
-            onCause(error);
-
-            return Effect.fail(new SetMyCharacterSpecEvidenceUnavailable({
-              reason: "access",
-              message: SET_MY_CHARACTER_SPEC_ACCESS_UNAVAILABLE_MESSAGE,
-            }));
+        return catchCapabilityStoreError(
+          tryD1("set-my-character-spec.access", () => verifyCharacterReadToken(secret, request.memberId, request.requestId, readToken)),
+          onCause,
+          () => new SetMyCharacterSpecEvidenceUnavailable({
+            reason: "access",
+            message: SET_MY_CHARACTER_SPEC_ACCESS_UNAVAILABLE_MESSAGE,
           }),
+        ).pipe(
           Effect.flatMap(receipt => {
             if (receipt?.characterId !== characterId) {
               return Effect.fail(new SetMyCharacterSpecDenied({
@@ -193,15 +188,9 @@ function toOutcome(
 
   if (decision.outcome === "refused") return { kind: "refused", decision };
 
-  if (decision.outcome === "unavailable_evidence") {
-    return cause !== undefined
-      ? { kind: "unavailable_evidence", decision, cause }
-      : { kind: "unavailable_evidence", decision };
-  }
+  if (decision.outcome === "unavailable_evidence") return failureOutcome("unavailable_evidence", decision, cause);
 
-  return cause !== undefined
-    ? { kind: "unknown_commit", decision, cause }
-    : { kind: "unknown_commit", decision };
+  return failureOutcome("unknown_commit", decision, cause);
 }
 
 function projectSpecReply(result: SetMyCharacterSpecActionOutcome) {
@@ -227,19 +216,11 @@ export function runSetMyCharacterSpec(
 
   if (Result.isFailure(decoded)) return Effect.succeed({ kind: "invalid", error: decoded.failure });
 
-  return Effect.gen(function* () {
-    const memberStore = yield* MemberCommandStore;
-    let cause: D1Failed | undefined;
-
-    const services = makeServices(
-      env,
-      request,
-      program => program.pipe(Effect.provideService(MemberCommandStore, memberStore)),
-      error => { cause = error; },
-    );
-
-    return toOutcome(yield* Effect.result(runDecoded(setMyCharacterSpec, decoded.success, services)), cause);
-  });
+  return runCapabilityWithStore(
+    MemberCommandStore,
+    (runQuery, onCause) => Effect.result(runDecoded(setMyCharacterSpec, decoded.success, makeServices(env, request, runQuery, onCause))),
+    toOutcome,
+  );
 }
 
 export function specTools(

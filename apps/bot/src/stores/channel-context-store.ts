@@ -1,3 +1,4 @@
+import { Snowflake } from "@tiger/core/discord-id";
 import type { D1Database } from "@tiger/core/d1-types";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -6,9 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { tryD1, type D1Failed } from "./d1.ts";
 
-const SNOWFLAKE_PATTERN = /^\d{17,20}$/u;
-
-const snowflake = Schema.String.check(Schema.isPattern(SNOWFLAKE_PATTERN));
+const snowflake = Snowflake;
 
 const dmOwnerRowSchema = Schema.Struct({
   user_id: snowflake,

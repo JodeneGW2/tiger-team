@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { readBoundedBytes } from "@tiger/core/bounded-stream";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { looseStruct } from "@tiger/core/schema";
@@ -98,36 +99,6 @@ export function pageSection(url: string, title: string, raw: string, offset: num
   return { kind: "page", page: nextOffset < markdown.length ? { ...page, nextOffset } : page };
 }
 
-export async function readCapped(reader: ReadableStreamDefaultReader<Uint8Array>, limit: number): Promise<Uint8Array | null> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-
-  for (;;) {
-    const chunk = await reader.read();
-
-    if (chunk.done) break;
-    size += chunk.value.byteLength;
-
-    if (size > limit) {
-      await reader.cancel().catch(() => undefined);
-
-      return null;
-    }
-
-    chunks.push(chunk.value);
-  }
-
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-
-  return bytes;
-}
-
 function hopLocation(headers: Readonly<Record<string, string | undefined>> | undefined, base: string): string | null {
   if (headers === undefined) return null;
 
@@ -170,7 +141,7 @@ export async function readLink(browser: LinkBrowser, raw: string, timeoutMs = RE
       return failed;
     }
 
-    const bytes = await readCapped(reader, REPLY_LIMIT_BYTES);
+    const bytes = await readBoundedBytes(reader, REPLY_LIMIT_BYTES);
 
     if (bytes === null || expired) return failed;
     const parsed = decodeMarkdownReplyOption(JSON.parse(new TextDecoder().decode(bytes)));
@@ -227,7 +198,7 @@ export async function fetchPublicImage(transport: typeof fetch, raw: string, tim
 
     if (reader === undefined) return null;
 
-    try { return await readCapped(reader, IMAGE_LIMIT_BYTES); }
+    try { return await readBoundedBytes(reader, IMAGE_LIMIT_BYTES); }
     finally { await reader.cancel().catch(() => undefined); }
   } catch (error) {
     const lease = findLeaseLost(error);

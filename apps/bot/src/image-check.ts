@@ -1,3 +1,4 @@
+import { Base64 } from "effect/encoding";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -30,18 +31,10 @@ export function imageType(bytes: Uint8Array): string | null {
   return null;
 }
 
-function toDataUrl(type: string, bytes: Uint8Array): string {
-  let binary = "";
-
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-
-  return `data:${type};base64,${btoa(binary)}`;
-}
-
 export function imageDataUrl(bytes: Uint8Array): string | null {
   const type = imageType(bytes);
 
-  return bytes.length === 0 || bytes.length > IMAGE_LIMIT_BYTES || type === null ? null : toDataUrl(type, bytes);
+  return bytes.length === 0 || bytes.length > IMAGE_LIMIT_BYTES || type === null ? null : `data:${type};base64,${Base64.encode(bytes)}`;
 }
 
 export interface JudgeBrief {

@@ -18,7 +18,7 @@ import { readStrategyRoster } from "../src/strategy-roster.ts";
 import { raidOfficerTools } from "../src/agent-parity-raids.ts";
 import { guildFactsTool } from "../src/agent-guild-facts.ts";
 import { run as runEffect, run as runTestEffect, runPrepared, runPure } from "./run-effect.ts";
-import { NO_CHARACTER } from "../src/game-name.ts";
+import { NO_CHARACTER } from "@tiger/core/game-name";
 import { characterTools } from "../src/agent-parity-characters.ts";
 import { SET_MY_SETTINGS_INVALID_MESSAGE } from "../src/capabilities/characters.ts";
 import { RUN_TOKEN_SECRET, Stack } from "./agent-live/stack.ts";

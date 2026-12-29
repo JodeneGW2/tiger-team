@@ -1,5 +1,5 @@
-import { sha256Hex } from "./sha256-hex.ts";
-import { Hex } from "effect/encoding";
+import { readStreamBytes } from "@tiger/core/bounded-stream";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -116,10 +116,7 @@ export interface AddonEnv extends Omit<CalendarEnv, "DB" | "FORM_SECRET" | "DISC
 const UTF8_ENCODER = new TextEncoder();
 
 async function weakOrStrongEtag(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const hex = Hex.encode(digest.subarray(0, 16));
-
-  return `"${hex}"`;
+  return `"${await sha256Hex(bytes, 16)}"`;
 }
 
 export async function replyWithEtag<Value>(request: Request, value: Value, etagValue: Value = value): Promise<Response> {
@@ -142,39 +139,15 @@ async function readJson(request: Request, limit = MAX_BODY_BYTES): Promise<{ rea
 
   if (rawBody === null) return { ok: false, tooLarge: false };
   const stream = encoding === "gzip" ? rawBody.pipeThrough(new DecompressionStream("gzip")) : rawBody;
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
 
   try {
-    while (true) {
-      const chunk = await reader.read();
+    const bytes = await readStreamBytes(stream, limit);
 
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
+    if (bytes === null) return { ok: false, tooLarge: true };
 
-      if (size > limit) {
-        await reader.cancel();
-
-        return { ok: false, tooLarge: true };
-      }
-
-      chunks.push(chunk.value);
-    }
-
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-
-    return { ok: true, value: parseAddonJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), bytes: size };
+    return { ok: true, value: parseAddonJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), bytes: bytes.byteLength };
   } catch {
     return { ok: false, tooLarge: false };
-  } finally {
-    reader.releaseLock();
   }
 }
 

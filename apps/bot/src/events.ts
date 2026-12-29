@@ -2,7 +2,7 @@ import type { EventRefusalStatus } from "./capabilities/event-refusal.ts";
 import { IDEMPOTENCY_KEY_PATTERN } from "./capabilities/roster-save.ts";
 import type { RunDetails as RunEdit, RunDraft } from "./capabilities/events.ts";
 import { failedAction, type EventActionOutcome } from "./events-action-outcome.ts";
-import { readBoundedText } from "./bounded-text.ts";
+import { readStreamText } from "@tiger/core/bounded-stream";
 import type { DiscordFetch } from "@tiger/core/discord";
 import { toError } from "@tiger/core/error";
 import * as Cause from "effect/Cause";
@@ -386,22 +386,14 @@ async function body(request: Request, allowPlainJson = false): Promise<Option.Op
   const type = request.headers.get("Content-Type")?.split(";")[0]?.trim();
 
   if (type !== "application/json" && !(allowPlainJson && type === "text/plain")) return Option.none();
-  const reader = request.body?.getReader();
-
-  if (reader === undefined) return Option.none();
 
   try {
-    const text = await readBoundedText(reader, 32_768, new TextDecoder("utf-8", { fatal: true }));
+    const text = await readStreamText(request.body, 32_768, new TextDecoder("utf-8", { fatal: true }));
 
-    if (text === null) {
-      await reader.cancel();
-
-      return Option.none();
-    }
+    if (text === null) return Option.none();
 
     return decodeJsonOption(JSON.parse(text, (key, value) => key === "__proto__" ? undefined : value));
   } catch { return Option.none(); }
-  finally { reader.releaseLock(); }
 }
 
 function refusedCreate(source: EventCreateSource, status: EventRefusalStatus, reason: EventCreateRefusalReason, message: string): EventCreateActionOutcome {

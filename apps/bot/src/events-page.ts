@@ -1,3 +1,5 @@
+import { decodeBase64UrlStrict, sha256Bytes } from "@tiger/core/crypto";
+import { Base64Url } from "effect/encoding";
 import { given } from "./capabilities/given.ts";
 import { ISO_DATETIME_UTC_PATTERN } from "./domain/date-patterns.ts";
 import type { DiscordFetch } from "@tiger/core/discord";
@@ -34,7 +36,7 @@ const tryPagePromise = <A>(operation: string, run: () => Promise<A>): Effect.Eff
 
 async function cursorKey(env: EventMemberEnv): Promise<CryptoKey> {
   if (env.FORM_SECRET.length < 32) throw new Error("FORM_SECRET must contain at least 32 characters.");
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(`event-page-v1:${env.FORM_SECRET}`));
+  const digest = await sha256Bytes(`event-page-v1:${env.FORM_SECRET}`);
 
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
@@ -65,9 +67,9 @@ export async function parseEventPage(url: URL, now: string, env: EventMemberEnv,
   if (encoded.length > 512 || !/^[A-Za-z0-9_-]+$/u.test(encoded)) return null;
 
   try {
-    const bytes = Uint8Array.from(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), value => value.charCodeAt(0));
+    const bytes = decodeBase64UrlStrict(encoded);
 
-    if (bytes.length < 29) return null;
+    if (bytes === null || bytes.length < 29) return null;
     const decoded = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12), additionalData: cursorAudience(env, actor, period.value) }, await cursorKey(env), bytes.slice(12));
     const cursor = decodeCursorOption(JSON.parse(new TextDecoder().decode(decoded)));
 
@@ -153,7 +155,7 @@ export function readEventPage<R>(env: EventMemberEnv, transport: DiscordFetch<R>
 
       bytes.set(iv);
       bytes.set(new Uint8Array(encrypted), iv.length);
-      nextCursor = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+      nextCursor = Base64Url.encode(bytes);
     }
 
     return { events, nextCursor };

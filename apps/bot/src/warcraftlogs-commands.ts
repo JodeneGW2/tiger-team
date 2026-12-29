@@ -1,3 +1,4 @@
+import { hmacSha256Bytes } from "@tiger/core/crypto";
 import type { LeaseLost } from "./capabilities/lease.ts";
 import { dieOnLeaseStop } from "./lease-stop.ts";
 import { Hex } from "effect/encoding";
@@ -53,10 +54,9 @@ const SCOPE = "wcl";
 const STALE_REPORT_MESSAGE = "The raid's report has changed since this summary was opened. Run /raid log to reopen the summary.";
 
 export async function reportControlTag(code: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`wcl-report:${code}`)));
+  const bytes = await hmacSha256Bytes(secret, `wcl-report:${code}`);
 
-  return Hex.encode(bytes.slice(0, 4));
+  return Hex.encode(bytes.subarray(0, 4));
 }
 
 const stepId = (secret: string, raid: number, fight: number, view: View, reportTag: string) => signCommandId(SCOPE, "pull", `${raid}_${fight}_${view}_${reportTag}`, secret);

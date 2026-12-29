@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { GUILD_TIME_ZONE } from "@tiger/core/raid-schedule";
 import { RAIDING_RANKS } from "./capabilities/planner.ts";
 import { raidLabel } from "./raid-label.ts";
-import { gameNames } from "./game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 import { D1Failed } from "./stores/d1.ts";
 import { MemberKeyStore } from "./stores/member-key-store.ts";
 import { RaidViewStore } from "./stores/raid-view-store.ts";

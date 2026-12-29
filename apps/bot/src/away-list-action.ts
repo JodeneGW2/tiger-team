@@ -1,9 +1,8 @@
+import { catchCapabilityStoreError, runCapabilityWithStore, type StoreQueryRunner } from "./capability-query.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
-import * as Result from "effect/Result";
-import { findLeaseLost } from "./capabilities/lease.ts";
 import {
   AWAY_LIST_ACCESS_UNAVAILABLE_MESSAGE,
   AWAY_LIST_UNAVAILABLE_MESSAGE,
@@ -48,35 +47,22 @@ export type AwayListActionOutcome =
   | { readonly kind: "refused"; readonly decision: typeof RefusedAwayList.Type }
   | { readonly kind: "unavailable_evidence"; readonly decision: typeof UnavailableEvidenceAwayList.Type; readonly cause?: D1Failed };
 
-type AwayListQueryRunner = <A>(program: Effect.Effect<A, D1Failed, MemberCommandStore>) => Effect.Effect<A, D1Failed>;
-
 function makeServices(
   { memberId, source, now }: AwayListActionRequest,
-  runQuery: AwayListQueryRunner,
+  runQuery: StoreQueryRunner<MemberCommandStore>,
   onCause: (error: D1Failed) => void,
 ) {
   const actor = { member_id: memberId };
 
-  function read<T>(
-    reason: AwayListUnavailableReason,
-    work: (store: MemberCommandStore["Service"]) => Effect.Effect<T, D1Failed>,
-  ) {
-    return runQuery(Effect.flatMap(MemberCommandStore, work)).pipe(
-      Effect.mapError(mapMemberCommandError),
-      Effect.catch(error => {
-        const lease = findLeaseLost(error);
-
-        if (lease !== null) return Effect.die(lease);
-
-        onCause(error);
-
-        return Effect.fail(new AwayListEvidenceUnavailable({
-          reason,
-          message: reason === "access" ? AWAY_LIST_ACCESS_UNAVAILABLE_MESSAGE : AWAY_LIST_UNAVAILABLE_MESSAGE,
-        }));
+  const read = <T>(reason: AwayListUnavailableReason, work: (store: MemberCommandStore["Service"]) => Effect.Effect<T, D1Failed>) =>
+    catchCapabilityStoreError(
+      runQuery(Effect.flatMap(MemberCommandStore, work)).pipe(Effect.mapError(mapMemberCommandError)),
+      onCause,
+      () => new AwayListEvidenceUnavailable({
+        reason,
+        message: reason === "access" ? AWAY_LIST_ACCESS_UNAVAILABLE_MESSAGE : AWAY_LIST_UNAVAILABLE_MESSAGE,
       }),
     );
-  }
 
   const authorize = () => read("access", store => store.profile(actor)).pipe(
     Effect.flatMap((profile): Effect.Effect<AuthorizedAwayList, AwayListDenied> => {
@@ -135,24 +121,13 @@ export function runAwayList(
 ): Effect.Effect<AwayListActionOutcome, never, MemberCommandStore> {
   if (request.memberId.trim() === "") return Exit.die(new Error("Away list actor memberId must not be empty."));
 
-  return Effect.gen(function* () {
-    const store = yield* MemberCommandStore;
-    let cause: D1Failed | undefined;
-
-    const services = makeServices(
-      request,
-      program => program.pipe(Effect.provideService(MemberCommandStore, store)),
-      error => { cause = error; },
-    );
-
-    const result = yield* Effect.result(runEffect(myTimeOff, null, services));
-
-    if (Result.isSuccess(result)) return toOutcome(result.success, cause);
-
-    if (result.failure instanceof InvalidInput) return yield* Effect.die(result.failure);
-
-    return toOutcome(result.failure, cause);
-  });
+  return runCapabilityWithStore(
+    MemberCommandStore,
+    (runQuery, onCause) => runEffect(myTimeOff, null, makeServices(request, runQuery, onCause)).pipe(
+      Effect.catch(failure => failure instanceof InvalidInput ? Effect.die(failure) : Effect.succeed(failure)),
+    ),
+    toOutcome,
+  );
 }
 
 export function myTimeOffTool(

@@ -49,7 +49,7 @@ import {
 } from "./discord-rest.ts";
 import { decodeRoleMap } from "./member-roles.ts";
 import { nonceFor } from "./nonce.ts";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { adminRead } from "./discord-calls.ts";
 
 const SCOPE = "cpost";

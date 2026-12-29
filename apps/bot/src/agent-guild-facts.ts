@@ -7,7 +7,7 @@ import type { ReadOnlyTextTool } from "@tiger/core/text-model";
 import { RequestTime } from "./capabilities/contract.ts";
 import { GuildFactsRecords, guildFacts, type Arguments, type RosterInput } from "./capabilities/guild-facts.ts";
 import { containsText, since } from "./domain/guild-record-filters.ts";
-import { gameNames } from "./game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 import type { BotOperation } from "./operation-layer.ts";
 import type { D1Failed } from "./stores/d1.ts";
 import { GuildFactsStore, type CharacterLookupRow, type RankCountRow } from "./stores/guild-facts-store.ts";

@@ -47,8 +47,53 @@ export function eventFailure<Source extends Schema.Top, Reason extends Schema.To
   ]);
 }
 
-export function refuse<Source extends string, Reason extends string>(eventId: string, source: Source, status: EventRefusalStatus, reason: Reason, message: string) {
+export function refuse<Source extends string, Status extends number, Reason extends string>(eventId: string, source: Source, status: Status, reason: Reason, message: string) {
   return Effect.fail({ outcome: "refused" as const, eventId, source, reason, status, message });
+}
+
+export function failSourceRefusal<Source extends string, Status extends number, Reason extends string>(
+  source: Source,
+  status: Status,
+  reason: Reason,
+  message: string,
+) {
+  return Effect.fail({ outcome: "refused" as const, source, reason, status, message });
+}
+
+export function failSourceUnavailable<Source extends string, Reason extends string>(
+  source: Source,
+  reason: Reason,
+  message: string,
+) {
+  return Effect.fail({ outcome: "unavailable_evidence" as const, source, reason, message });
+}
+
+export function failRefusal<Fields extends Record<string, unknown>, Status extends number, Reason extends string>(
+  fields: Fields,
+  status: Status,
+  reason: Reason,
+  message: string,
+) {
+  return Effect.fail({ outcome: "refused" as const, ...fields, reason, status, message });
+}
+
+export function failUnavailable<Fields extends Record<string, unknown>>(
+  fields: Fields,
+  message: string,
+) {
+  return Effect.fail({ outcome: "unavailable_evidence" as const, ...fields, message });
+}
+
+export function refuseOwnerEdit<Source extends string>(
+  eventId: string,
+  source: Source,
+  failure: { readonly status: OwnerRefusalStatus; readonly error: string; readonly conflict?: "key_conflict" | undefined },
+) {
+  if (failure.conflict === "key_conflict") {
+    return refuse(eventId, source, 409 as const, "key_conflict" as const, failure.error);
+  }
+
+  return refuse(eventId, source, failure.status, ownerRefusalReason(failure.status, failure.error), failure.error);
 }
 
 export function assertActor(memberId: string): Effect.Effect<void> {

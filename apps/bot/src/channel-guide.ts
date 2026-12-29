@@ -1,3 +1,4 @@
+import { DISCORD_SNOWFLAKE_PATTERN, Snowflake } from "@tiger/core/discord-id";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -23,11 +24,9 @@ interface ChannelGuide {
 
 const MISSING_RETRY_MS = 60 * 60_000;
 
-const SNOWFLAKE = /^\d{17,20}$/u;
-
 const TEXT_CHANNEL = 0;
 
-const decodeChannels = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ id: Schema.String.check(Schema.isPattern(SNOWFLAKE)), type: Schema.Finite, name: Schema.String })));
+const decodeChannels = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ id: Snowflake, type: Schema.Finite, name: Schema.String })));
 
 export const runChannelGuide = (
   env: ChannelGuideEnv,
@@ -45,7 +44,7 @@ export const runChannelGuide = (
   const missingKey = `${event}_missing`;
   const marker = `${DISCORD_POST_MARKER_PREFIX}${slug}`;
 
-  if (override !== undefined && override !== "" && !SNOWFLAKE.test(override)) {
+  if (override !== undefined && override !== "" && !DISCORD_SNOWFLAKE_PATTERN.test(override)) {
     return Effect.fail(new D1Failed({ operation: "channel-guide.run", cause: new Error(`The ${channelName} channel ID is invalid`) }));
   }
 

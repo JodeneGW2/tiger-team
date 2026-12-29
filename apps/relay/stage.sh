@@ -10,7 +10,7 @@ mkdir -p "$dest/apps/relay" "$dest/packages/core/src" "$dest/node_modules/@tiger
 cp package.json "$dest/"
 cp -R apps/relay/package.json apps/relay/src "$dest/apps/relay/"
 cp packages/core/package.json "$dest/packages/core/"
-cp packages/core/src/discord-gateway.ts packages/core/src/relay-ingress.ts packages/core/src/request-hooks.ts packages/core/src/schema.ts "$dest/packages/core/src/"
+cp packages/core/src/bounded-stream.ts packages/core/src/crypto.ts packages/core/src/discord-gateway.ts packages/core/src/discord-id.ts packages/core/src/relay-ingress.ts packages/core/src/request-hooks.ts packages/core/src/schema.ts "$dest/packages/core/src/"
 effect=$(cd apps/relay && node -p 'require("node:path").dirname(require.resolve("effect/package.json"))')
 cp -R "$effect" "$dest/node_modules/effect"
 ln -s ../../packages/core "$dest/node_modules/@tiger/core"

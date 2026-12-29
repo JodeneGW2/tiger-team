@@ -9,7 +9,7 @@ import { canRunLoot, creditedRaidCounts, creditedRaids, currentSeason, lastAward
 import { run as runEffect } from "../run-effect.ts";
 import { D1Failed } from "../../src/stores/d1.ts";
 import { botStoresLayer } from "../../src/stores/layers.ts";
-import { NO_CHARACTER } from "../../src/game-name.ts";
+import { NO_CHARACTER } from "@tiger/core/game-name";
 import { QuartermasterStore, QuartermasterStoreError } from "../../src/stores/quartermaster-store.ts";
 
 const NOW = "2026-09-10T12:00:00.000Z";

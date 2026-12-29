@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ProfileSettingsInput as OwnerProfileSettingsInput, ProfileSettingsResult } from "../stores/member-command-store.ts";
 import { isValidTimezone } from "../stores/member-policy.ts";
+import { assertActor, failSourceRefusal as refuse, failSourceUnavailable as failUnavailable } from "./event-refusal.ts";
 import { type Capability, defineContract, strictFields } from "./contract.ts";
 import { PlainJsonInput, trimmedCodePoints } from "./effect-parameters.ts";
 
@@ -194,23 +195,6 @@ export function profileSettingsFields(input: ProfileSettingsInput): typeof Updat
   return fields;
 }
 
-function refuse(
-  source: ProfileSettingsSource,
-  status: ProfileSettingsRefusalStatus,
-  reason: ProfileSettingsRefusalReason,
-  message: string,
-): Effect.Effect<never, ProfileSettingsFailure> {
-  return Effect.fail<ProfileSettingsFailure>({ outcome: "refused", source, reason, status, message });
-}
-
-function failUnavailable(
-  source: ProfileSettingsSource,
-  reason: ProfileSettingsUnavailableReason,
-  message: string,
-): Effect.Effect<never, ProfileSettingsFailure> {
-  return Effect.fail<ProfileSettingsFailure>({ outcome: "unavailable_evidence", source, reason, message });
-}
-
 function failUnknownCommit(
   source: ProfileSettingsSource,
   message: string,
@@ -246,9 +230,7 @@ export const profileSettings: Capability<typeof profileSettingsContract, Profile
       ProfileSettingsEvidenceUnavailable: missing => failUnavailable(source, missing.reason, missing.message),
     }));
 
-    if (authorized.memberId.trim() === "") {
-      return yield* Effect.die(new Error("Authorization returned an empty memberId."));
-    }
+    yield* assertActor(authorized.memberId);
 
     const saved = yield* authorized.save(ownerInput).pipe(Effect.catchTags({
       ProfileSettingsEvidenceUnavailable: missing => failUnavailable(source, missing.reason, missing.message),

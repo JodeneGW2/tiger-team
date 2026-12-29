@@ -11,7 +11,7 @@ import { eventSignupOperation } from "../src/capabilities/event-signup.ts";
 import { rosterSaveProposalId } from "../src/capabilities/roster-save.ts";
 import { nonceFor } from "../src/nonce.ts";
 import { prizedVersion } from "../src/domain/qm-items.ts";
-import { sha256Hex } from "../src/sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { characterVersion } from "../src/stores/member-policy.ts";
 
 test("sha256Hex, prizedVersion, and drawOrder keep identical hex outputs", async () => {

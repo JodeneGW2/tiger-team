@@ -1,4 +1,4 @@
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Schema from "effect/Schema";
 import { crewRaiders, type CrewRaider } from "@tiger/core/crews";
 import { CHARACTER_CLASSES } from "@tiger/core/character-classes";

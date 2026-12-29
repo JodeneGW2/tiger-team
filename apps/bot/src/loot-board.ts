@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import { recoverEffectWith, reportDefect } from "./background-failures.ts";
 import * as Schema from "effect/Schema";
 
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { readLegendaryBoard } from "./domain/legendary-actions.ts";
 import { InvalidLegendaryOrderError } from "./domain/legendary-positions.ts";
 import { currentSeason, ledgerStandings, prizedItemCount, seasonAwards } from "./domain/quartermaster.ts";

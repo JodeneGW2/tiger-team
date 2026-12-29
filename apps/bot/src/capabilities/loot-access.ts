@@ -44,7 +44,3 @@ export const LOOT_GEAR_ACCESS = {
 } as const satisfies Record<string, ToolAccess>;
 
 export type LootGearMemberToolName = keyof typeof LOOT_GEAR_MEMBER_ACCESS;
-
-export type LootGearOfficerToolName = keyof typeof LOOT_GEAR_OFFICER_ACCESS;
-
-export type LootGearToolName = keyof typeof LOOT_GEAR_ACCESS;

@@ -36,7 +36,7 @@
       "apps/bot/src/agent-guild-facts.ts",
       "apps/bot/src/domain/guild-record-filters.ts",
       "apps/bot/src/capabilities/guild-facts.ts",
-      "apps/bot/src/game-name.ts",
+      "packages/core/src/game-name.ts",
       "apps/bot/src/agent-request.ts",
       "apps/bot/src/agent-prompt.ts",
       "apps/bot/src/agent-skills-data.ts",

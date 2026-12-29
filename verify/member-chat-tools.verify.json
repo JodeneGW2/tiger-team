@@ -1,6 +1,9 @@
 {
   "family": "member-chat-tools",
   "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
+  "sources": [
+    "apps/bot/src/capability-query.ts"
+  ],
   "promises": [
     "Date and default /raid withdraw refuse parallel or tied upcoming raids without changing signups, and ordinary /raid withdraw without a signup or event place leaves no out row or chose marker while preserving reminder and card opt-outs and independent multi-event retries.",
     "A failed member scan logs the operation and failure class without the uploaded data.",

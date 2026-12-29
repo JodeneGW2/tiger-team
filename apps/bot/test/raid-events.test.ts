@@ -15,11 +15,12 @@ import { drainPendingSignupObligations } from "../src/events-signup-projection.t
 import { cancelEventSeries } from "../src/events-series.ts";
 import { EventStore } from "../src/events-store.ts";
 import { runStoreSignupWithProjection, sqliteEventSql } from "./event-store-fixture.ts";
+import { cancelRaidEvent } from "../src/events-runs.ts";
 import { editGuildRun, handleEventApi, prepareEventComponent, runEventMaintenance, type EventAppEnv } from "../src/events.ts";
 import { resolveCommandRaids } from "../src/domain/raid-commands.ts";
 import { moveOptionalRaidCards, syncRaidRecord } from "../src/events-raid-record.ts";
 import { run, run as runTestEffect, type WithDb, runPrepared, runPure } from "./run-effect.ts";
-import { cancelRaidCard, cancelRaidEverywhere, signupWithdraw } from "../src/raid-commands.ts";
+import { cancelRaidEverywhere, signupWithdraw } from "../src/raid-commands.ts";
 import { createDiscordGlobalLimit, withDiscordGlobalLimit } from "@tiger/core/discord";
 import { applyRaidSignup, applyRaidWithdrawal } from "../src/raid-event-signup.ts";
 import { effectTools } from "./bound-tools.ts";
@@ -648,8 +649,12 @@ test("raid commands and the signup tool write through the raid event", async () 
   assert.deepEqual(await attendees(), []);
   assert.deepEqual(signups(1).map(row => row.state), ["out", "out"]);
 
-  assert.match(await runTestEffect(env, cancelRaidCard(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), 1, MEMBERS[0], NOW)) ?? "", /Only a current officer/u, "a member cannot cancel the event card");
-  assert.equal(await runTestEffect(env, cancelRaidCard(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), 1, OFFICER, NOW)), null);
+  const memberCancel = await runTestEffect(env, cancelRaidEvent(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), created.id, MEMBERS[0], NOW));
+
+  assert.match("error" in memberCancel ? memberCancel.error : "", /Only a current officer/u, "a member cannot cancel the event card");
+  const officerCancel = await runTestEffect(env, cancelRaidEvent(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), created.id, OFFICER, NOW));
+
+  assert.equal("error" in officerCancel, false);
   assert.equal((await saved(await call(OFFICER, "GET", `raids/${created.id}`))).status, "cancelled");
 });
 
@@ -797,7 +802,7 @@ test("an opt-out before any signup follows the time and raid state rules of the 
   assert.partialDeepStrictEqual(await runTestEffect(env, applyRaidWithdrawal(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), MEMBERS[2], await record(), "2026-10-29T01:00:00.000Z", "command")), { kind: "outcome", outcome: "past" }, "signups close at the start");
   assert.deepEqual(signups(1), [], "a refused opt-out saves nothing");
 
-  assert.equal(await runTestEffect(env, cancelRaidCard(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), 1, OFFICER, NOW)), null);
+  assert.equal("error" in await runTestEffect(env, cancelRaidEvent(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), created.id, OFFICER, NOW)), false);
   assert.equal((await saved(await call(OFFICER, "GET", `raids/${created.id}`))).status, "cancelled");
   assert.partialDeepStrictEqual(await runTestEffect(env, applyRaidWithdrawal(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), MEMBERS[1], await record(), NOW, "command")), { kind: "outcome", outcome: "cancelled" });
   assert.deepEqual(signups(1), []);
@@ -841,7 +846,7 @@ test("a raid cancel changes the event first: a refused member changes nothing, a
   assert.deepEqual(record(), { status: "planned", cancel_reason: null }, "the record did not change");
   assert.equal(await eventStatus(), "published");
 
-  assert.equal(await runTestEffect(env, cancelRaidCard(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), 1, OFFICER, NOW)), null);
+  assert.equal("error" in await runTestEffect(env, cancelRaidEvent(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), created.id, OFFICER, NOW)), false);
   assert.equal(await eventStatus(), "cancelled");
   assert.deepEqual(await runTestEffect(env, cancelRaidEverywhere(env, withDiscordGlobalLimit(transport, createDiscordGlobalLimit()), 1, OFFICER, "Server maintenance.", NOW)), { outcome: "cancelled" }, "the retry completes the cancel");
   assert.deepEqual(record(), { status: "cancelled", cancel_reason: "Server maintenance." });

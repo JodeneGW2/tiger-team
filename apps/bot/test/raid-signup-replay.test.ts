@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import * as Schema from "effect/Schema";
 import { readRaid } from "../src/domain/raid-commands.ts";
-import { sha256Hex } from "../src/sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import type { D1Database } from "@tiger/core/d1-types";
 import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { eventTools } from "../src/agent-events.ts";

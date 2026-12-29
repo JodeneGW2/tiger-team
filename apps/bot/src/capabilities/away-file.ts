@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import type { AwayConfirmOutcome } from "../stores/member-command-store.ts";
 import { isRaidRank } from "../stores/member-policy.ts";
 import { AGENT_TOOLS } from "../agent-tool-registry.ts";
+import { assertActor, failSourceRefusal as refuse, failSourceUnavailable as failUnavailable } from "./event-refusal.ts";
 import { wireTool } from "./projection.ts";
 import { AWAY_REASONS, type AwayFiled, type AwayFiling } from "./away-data.ts";
 import { AwayDraftId } from "./away-draft.ts";
@@ -314,23 +315,6 @@ export const awayConfirmContract = defineContract({
   annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
 });
 
-function refuse(
-  source: AwayConfirmSource,
-  status: AwayFileRefusalStatus,
-  reason: AwayFileRefusalReason,
-  message: string,
-): Effect.Effect<never, AwayFileFailure> {
-  return Effect.fail<AwayFileFailure>({ outcome: "refused", source, reason, status, message });
-}
-
-function failUnavailable(
-  source: AwayConfirmSource,
-  reason: AwayFileUnavailableReason,
-  message: string,
-): Effect.Effect<never, AwayFileFailure> {
-  return Effect.fail<AwayFileFailure>({ outcome: "unavailable_evidence", source, reason, message });
-}
-
 function failUnknownCommit(
   source: AwayConfirmSource,
   draftId: string,
@@ -343,15 +327,9 @@ function verifyAuthorizedCaller(
   source: AwayConfirmSource,
   caller: { readonly memberId: string; readonly rank: string },
 ): Effect.Effect<void, AwayFileFailure> {
-  if (caller.memberId.trim() === "") {
-    return Effect.die(new Error("Authorization returned an empty memberId."));
-  }
-
-  if (!isRaidRank(caller.rank)) {
-    return refuse(source, 403, "forbidden", AWAY_FILE_FORBIDDEN_MESSAGE);
-  }
-
-  return Effect.void;
+  return assertActor(caller.memberId).pipe(
+    Effect.andThen(isRaidRank(caller.rank) ? Effect.void : refuse(source, 403, "forbidden", AWAY_FILE_FORBIDDEN_MESSAGE)),
+  );
 }
 
 function mapDeniedOrUnavailable(source: AwayConfirmSource) {

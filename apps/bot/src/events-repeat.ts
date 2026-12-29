@@ -1,3 +1,4 @@
+import { DISCORD_SNOWFLAKE_PATTERN } from "@tiger/core/discord-id";
 import type { EventRefusalStatus, OwnerRefusalStatus } from "./capabilities/event-refusal.ts";
 import { EventId, isEventId } from "./capabilities/events-inputs.ts";
 import * as Effect from "effect/Effect";
@@ -34,8 +35,6 @@ export const EVENT_REPEAT_LEASE_RENEW_STEP_MS = 15_000;
 const LIST_LIMIT = 50;
 
 const PRUNE_LIMIT = 100;
-
-const CHANNEL_ID_PATTERN = /^\d{17,20}$/u;
 
 export const KEY_CONFLICT_MESSAGE = "This request key was already used for another event.";
 
@@ -811,7 +810,7 @@ export function confirmEventRepeatOccurrence(
     Option.isNone(parsedWriter)
     || !isEventId(request.eventId)
     || request.creatorId.trim().length === 0
-    || !CHANNEL_ID_PATTERN.test(request.channelId)
+    || !DISCORD_SNOWFLAKE_PATTERN.test(request.channelId)
   ) {
     return Effect.succeed({ kind: "denied", status: 400, reason: "invalid", message: INVALID_WRITER_MESSAGE });
   }

@@ -1,3 +1,5 @@
+import { Base64Url } from "effect/encoding";
+import { decodeBase64UrlStrict } from "@tiger/core/crypto";
 import { Temporal } from "@js-temporal/polyfill";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -36,7 +38,7 @@ function packIdentity(actorId: string, openingId: string): string {
   view.setBigUint64(0, BigInt(decodeSnowflake(actorId)));
   view.setBigUint64(8, BigInt(decodeSnowflake(openingId)));
 
-  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return Base64Url.encode(bytes);
 }
 
 export function dungeonPostId(actorId: string, openingId: string, secret: string): Promise<string> {
@@ -47,9 +49,9 @@ export async function readDungeonFormId(customId: string, action: "save" | "post
   const signed = await verifyCommandId(customId, secret);
 
   if (signed?.scope !== "dungeon" || signed.action !== action || !/^[A-Za-z0-9_-]{22}$/u.test(signed.reference)) return null;
-  const bytes = Uint8Array.from(atob(signed.reference.replaceAll("-", "+").replaceAll("_", "/") + "=="), value => value.charCodeAt(0));
+  const bytes = decodeBase64UrlStrict(signed.reference);
 
-  if (bytes.length !== 16) return null;
+  if (bytes === null || bytes.length !== 16) return null;
   const view = new DataView(bytes.buffer);
   const actor = decodeSnowflakeOption(view.getBigUint64(0).toString());
   const opening = decodeSnowflakeOption(view.getBigUint64(8).toString());

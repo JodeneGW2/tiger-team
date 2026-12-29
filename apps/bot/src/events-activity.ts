@@ -1,5 +1,5 @@
 import { ISO_DATETIME_UTC_PATTERN } from "./domain/date-patterns.ts";
-import { readBoundedText } from "./bounded-text.ts";
+import { readStreamText } from "@tiger/core/bounded-stream";
 import type { DiscordFetch } from "@tiger/core/discord";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -68,22 +68,14 @@ function reply<Value>(value: Value, status = 200): Response {
 
 async function boundedJson(source: Request | Response, limit: number): Promise<Schema.Json | undefined> {
   if (source.headers.get("Content-Type")?.split(";")[0]?.trim() !== "application/json") return undefined;
-  const reader = source.body?.getReader();
-
-  if (reader === undefined) return undefined;
 
   try {
-    const text = await readBoundedText(reader, limit, new TextDecoder("utf-8", { fatal: true }));
+    const text = await readStreamText(source.body, limit, new TextDecoder("utf-8", { fatal: true }));
 
-    if (text === null) {
-      await reader.cancel();
-
-      return undefined;
-    }
+    if (text === null) return undefined;
 
     return decodeJson(JSON.parse(text, (key, value) => key === "__proto__" ? undefined : value));
   } catch { return undefined; }
-  finally { reader.releaseLock(); }
 }
 
 function activityOrigin(env: EventAppEnv): string {

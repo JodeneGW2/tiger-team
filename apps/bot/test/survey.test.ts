@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { looseStruct } from "@tiger/core/schema";
 import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { signCommandId, type CommandComponentInput, type CommandInput } from "../src/command-context.ts";
-import { handleSurveyCommand, prepareSurveyComponent, runSurveys, surveyTotals, totalsText, type SurveyEnv } from "../src/survey.ts";
+import { handleSurveyCommand, prepareSurveyComponent, runSurveys, type SurveyEnv } from "../src/survey.ts";
 import { createDiscordGlobalLimit, withDiscordGlobalLimit } from "@tiger/core/discord";
 import { run, type WithDb, runPrepared } from "./run-effect.ts";
 
@@ -510,17 +510,6 @@ test("a failed post is tried again on the next tick, and counted", async () => {
   f.database.close();
 });
 
-test("old monthly answers still count and small groups keep comments private", async () => {
-  const f = fixture();
-  const save = f.database.prepare("INSERT INTO survey_responses VALUES ('2026-09', ?, ?, 3, 5, ?, ?)");
-
-  save.run(MEMBER, 4, "More boss notes", DEC_21);
-  save.run(RAIDER, 5, null, DEC_21);
-  assert.match(totalsText("2026-09", await run(f.env.DB, surveyTotals("2026-09"))), /2 answers\n\n\*\*Averages from 1 to 5\*\*\n• Our raid time is well used: 4\.5/u);
-  assert.match(totalsText("2026-09", await run(f.env.DB, surveyTotals("2026-09"))), /1 comment\(s\) hidden: fewer than 3 people answered/u);
-  f.database.close();
-});
-
 test("an old monthly invitation button says the survey is closed", async () => {
   const f = fixture();
   const old = await signCommandId("survey", "open", "2026_09", SECRET);
@@ -599,16 +588,6 @@ test("a name change between the preview check and the approval batch prevents ap
   assert.match((await previewAndSend(f, draft)).data.content ?? "", /Nothing new was sent/u);
   assert.equal(state(f).state, "draft");
   assert.deepEqual(jobIds(f, "survey-invite:"), []);
-});
-
-test("a long survey report shows complete comments and counts the rest", () => {
-  const comments = Array.from({ length: 20 }, (_, index) => `${index} ${"word ".repeat(60)}end`);
-  const text = totalsText("2026-09", { answers: 20, averages: [3, 4, 5], comments });
-  const shown = text.split("\n").filter(line => line.startsWith("> "));
-
-  assert.ok(text.length <= 1_950);
-  assert.ok(shown.length > 0 && shown.every(line => line.endsWith("end")));
-  assert.ok(text.endsWith(`+${comments.length - shown.length} more`));
 });
 
 test("restoring a skipped on-demand survey enforces the 5-draft limit and still allows monthly restore", async t => {

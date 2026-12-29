@@ -25,7 +25,7 @@ import {
   type GuildFactsCaller,
   type GuildFactsInput,
 } from "../src/capabilities/guild-facts.ts";
-import { NO_CHARACTER } from "../src/game-name.ts";
+import { NO_CHARACTER } from "@tiger/core/game-name";
 import { SKILL_FILES } from "../src/agent-skills-data.ts";
 import { RUN_TOKEN_SECRET, Stack } from "./agent-live/stack.ts";
 import { createDiscordGlobalLimit, withDiscordGlobalLimit } from "@tiger/core/discord";

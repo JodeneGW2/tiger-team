@@ -3,7 +3,6 @@
   "scope": "Focused offline checks. Full repository and deployed checks run in hosted CI.",
   "promises": [
     "The chat tool and the survey form use the same title and question checks. An invalid edit stops before a draft read.",
-    "Survey totals keep comments separate and count any whole comments that do not fit.",
     "Only the active Guild Master opens the survey controls, edits a draft, previews, sends, skips or restores. Every signed control checks the GM again when it is pressed.",
     "Surveys are manual only. On no date does a tick DM the GM, remind anyone, make a draft or send a survey, with one GM, no GM or two GMs. An old queued survey-gm: prompt is completed without a DM, even for the sole GM with a pending draft. The GM asks for the monthly template through /officer members survey or the survey chat. A draft nobody sent by the end of its month is never sent.",
     "No member gets a survey invite before the GM approves a recipient preview that matches the current list. A changed list, an old card or a second press sends nothing. The survey opens and its recipient list is saved in one batch. A failed approval leaves no recipients for a later send.",

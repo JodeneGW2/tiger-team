@@ -1,4 +1,5 @@
-import { readBoundedText } from "./bounded-text.ts";
+import { readBoundedText } from "@tiger/core/bounded-stream";
+import { Base64 } from "effect/encoding";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -156,7 +157,7 @@ interface TokenFlight {
 }
 
 const requestToken = Effect.fnUntraced(function*<R>(http: WclHttp<R>, config: WclConfig, now: () => number) {
-  const reply = yield* http.post(TOKEN_URL, { authorization: `Basic ${btoa(`${config.clientId}:${config.clientSecret}`)}`, "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, "grant_type=client_credentials");
+  const reply = yield* http.post(TOKEN_URL, { authorization: `Basic ${Base64.encode(`${config.clientId}:${config.clientSecret}`)}`, "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, "grant_type=client_credentials");
 
   if (reply.status === 401 || reply.status === 403 || reply.status === 400) return yield* wclError("access_denied");
 

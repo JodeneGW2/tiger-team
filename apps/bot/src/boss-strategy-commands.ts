@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import { DISCORD_POST_MARKER_PREFIX, DiscordHttpError, discordFetchWithRetry, postOnce, PostOnceError, withHiddenMarker, type DiscordActionRow, type DiscordFetch, type DiscordMessagePayload, DISCORD_API } from "@tiger/core/discord";
 import { parseStrategyEditText, renderBossStrategy, STRATEGY_LIMITS, strategyToEditText, type BossStrategy } from "@tiger/core/boss-strategy";
 import { clearPostOnceAttempts, discordMessages, postOnceLedger, type DiscordMessagesEnv } from "./discord-rest.ts";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { ApprovalStore } from "./stores/approval-store.ts";
 import { D1Failed, tryD1 } from "./stores/d1.ts";
 import { PostOnceStore } from "./stores/post-once-store.ts";

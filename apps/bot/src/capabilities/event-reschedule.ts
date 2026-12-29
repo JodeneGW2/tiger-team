@@ -1,4 +1,4 @@
-import { EventRefusalStatus, EventEditRefusalReason, assertEventSnapshot, eventFailure, ownerRefusalReason, refuse } from "./event-refusal.ts";
+import { EventRefusalStatus, EventEditRefusalReason, assertEventSnapshot, eventFailure, refuse, refuseOwnerEdit } from "./event-refusal.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -184,13 +184,7 @@ function settleOwnerResult(
   applied: EventRescheduleOwnerResult,
   requireReplay = false,
 ): Effect.Effect<EventRescheduleOutput, EventRescheduleFailure> {
-  if ("error" in applied) {
-    if (applied.conflict === "key_conflict") {
-      return refuse(eventId, source, 409, "key_conflict", applied.error);
-    }
-
-    return refuse(eventId, source, applied.status, ownerRefusalReason(applied.status, applied.error), applied.error);
-  }
+  if ("error" in applied) return refuseOwnerEdit(eventId, source, applied);
 
   const error = editReceiptError("Reschedule", eventId, applied, requireReplay);
 

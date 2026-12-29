@@ -1,4 +1,4 @@
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import { Temporal } from "@js-temporal/polyfill";
 import { foldName } from "@tiger/core/name-fold";

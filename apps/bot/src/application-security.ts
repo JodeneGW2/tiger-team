@@ -1,5 +1,6 @@
+import { readStreamText } from "@tiger/core/bounded-stream";
+import { importHmacSha256Key, sha256Hex } from "@tiger/core/crypto";
 import * as Result from "effect/Result";
-import { readBoundedText } from "./bounded-text.ts";
 import { Hex } from "effect/encoding";
 
 const encoder = new TextEncoder();
@@ -25,7 +26,7 @@ export function applicationSignatures(secret: string) {
     throw new Error("FORM_SECRET must contain at least 32 characters.");
   }
 
-  const key = crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  const key = importHmacSha256Key(secret, ["sign", "verify"]);
 
   return {
     async sign(purpose: SignaturePurpose, value: string): Promise<string> {
@@ -40,8 +41,8 @@ export function applicationSignatures(secret: string) {
   };
 }
 
-export async function applicationDigest(value: string): Promise<string> {
-  return Hex.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value))));
+export function applicationDigest(value: string): Promise<string> {
+  return sha256Hex(value);
 }
 
 export type ApplicationCookieName = "tt_draft" | "sent" | "tt_status";
@@ -84,23 +85,15 @@ export async function readApplicationForm(request: Request, byteLimit = maxFormB
     return { ok: false, status: 400 };
   }
 
-  const reader = request.body.getReader();
-
   let text: string | null;
 
   try {
-    text = await readBoundedText(reader, byteLimit, new TextDecoder("utf-8", { fatal: true }));
-
-    if (text === null) {
-      await reader.cancel();
-
-      return { ok: false, status: 413 };
-    }
+    text = await readStreamText(request.body, byteLimit, new TextDecoder("utf-8", { fatal: true }));
   } catch {
     return { ok: false, status: 400 };
-  } finally {
-    reader.releaseLock();
   }
+
+  if (text === null) return { ok: false, status: 413 };
 
   const form = new URLSearchParams(text);
   const fields = new Set<string>();

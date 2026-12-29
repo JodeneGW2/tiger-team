@@ -1,3 +1,4 @@
+import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import { type D1Failed } from "./stores/d1.ts";
 import { EventCalendarStore, type PersonalCalendarRaidRow } from "./stores/event-calendar-store.ts";
@@ -10,29 +11,16 @@ const TOKEN = /^(\d{17,20})\.([A-Za-z0-9_-]{43})$/u;
 
 const encoder = new TextEncoder();
 
-async function signingKey(secret: string, use: "sign" | "verify"): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [use]);
-}
-
-function tokenBody(memberId: string): Uint8Array<ArrayBuffer> {
-  return encoder.encode(`calendar:${memberId}`);
-}
-
 export async function calendarToken(memberId: string, secret: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", await signingKey(secret, "sign"), tokenBody(memberId)));
-  const signature = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-
-  return `${memberId}.${signature}`;
+  return `${memberId}.${await hmacSha256Base64Url(secret, `calendar:${memberId}`)}`;
 }
 
 async function memberFromToken(token: string, secret: string): Promise<string | null> {
   const match = TOKEN.exec(token);
 
   if (match?.[1] === undefined || match[2] === undefined) return null;
-  const bytes = Uint8Array.from(atob(match[2].replaceAll("-", "+").replaceAll("_", "/") + "="), character => character.charCodeAt(0));
-  const valid = await crypto.subtle.verify("HMAC", await signingKey(secret, "verify"), bytes, tokenBody(match[1]));
 
-  return valid ? match[1] : null;
+  return (await hmacSha256VerifyBase64Url(secret, `calendar:${match[1]}`, match[2])) ? match[1] : null;
 }
 
 function escapeText(value: string): string {

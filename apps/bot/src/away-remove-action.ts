@@ -1,10 +1,10 @@
+import { catchCapabilityStoreError, runCapabilityWithStore, type StoreQueryRunner } from "./capability-query.ts";
 import { awayWrite } from "./away-write.ts";
 import { failureOutcome } from "./store-effects.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
-import { findLeaseLost } from "./capabilities/lease.ts";
 import {
   AWAY_REMOVE_ACCESS_UNAVAILABLE_MESSAGE,
   AWAY_REMOVE_FORBIDDEN_MESSAGE,
@@ -53,8 +53,6 @@ export type AwayRemoveClaimedActionOutcome =
   | AwayRemoveActionOutcome
   | { readonly kind: "claim_lost" };
 
-type AwayRemoveQueryRunner = <A>(program: Effect.Effect<A, D1Failed, MemberCommandStore>) => Effect.Effect<A, D1Failed>;
-
 const AWAY_REMOVE_UNAVAILABLE_MESSAGE = "Away notice removal is unavailable. Nothing was changed. Try again.";
 
 function resolvePayload(
@@ -70,7 +68,7 @@ function resolvePayload(
 
 function makeServices(
   request: AwayRemoveActionRequest | ClaimedAwayRemoveActionRequest | AwayRemoveActionContext,
-  runQuery: AwayRemoveQueryRunner,
+  runQuery: StoreQueryRunner<MemberCommandStore>,
   onCause: (error: D1Failed) => void,
 ) {
   const calendarClaim = "calendarClaim" in request ? request.calendarClaim : undefined;
@@ -82,21 +80,17 @@ function makeServices(
 
     const actor = { member_id: request.memberId };
 
-    return runQuery(Effect.flatMap(MemberCommandStore, store =>
-      store.profile(actor).pipe(Effect.map(profile => ({ profile, supportsBatch: store.supportsBatch }))))).pipe(
-      Effect.mapError(mapMemberCommandError),
-      Effect.catch(error => {
-        const lease = findLeaseLost(error);
-
-        if (lease !== null) return Effect.die(lease);
-
-        onCause(error);
-
-        return Effect.fail(new AwayRemoveEvidenceUnavailable({
-          reason: "access",
-          message: AWAY_REMOVE_ACCESS_UNAVAILABLE_MESSAGE,
-        }));
+    return catchCapabilityStoreError(
+      runQuery(Effect.flatMap(MemberCommandStore, store =>
+        store.profile(actor).pipe(Effect.map(profile => ({ profile, supportsBatch: store.supportsBatch }))))).pipe(
+        Effect.mapError(mapMemberCommandError),
+      ),
+      onCause,
+      () => new AwayRemoveEvidenceUnavailable({
+        reason: "access",
+        message: AWAY_REMOVE_ACCESS_UNAVAILABLE_MESSAGE,
       }),
+    ).pipe(
       Effect.flatMap(({ profile, supportsBatch }): Effect.Effect<AuthorizedAwayRemove, AwayRemoveDenied | AwayRemoveEvidenceUnavailable> => {
         if (profile === null) {
           return Effect.fail(new AwayRemoveDenied({
@@ -191,18 +185,9 @@ export function runAwayRemove(
 
   if (invalid !== null) return Effect.succeed({ kind: "invalid", error: invalid });
 
-  return Effect.gen(function* () {
-    const store = yield* MemberCommandStore;
-    let cause: D1Failed | undefined;
-
-    const services = makeServices(
-      request,
-      program => program.pipe(Effect.provideService(MemberCommandStore, store)),
-      error => { cause = error; },
-    );
-
-    const result = yield* Effect.result(run(awayRemove, payload, services));
-
-    return toOutcome(result, cause);
-  });
+  return runCapabilityWithStore(
+    MemberCommandStore,
+    (runQuery, onCause) => Effect.result(run(awayRemove, payload, makeServices(request, runQuery, onCause))),
+    toOutcome,
+  );
 }

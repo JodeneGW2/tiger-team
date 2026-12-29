@@ -4,7 +4,7 @@ import { crewOfRaidTitle } from "@tiger/core/crews";
 import { Temporal } from "@js-temporal/polyfill";
 import { GUILD_TIME_ZONE } from "@tiger/core/raid-schedule";
 import { readRoster, resolveCommandRaids } from "./domain/raid-commands.ts";
-import { postName } from "./game-name.ts";
+import { postName } from "@tiger/core/game-name";
 import { dateLabel, rankLabel, roleLabel } from "./labels.ts";
 import { type D1Failed } from "./stores/d1.ts";
 import { RaidStore, signedForRole } from "./stores/raid-store.ts";

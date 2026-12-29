@@ -29,7 +29,7 @@ import type { WclEnv } from "./warcraftlogs-client.ts";
 import { WarcraftLogs } from "./cartridges/warcraftlogs/service.ts";
 import { askOfficersToPick } from "./warcraftlogs-officer.ts";
 import { bullets, fitRows, section } from "./discord-format.ts";
-import { postName } from "./game-name.ts";
+import { postName } from "@tiger/core/game-name";
 import { discordMessages, discordRequest, hasPostOnceAttempt, jobLedger, recoveryMessageSchema } from "./discord-rest.ts";
 import type { TelemetryService } from "@tiger/core/telemetry";
 import {
