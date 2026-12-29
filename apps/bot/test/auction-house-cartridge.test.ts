@@ -10,7 +10,7 @@ import { createDiscordGlobalLimit, withDiscordGlobalLimit } from "@tiger/core/di
 import { looseStruct } from "@tiger/core/schema";
 import { RUN_TOKEN_SECONDS, signRunToken } from "@tiger/core/run-token";
 import { evaluateStackOffline, extractWorkerSnapshot } from "../../../tools/infra-contract/alchemy-extract.ts";
-import { BOT_RETAINED_MIGRATION_STUBS } from "../../../tools/infra-contract/check.ts";
+import { BOT_RETAINED_MIGRATION_STUBS, botContractRootFiles } from "../../../tools/infra-contract/check.ts";
 import { formatFindings, verifyWorkerBindings } from "../../../tools/infra-contract/model.ts";
 import { createProgramForConfig, extractConsumerContract } from "../../../tools/infra-contract/ts-extract.ts";
 import BotStack from "../alchemy.run.ts";
@@ -426,7 +426,10 @@ test("removing Auction House infrastructure bindings drops only its optional cre
     assert.equal(disabledBot.bindings.get(secretName)?.kind, "inherit", `core secret ${secretName} must remain inherited`);
   }
 
-  const program = createProgramForConfig(path.join(REPO_ROOT, "tools/infra-contract/tsconfig.json"));
+  const program = createProgramForConfig(
+    path.join(REPO_ROOT, "tools/infra-contract/tsconfig.json"),
+    botContractRootFiles(REPO_ROOT),
+  );
 
   const botConsumer = extractConsumerContract(program, {
     envFilePath: path.join(REPO_ROOT, "apps/bot/src/index.ts"),

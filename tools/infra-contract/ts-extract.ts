@@ -66,10 +66,16 @@ export function readProgramConfig(tsconfigPath: string) {
   return ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dirname(absoluteConfig));
 }
 
-export function createProgramForConfig(tsconfigPath: string): ts.Program {
+export function createProgramForConfig(
+  tsconfigPath: string,
+  rootFiles?: readonly string[],
+): ts.Program {
   const { fileNames, options } = readProgramConfig(tsconfigPath);
 
-  return ts.createProgram(fileNames, options);
+  return ts.createProgram(
+    rootFiles === undefined ? fileNames : rootFiles.map(file => path.resolve(file)),
+    options,
+  );
 }
 
 function isStringLikeType(type: ts.Type): boolean {
@@ -640,12 +646,10 @@ export function extractAgentGeneratedTypes(
   return { baseEnvProperties, globalDurableNamespaces };
 }
 
-export function extractRpcContractComparison(
+export function extractRequiredRpcMethods(
   botProgram: ts.Program,
-  agentProgram: ts.Program,
   piBotFilePath: string,
-  agentWorkerFilePath: string,
-): RpcContractComparison {
+): readonly string[] {
   const { type: serviceType } = findExportedType(botProgram, piBotFilePath, "PiBotService");
   const requiredMethods: string[] = [];
 
@@ -653,6 +657,13 @@ export function extractRpcContractComparison(
     if ((prop.flags & ts.SymbolFlags.Optional) === 0) requiredMethods.push(prop.name);
   }
 
+  return requiredMethods;
+}
+
+export function extractImplementedRpcMethods(
+  agentProgram: ts.Program,
+  agentWorkerFilePath: string,
+): ReadonlySet<string> {
   const agentChecker = agentProgram.getTypeChecker();
   const agentFile = agentProgram.getSourceFile(path.resolve(agentWorkerFilePath));
 
@@ -679,5 +690,17 @@ export function extractRpcContractComparison(
     }
   }
 
-  return { requiredMethods, implementedMethods };
+  return implementedMethods;
+}
+
+export function extractRpcContractComparison(
+  botProgram: ts.Program,
+  agentProgram: ts.Program,
+  piBotFilePath: string,
+  agentWorkerFilePath: string,
+): RpcContractComparison {
+  return {
+    requiredMethods: extractRequiredRpcMethods(botProgram, piBotFilePath),
+    implementedMethods: extractImplementedRpcMethods(agentProgram, agentWorkerFilePath),
+  };
 }

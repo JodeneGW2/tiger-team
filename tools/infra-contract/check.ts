@@ -1,5 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type ts from "typescript";
 import type { ConfiguredStack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -32,7 +33,8 @@ import {
   extractAgentConsumerContract,
   extractAgentGeneratedTypes,
   extractConsumerContract,
-  extractRpcContractComparison,
+  extractImplementedRpcMethods,
+  extractRequiredRpcMethods,
   mergeConsumerContracts,
 } from "./ts-extract.ts";
 
@@ -108,10 +110,41 @@ interface InfraContractReport {
   };
 }
 
-export async function runInfraContractCheck(repoRoot: string): Promise<InfraContractReport> {
+export function botContractRootFiles(repoRoot: string): readonly string[] {
   const root = path.resolve(repoRoot);
-  const botProgram = createProgramForConfig(path.join(root, "tools/infra-contract/tsconfig.json"));
-  const agentProgram = createProgramForConfig(path.join(root, "apps/agent/tsconfig.json"));
+
+  return [
+    path.join(root, "apps/bot/src/cloudflare-workflows.d.ts"),
+    path.join(root, "apps/bot/src/index.ts"),
+    path.join(root, "apps/bot/src/main.ts"),
+    path.join(root, "apps/bot/src/e2e-stage.ts"),
+    path.join(root, "apps/bot/test/fake-discord/api.ts"),
+    path.join(root, "apps/bot/test/fake-discord/worker.ts"),
+    path.join(root, "packages/core/src/pi-bot.ts"),
+  ];
+}
+
+export function agentContractRootFiles(repoRoot: string): readonly string[] {
+  const root = path.resolve(repoRoot);
+
+  return [
+    path.join(root, "apps/agent/worker-configuration.d.ts"),
+    path.join(root, "apps/agent/src/worker.ts"),
+  ];
+}
+
+interface InfraContractCheckOptions {
+  readonly getBotProgram?: () => ts.Program;
+  readonly getAgentProgram?: () => ts.Program;
+}
+
+function extractBotContracts(root: string, getBotProgram?: () => ts.Program) {
+  const botProgram = getBotProgram !== undefined
+    ? getBotProgram()
+    : createProgramForConfig(
+        path.join(root, "tools/infra-contract/tsconfig.json"),
+        botContractRootFiles(root),
+      );
 
   const botEnvConsumer = extractConsumerContract(botProgram, {
     envFilePath: path.join(root, "apps/bot/src/index.ts"),
@@ -125,29 +158,54 @@ export async function runInfraContractCheck(repoRoot: string): Promise<InfraCont
     entryFilePath: path.join(root, "apps/bot/src/main.ts"),
   });
 
-  const botTestConsumer = mergeConsumerContracts([botEnvConsumer, botE2eConsumer]);
-
   const fakeConsumer = extractConsumerContract(botProgram, {
     envFilePath: path.join(root, "apps/bot/test/fake-discord/api.ts"),
     envTypeName: "FakeEnv",
     entryFilePath: path.join(root, "apps/bot/test/fake-discord/worker.ts"),
   });
 
-  const agentConsumer = extractAgentConsumerContract(
-    agentProgram,
-    path.join(root, "apps/agent/worker-configuration.d.ts"),
-    path.join(root, "apps/agent/src/worker.ts"),
-  );
+  const requiredRpcMethods = extractRequiredRpcMethods(botProgram, path.join(root, "packages/core/src/pi-bot.ts"));
+
+  return {
+    botEnvConsumer,
+    botTestConsumer: mergeConsumerContracts([botEnvConsumer, botE2eConsumer]),
+    fakeConsumer,
+    requiredRpcMethods,
+  };
+}
+
+function extractAgentContracts(root: string, getAgentProgram?: () => ts.Program) {
+  const agentProgram = getAgentProgram !== undefined
+    ? getAgentProgram()
+    : createProgramForConfig(
+        path.join(root, "apps/agent/tsconfig.json"),
+        agentContractRootFiles(root),
+      );
+
+  const dtsPath = path.join(root, "apps/agent/worker-configuration.d.ts");
+  const workerPath = path.join(root, "apps/agent/src/worker.ts");
+
+  return {
+    agentConsumer: extractAgentConsumerContract(agentProgram, dtsPath, workerPath),
+    agentGeneratedTypes: extractAgentGeneratedTypes(agentProgram, dtsPath),
+    implementedRpcMethods: extractImplementedRpcMethods(agentProgram, workerPath),
+  };
+}
+
+export async function runInfraContractCheck(
+  repoRoot: string,
+  options?: InfraContractCheckOptions,
+): Promise<InfraContractReport> {
+  const root = path.resolve(repoRoot);
+  const { botEnvConsumer, botTestConsumer, fakeConsumer, requiredRpcMethods } = extractBotContracts(root, options?.getBotProgram);
+  const { agentConsumer, agentGeneratedTypes, implementedRpcMethods } = extractAgentContracts(root, options?.getAgentProgram);
 
   const agentConfig = agentConfigSnapshot(AGENT_CONFIG);
-  const agentGeneratedTypes = extractAgentGeneratedTypes(agentProgram, path.join(root, "apps/agent/worker-configuration.d.ts"));
 
-  const rpcContract = extractRpcContractComparison(
-    botProgram,
-    agentProgram,
-    path.join(root, "packages/core/src/pi-bot.ts"),
-    path.join(root, "apps/agent/src/worker.ts"),
-  );
+  const rpcContract = {
+    requiredMethods: requiredRpcMethods,
+    implementedMethods: implementedRpcMethods,
+  };
 
   const prodStack = await evaluateStackOffline(BotStack, { stage: "prod" });
   const allFlagsProdStack = await evaluateStackOffline(BotStack, { stage: "prod", ...BOT_ALL_FLAGS_CASE });
