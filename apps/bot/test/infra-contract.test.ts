@@ -55,7 +55,7 @@ import {
 } from "../../../tools/infra-contract/model.ts";
 import {
   agentConfigSnapshot,
-  readProgramConfig,
+  createProgramForConfig,
   extractAgentConsumerContract,
   extractAgentGeneratedTypes,
   extractConsumerContract,
@@ -191,7 +191,7 @@ function getRepoReport(): ReturnType<typeof runInfraContractCheck> {
 let cachedBotProgram: ts.Program | undefined;
 
 function getBotProgram(): ts.Program {
-  cachedBotProgram ??= deriveProgram(INFRA_TSCONFIG, BOT_ROOT_FILES, new Map());
+  cachedBotProgram ??= createProgramForConfig(INFRA_TSCONFIG, BOT_ROOT_FILES);
 
   return cachedBotProgram;
 }
@@ -199,7 +199,7 @@ function getBotProgram(): ts.Program {
 let cachedAgentProgram: ts.Program | undefined;
 
 function getAgentProgram(): ts.Program {
-  cachedAgentProgram ??= deriveProgram(AGENT_TSCONFIG, AGENT_ROOT_FILES, new Map());
+  cachedAgentProgram ??= createProgramForConfig(AGENT_TSCONFIG, AGENT_ROOT_FILES);
 
   return cachedAgentProgram;
 }
@@ -244,40 +244,14 @@ function getRequiredRpcMethods(): readonly string[] {
   return cachedRequiredRpcMethods;
 }
 
-function deriveProgram(
-  tsconfigPath: string,
-  baseRootFiles: readonly string[],
-  overrides: ReadonlyMap<string, string>,
-  base?: ts.Program,
-): ts.Program {
-  const parsed = readProgramConfig(tsconfigPath);
-  const host = ts.createCompilerHost(parsed.options);
-  const original = host.getSourceFile.bind(host);
-
-  const exists = host.fileExists.bind(host);
-  const read = host.readFile.bind(host);
-
-  host.fileExists = fileName => overrides.has(path.resolve(fileName)) || exists(fileName);
-  host.readFile = fileName => overrides.get(path.resolve(fileName)) ?? read(fileName);
-  host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
-    const content = overrides.get(path.resolve(fileName));
-
-    if (content !== undefined) return ts.createSourceFile(fileName, content, languageVersion);
-
-    return base?.getSourceFile(fileName) ?? original(fileName, languageVersion, onError, shouldCreate);
-  };
-
-  const rootNames = new Set([...baseRootFiles.map(file => path.resolve(file)), ...overrides.keys()]);
-
-  return ts.createProgram([...rootNames], parsed.options, host, base);
-}
-
 test("compile-time type contracts accept valid bindings and reject missing, mistyped, and undeclared bindings", () => {
-  const typeContractProgram = deriveProgram(
+  const typeContractProgram = createProgramForConfig(
     INFRA_TSCONFIG,
-    [],
-    new Map([[VALID_FILE, validSource], [DRIFTED_FILE, driftedSource]]),
-    getBotProgram(),
+    [VALID_FILE, DRIFTED_FILE],
+    {
+      overlayFiles: new Map([[VALID_FILE, validSource], [DRIFTED_FILE, driftedSource]]),
+      oldProgram: getBotProgram(),
+    },
   );
 
   const validSf = typeContractProgram.getSourceFile(VALID_FILE);
@@ -640,11 +614,14 @@ test("deliberate consumer Env and class export drift via synthetic TypeScript ov
     "class FakeAi",
   );
 
-  const driftedProgram = deriveProgram(INFRA_TSCONFIG, BOT_ROOT_FILES, new Map([
-    [BOT_INDEX, driftedIndex],
-    [BOT_MAIN, driftedMain],
-    [FAKE_WORKER, driftedFakeWorker],
-  ]), getBotProgram());
+  const driftedProgram = createProgramForConfig(INFRA_TSCONFIG, BOT_ROOT_FILES, {
+    overlayFiles: new Map([
+      [BOT_INDEX, driftedIndex],
+      [BOT_MAIN, driftedMain],
+      [FAKE_WORKER, driftedFakeWorker],
+    ]),
+    oldProgram: getBotProgram(),
+  });
 
   const driftedBotConsumer = extractConsumerContract(driftedProgram, {
     envFilePath: BOT_INDEX,
@@ -723,10 +700,13 @@ test("deliberate agent config, generated type, evaluated stack, and RPC drift fa
     "async renamedPollBot(",
   );
 
-  const driftedAgentProgram = deriveProgram(AGENT_TSCONFIG, AGENT_ROOT_FILES, new Map([
-    [AGENT_DTS, driftedDts],
-    [AGENT_WORKER, driftedWorker],
-  ]), getAgentProgram());
+  const driftedAgentProgram = createProgramForConfig(AGENT_TSCONFIG, AGENT_ROOT_FILES, {
+    overlayFiles: new Map([
+      [AGENT_DTS, driftedDts],
+      [AGENT_WORKER, driftedWorker],
+    ]),
+    oldProgram: getAgentProgram(),
+  });
 
   const findings = verifyAgentContract({
     config: driftedAgentConfig,
@@ -880,7 +860,10 @@ test("marking an unconditional Alchemy binding as optional on Bot or Agent Env f
     .replace("readonly CRAFT_FILES: NonNullable<AddonEnv[\"CRAFT_FILES\"]>;", "readonly CRAFT_FILES?: AddonEnv[\"CRAFT_FILES\"];")
     .replace("readonly RELEASE_ID: string;", "readonly RELEASE_ID?: string;");
 
-  const driftedBotProgram = deriveProgram(INFRA_TSCONFIG, BOT_ROOT_FILES, new Map([[BOT_INDEX, optionalBotIndex]]), getBotProgram());
+  const driftedBotProgram = createProgramForConfig(INFRA_TSCONFIG, BOT_ROOT_FILES, {
+    overlayFiles: new Map([[BOT_INDEX, optionalBotIndex]]),
+    oldProgram: getBotProgram(),
+  });
 
   const driftedBotConsumer = extractConsumerContract(driftedBotProgram, {
     envFilePath: BOT_INDEX,
@@ -915,7 +898,11 @@ test("marking an unconditional Alchemy binding as optional on Bot or Agent Env f
     "readonly SENTRY_ENVIRONMENT?: string | undefined;",
   );
 
-  const driftedAgentProgram = deriveProgram(AGENT_TSCONFIG, AGENT_ROOT_FILES, new Map([[AGENT_WORKER, optionalAgentWorker]]), getAgentProgram());
+  const driftedAgentProgram = createProgramForConfig(AGENT_TSCONFIG, AGENT_ROOT_FILES, {
+    overlayFiles: new Map([[AGENT_WORKER, optionalAgentWorker]]),
+    oldProgram: getAgentProgram(),
+  });
+
   const driftedAgentConsumer = extractAgentConsumerContract(driftedAgentProgram, AGENT_DTS, AGENT_WORKER);
 
   const agentFindings = verifyUnconditionalBindingSymmetry({
@@ -1255,7 +1242,11 @@ test("runInfraContractCheck evaluates BotStack with all feature flags enabled so
 
   const calendarFile = path.join(REPO_ROOT, "apps/bot/src/cartridges/google-calendar/service.ts");
   const driftedCalendar = readFileSync(calendarFile, "utf8").replace("readonly GOOGLE_CLIENT_ID?: string;\n", "");
-  const driftedProgram = deriveProgram(INFRA_TSCONFIG, BOT_ROOT_FILES, new Map([[calendarFile, driftedCalendar]]), getBotProgram());
+
+  const driftedProgram = createProgramForConfig(INFRA_TSCONFIG, BOT_ROOT_FILES, {
+    overlayFiles: new Map([[calendarFile, driftedCalendar]]),
+    oldProgram: getBotProgram(),
+  });
 
   const driftedBotConsumer = extractConsumerContract(driftedProgram, {
     envFilePath: BOT_INDEX,
@@ -1419,7 +1410,11 @@ export interface GenericBotEnv {
 }
 `;
 
-  const genericProgram = deriveProgram(INFRA_TSCONFIG, BOT_ROOT_FILES, new Map([[genericEnvFile, genericEnvSource]]), getBotProgram());
+  const genericProgram = createProgramForConfig(INFRA_TSCONFIG, [...BOT_ROOT_FILES, genericEnvFile], {
+    overlayFiles: new Map([[genericEnvFile, genericEnvSource]]),
+    oldProgram: getBotProgram(),
+  });
+
   const genericSf = genericProgram.getSourceFile(genericEnvFile);
 
   assert.ok(genericSf !== undefined);
@@ -1528,4 +1523,141 @@ export interface GenericBotEnv {
     agentFindings.some(item => item.code === "binding_class_mismatch" && item.binding === "BOT_RUNS"),
     formatFindings(agentFindings),
   );
+});
+
+function extractAgentOverlayContract(overlayFiles: ReadonlyMap<string, string>) {
+  const program = createProgramForConfig(AGENT_TSCONFIG, AGENT_ROOT_FILES, {
+    overlayFiles,
+    oldProgram: getAgentProgram(),
+  });
+
+  return {
+    generatedTypes: extractAgentGeneratedTypes(program, AGENT_DTS),
+    consumer: extractAgentConsumerContract(program, AGENT_DTS, AGENT_WORKER),
+    implementedMethods: extractImplementedRpcMethods(program, AGENT_WORKER),
+  };
+}
+
+test("scoped TS programs detect required bindings added in separate global or module augmentation files", async () => {
+  const agentStack = await loadAgentStack(SYNTHETIC_AGENT_RELEASE);
+  const agentProd = extractWorkerSnapshot(await evaluateStackOffline(agentStack, { stage: "prod", ...AGENT_SENTRY_CASE }), "PiAgent", "agent");
+  const agentTest = extractWorkerSnapshot(await evaluateStackOffline(agentStack, { stage: "e2e-contract", ...AGENT_SENTRY_CASE }), "PiAgent", "agent");
+
+  const extraAgentEnvFile = path.join(REPO_ROOT, "apps/agent/src/__synthetic_review_env.ts");
+
+  const extraAgentEnvSource = [
+    "export {};",
+    "declare global {",
+    "  interface Env {",
+    "    readonly REVIEW_REQUIRED: string;",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+
+  const augmentedAgent = extractAgentOverlayContract(new Map([[extraAgentEnvFile, extraAgentEnvSource]]));
+
+  const augmentedAgentFindings = verifyAgentContract({
+    config: agentConfig,
+    generatedTypes: augmentedAgent.generatedTypes,
+    consumer: augmentedAgent.consumer,
+    rpcContract: {
+      requiredMethods: getRequiredRpcMethods(),
+      implementedMethods: augmentedAgent.implementedMethods,
+    },
+    prod: agentProd,
+    test: agentTest,
+    release: SYNTHETIC_AGENT_RELEASE,
+    bundleMain: AGENT_BUNDLE_MAIN,
+    botProdSnapshot: prodBot,
+  });
+
+  assert.ok(
+    augmentedAgentFindings.some(item => item.code === "missing_required_binding" && item.stage === "prod" && item.binding === "REVIEW_REQUIRED"),
+    formatFindings(augmentedAgentFindings),
+  );
+  assert.ok(
+    augmentedAgentFindings.some(item => item.code === "missing_required_binding" && item.stage === "test" && item.binding === "REVIEW_REQUIRED"),
+    formatFindings(augmentedAgentFindings),
+  );
+
+  const extraBotEnvFile = path.join(REPO_ROOT, "tools/infra-contract/__synthetic_bot_env_aug.ts");
+
+  const extraBotEnvSource = [
+    "export {};",
+    'declare module "../../apps/bot/src/index.ts" {',
+    "  interface Env {",
+    "    readonly REVIEW_BOT_AUGMENTED: string;",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+
+  const augmentedBotConsumer = extractConsumerContract(
+    createProgramForConfig(INFRA_TSCONFIG, BOT_ROOT_FILES, {
+      overlayFiles: new Map([[extraBotEnvFile, extraBotEnvSource]]),
+      oldProgram: getBotProgram(),
+    }),
+    {
+      envFilePath: BOT_INDEX,
+      envTypeName: "Env",
+      entryFilePath: BOT_MAIN,
+    },
+  );
+
+  const augmentedBotFindings = verifyWorkerBindings({
+    snapshot: prodBot,
+    consumer: augmentedBotConsumer,
+    allowedUndeclared: BOT_RETAINED_MIGRATION_STUBS,
+    stageKindOverrides: new Map([["AI", ["ai"]]]),
+  });
+
+  assert.ok(
+    augmentedBotFindings.some(item => item.code === "missing_required_binding" && item.binding === "REVIEW_BOT_AUGMENTED"),
+    formatFindings(augmentedBotFindings),
+  );
+});
+
+test("scoped TS programs preserve global Env declarations moved into separate declaration or source files", async () => {
+  const agentStack = await loadAgentStack(SYNTHETIC_AGENT_RELEASE);
+  const agentProd = extractWorkerSnapshot(await evaluateStackOffline(agentStack, { stage: "prod", ...AGENT_SENTRY_CASE }), "PiAgent", "agent");
+  const agentTest = extractWorkerSnapshot(await evaluateStackOffline(agentStack, { stage: "e2e-contract", ...AGENT_SENTRY_CASE }), "PiAgent", "agent");
+
+  const workerSource = readFileSync(AGENT_WORKER, "utf8");
+  const globalEnvMatch = /declare global \{\n[\s\S]*?\n\}\n/u.exec(workerSource);
+
+  assert.ok(globalEnvMatch !== null, "expected declare global Env block in apps/agent/src/worker.ts");
+
+  const workerWithoutGlobalEnv = workerSource.replace(globalEnvMatch[0], "");
+  const movedEnvSource = `import type { TelemetryEnv } from "@tiger/core/telemetry";\n\n${globalEnvMatch[0]}`;
+
+  for (const movedFileName of ["__synthetic_sentry_env.d.ts", "__synthetic_sentry_env.ts"]) {
+    const movedEnvFile = path.join(REPO_ROOT, "apps/agent/src", movedFileName);
+
+    const movedAgent = extractAgentOverlayContract(new Map([
+      [AGENT_WORKER, workerWithoutGlobalEnv],
+      [movedEnvFile, movedEnvSource],
+    ]));
+
+    assert.equal(movedAgent.consumer.properties.get("SENTRY_ENVIRONMENT")?.required, true, movedFileName);
+    assert.equal(movedAgent.consumer.properties.get("SENTRY_RELEASE")?.required, true, movedFileName);
+    assert.equal(movedAgent.consumer.properties.has("SENTRY_DSN"), true, movedFileName);
+
+    const movedFindings = verifyAgentContract({
+      config: agentConfig,
+      generatedTypes: movedAgent.generatedTypes,
+      consumer: movedAgent.consumer,
+      rpcContract: {
+        requiredMethods: getRequiredRpcMethods(),
+        implementedMethods: movedAgent.implementedMethods,
+      },
+      prod: agentProd,
+      test: agentTest,
+      release: SYNTHETIC_AGENT_RELEASE,
+      bundleMain: AGENT_BUNDLE_MAIN,
+      botProdSnapshot: prodBot,
+    });
+
+    assert.deepEqual(movedFindings, [], `${movedFileName}:\n${formatFindings(movedFindings)}`);
+  }
 });
