@@ -16,7 +16,9 @@ const REJECTED_DIR = "rejected";
 
 const HOOK_TIMEOUT_MS = 60_000;
 
-const IDLE_DELAY_MS = 1_000;
+export const IDLE_DELAY_MS = 30_000;
+
+const GATEWAY_RESET_FALLBACK_MS = 1_000;
 
 const MAX_RETRY_DELAY_MS = 60_000;
 
@@ -94,6 +96,8 @@ export async function drainSpool(deps: SpoolDrainDeps): Promise<number> {
   let failures = deps.failures ?? 0;
   const names = (await readdir(deps.state)).filter(name => SPOOL_FILE.test(name)).sort();
 
+  if (names.length === 0) return 0;
+
   for (const name of names) {
     if (deps.signal.aborted) break;
     const source = join(deps.state, name);
@@ -130,6 +134,76 @@ export async function drainSpool(deps: SpoolDrainDeps): Promise<number> {
   }
 
   return failures;
+}
+
+export interface SpoolWake {
+  readonly notify: () => void;
+  readonly wait: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+export function createSpoolWake(
+  sleep: (ms: number, signal: AbortSignal) => Promise<void> = waitForRelay,
+): SpoolWake {
+  let notified = false;
+  let waiter: (() => void) | undefined;
+
+  return {
+    notify() {
+      notified = true;
+      const release = waiter;
+      waiter = undefined;
+      release?.();
+    },
+    async wait(ms, signal) {
+      if (signal.aborted) return;
+
+      if (notified) {
+        notified = false;
+
+        return;
+      }
+
+      const wakeController = new AbortController();
+      const combined = AbortSignal.any([signal, wakeController.signal]);
+
+      waiter = () => {
+        wakeController.abort();
+      };
+
+      try {
+        await sleep(ms, combined);
+      } finally {
+        waiter = undefined;
+        notified = false;
+      }
+    },
+  };
+}
+
+export interface SpoolLoopDeps extends Omit<SpoolDrainDeps, "failures"> {
+  readonly wake: SpoolWake;
+  readonly idleDelayMs?: number | undefined;
+}
+
+export async function runSpoolLoop(deps: SpoolLoopDeps): Promise<void> {
+  const idleDelayMs = deps.idleDelayMs ?? IDLE_DELAY_MS;
+  let failures = 0;
+
+  while (!deps.signal.aborted) {
+    failures = await drainSpool({ ...deps, failures });
+
+    if (deps.signal.aborted) break;
+
+    if (failures === 0) await deps.wake.wait(idleDelayMs, deps.signal);
+  }
+}
+
+export async function spoolMention(state: string, message: Mention, wake?: SpoolWake): Promise<void> {
+  const name = decodeSnowflake(message.id);
+  const path = join(state, `${name}.json`);
+  await writeFile(`${path}.tmp`, JSON.stringify(message), { mode: 0o600 });
+  await rename(`${path}.tmp`, path);
+  wake?.notify();
 }
 
 const decodeRelayConfig = Schema.decodeUnknownSync(Schema.Struct({
@@ -200,7 +274,7 @@ export async function runGatewayLoop(deps: GatewayLoopDeps): Promise<void> {
           if (remaining >= 1) break;
         }
 
-        const waitMs = gateway.session_start_limit.reset_after > 0 ? gateway.session_start_limit.reset_after : IDLE_DELAY_MS;
+        const waitMs = gateway.session_start_limit.reset_after > 0 ? gateway.session_start_limit.reset_after : GATEWAY_RESET_FALLBACK_MS;
         await deps.sleep(waitMs, deps.signal);
         freshDiscovery = false;
       }
@@ -274,11 +348,10 @@ async function main(): Promise<void> {
   const session: GatewaySession = { sequence: null, sessionId: null, resumeUrl: null, botId: null, botRoleIds: new Map() };
   const gateway = await discoverGateway(token, stop.signal);
 
+  const wake = createSpoolWake();
+
   async function spool(message: Mention): Promise<void> {
-    const name = decodeSnowflake(message.id);
-    const path = join(config.state, `${name}.json`);
-    await writeFile(`${path}.tmp`, JSON.stringify(message), { mode: 0o600 });
-    await rename(`${path}.tmp`, path);
+    await spoolMention(config.state, message, wake);
   }
 
   let lastAck = 0;
@@ -303,21 +376,15 @@ async function main(): Promise<void> {
   }
 
   async function deliver(): Promise<void> {
-    let failures = 0;
-
-    while (!stop.signal.aborted) {
-      failures = await drainSpool({
-        state: config.state,
-        signal: stop.signal,
-        sendIngress: lease === undefined ? undefined : body => lease.send(body),
-        postHook: (body, signal) => signedPost(secret, config.hook, body, signal),
-        warn: line => { console.warn(line); },
-        sleep: waitForRelay,
-        failures,
-      });
-
-      await waitForRelay(IDLE_DELAY_MS, stop.signal);
-    }
+    await runSpoolLoop({
+      state: config.state,
+      signal: stop.signal,
+      sendIngress: lease === undefined ? undefined : body => lease.send(body),
+      postHook: (body, signal) => signedPost(secret, config.hook, body, signal),
+      warn: line => { console.warn(line); },
+      sleep: waitForRelay,
+      wake,
+    });
   }
 
   const gatewayLoop = () => runGatewayLoop({

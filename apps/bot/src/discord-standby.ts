@@ -30,7 +30,7 @@ export type StandbyStorage = Pick<DurableObjectStorage, "getAlarm" | "setAlarm" 
   readonly sql: { exec(query: string, ...bindings: SqlValue[]): { toArray(): unknown[] } };
 };
 
-export const LEASE_MS = 30_000;
+export const LEASE_MS = 90_000;
 
 export const HOLD_MS = 3_000;
 

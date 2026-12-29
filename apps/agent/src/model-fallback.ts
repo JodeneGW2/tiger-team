@@ -1,3 +1,4 @@
+import * as Sse from "effect/encoding/Sse";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -148,19 +149,13 @@ const FIXED_FAILURE = "The fallback model route failed.";
 
 const FIXED_ERROR_EVENT = `data: ${JSON.stringify({ error: { message: FIXED_FAILURE } })}\n\n`;
 
-const EVENT_END = /\r\n\r\n|\n\n/u;
-
 const decodeErrorData = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.Json }));
 
-function isErrorEvent(event: string): boolean {
-  const lines = event.split(/\r?\n/u);
-
-  if (lines.some(line => /^event:\s*error\s*$/u.test(line))) return true;
-
-  const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /u, "")).join("\n");
+function isErrorEvent(event: Sse.Event): boolean {
+  if (event.event.trim() === "error") return true;
 
   try {
-    const parsed = decodeErrorData(JSON.parse(data));
+    const parsed = decodeErrorData(JSON.parse(event.data));
 
     return Option.isSome(parsed) && parsed.value.error !== null;
   } catch {
@@ -168,10 +163,84 @@ function isErrorEvent(event: string): boolean {
   }
 }
 
-function classifyStreamEvent(event: string): "stream_oversize" | "stream_error" | undefined {
-  if (event.length > MAX_EVENT_CHARS) return "stream_oversize";
+function encodeStreamEvent(event: Sse.AnyEvent) {
+  if (!Sse.Retry.is(event)) {
+    if (event.data.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
 
-  return isErrorEvent(event) ? "stream_error" : undefined;
+    if (isErrorEvent(event)) return { ok: false as const, failureCode: "stream_error" as const };
+  }
+
+  return { ok: true as const, text: Sse.encoder.write(event) };
+}
+
+function createFrameSizeGuard(limit: number) {
+  let isFirstChar = true;
+  let discardLf = false;
+  let hasFrameLine = false;
+  let frameChars = 0;
+  let lineChars = 0;
+  let pending = "";
+
+  return (chunk: string) => {
+    let completed = "";
+    let pendingStart = 0;
+
+    for (let index = 0; index < chunk.length; index++) {
+      const code = chunk.charCodeAt(index);
+
+      if (isFirstChar) {
+        isFirstChar = false;
+
+        if (code === 0xfeff) {
+          pendingStart = index + 1;
+          continue;
+        }
+      }
+
+      if (discardLf) {
+        discardLf = false;
+
+        if (code === 10) {
+          if (!hasFrameLine && lineChars === 0) {
+            completed += chunk.slice(pendingStart, index + 1);
+            pendingStart = index + 1;
+          }
+
+          continue;
+        }
+      }
+
+      if (code === 13 || code === 10) {
+        if (code === 13) discardLf = true;
+
+        if (lineChars === 0) {
+          completed += pending + chunk.slice(pendingStart, index + 1);
+          pending = "";
+          pendingStart = index + 1;
+          hasFrameLine = false;
+          frameChars = 0;
+        } else {
+          frameChars += (hasFrameLine ? 1 : 0) + lineChars;
+          hasFrameLine = true;
+          lineChars = 0;
+        }
+
+        continue;
+      }
+
+      lineChars += 1;
+
+      if (frameChars + (hasFrameLine ? 1 : 0) + lineChars > limit) {
+        pending = "";
+
+        return { oversize: true as const, feedText: completed };
+      }
+    }
+
+    pending += chunk.slice(pendingStart);
+
+    return { oversize: false as const, feedText: completed };
+  };
 }
 
 export async function awaitInitialResponse(
@@ -205,9 +274,25 @@ function guardStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const startedMs = performance.now();
-  let pending = "";
+  const checkFrameSize = createFrameSizeGuard(MAX_EVENT_CHARS);
+  let out = "";
+  let failureCode: string | undefined;
   let finished = false;
   let onAbort: () => void = () => {};
+
+  const parser = Sse.makeParser(event => {
+    if (failureCode !== undefined) return;
+    const encoded = encodeStreamEvent(event);
+
+    if (!encoded.ok) {
+      failureCode = encoded.failureCode;
+      parser.reset();
+
+      return;
+    }
+
+    out += encoded.text;
+  }, { maxEventSize: MAX_EVENT_CHARS, dispatchEmptyNamedEvents: true });
 
   const finish = (controller: ReadableStreamDefaultController<Uint8Array>, how: "end" | "fixed" | "caller", code?: string) => {
     if (finished) return;
@@ -244,31 +329,16 @@ function guardStream(
 
           if (finished) return;
 
-          let out = "";
-          let failureCode: string | undefined;
+          out = "";
+          failureCode = undefined;
 
-          const pushEvent = (event: string) => {
-            failureCode = classifyStreamEvent(event);
+          const chunk = done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
+          const checked = checkFrameSize(chunk);
+          const parseError = checked.feedText === "" ? undefined : parser.feed(checked.feedText);
 
-            if (failureCode === undefined) out += `${event}\n\n`;
-          };
-
-          if (done) {
-            pending += decoder.decode();
-
-            if (pending.trim() !== "") pushEvent(pending);
-
-            pending = "";
-          } else {
-            pending += decoder.decode(value, { stream: true });
-
-            for (let end = EVENT_END.exec(pending); end && failureCode === undefined; end = EVENT_END.exec(pending)) {
-              const event = pending.slice(0, end.index);
-              pending = pending.slice(end.index + end[0].length);
-              pushEvent(event);
-            }
-
-            if (failureCode === undefined && pending.length > MAX_EVENT_CHARS) failureCode = "stream_oversize";
+          if (failureCode === undefined && (checked.oversize || parseError !== undefined)) {
+            failureCode = "stream_oversize";
+            parser.reset();
           }
 
           if (out !== "") controller.enqueue(encoder.encode(out));

@@ -10,7 +10,7 @@ import { createSentryTelemetry } from "@tiger/core/sentry-sink";
 import { telemetryOptions, type TelemetryEnv } from "@tiger/core/telemetry";
 import { strictFields } from "@tiger/core/schema";
 import { OUTPUT_TOKENS } from "@tiger/core/text-model";
-import { botRunKey, botRunRequest, botToolResult, imageLookRequest } from "@tiger/core/pi-bot";
+import { botRunKey, botRunPoll, botRunRequest, botToolResult, imageLookRequest } from "@tiger/core/pi-bot";
 import type { BotRunRequest, BotRunState, BotToolResult, ImageLookRequest, ImageLookResult } from "@tiger/core/pi-bot";
 import { BotRun as BotRunBase } from "./bot-run.ts";
 import { modelFallback, routeChat } from "./model-fallback.ts";
@@ -30,6 +30,8 @@ const agentTelemetry = createSentryTelemetry(Sentry);
 const decodeBotRunRequest = Schema.decodeUnknownOption(botRunRequest, strictFields);
 
 const decodeBotRunKey = Schema.decodeUnknownOption(botRunKey, strictFields);
+
+const decodeBotRunPoll = Schema.decodeUnknownOption(botRunPoll, strictFields);
 
 const decodeBotToolResult = Schema.decodeUnknownOption(botToolResult, strictFields);
 
@@ -150,12 +152,12 @@ class TigerAgent extends WorkerEntrypoint<Env> {
     return this.env.BOT_RUNS.getByName(parsed.value.requestId).start(parsed.value);
   }
 
-  async pollBot(input: { requestId: string }): Promise<BotRunState> {
-    const parsed = decodeBotRunKey(input);
+  async pollBot(input: { requestId: string; waitMs?: number }): Promise<BotRunState> {
+    const parsed = decodeBotRunPoll(input);
 
     if (Option.isNone(parsed)) return { status: "unanswered" };
 
-    return this.env.BOT_RUNS.getByName(parsed.value.requestId).poll();
+    return this.env.BOT_RUNS.getByName(parsed.value.requestId).poll(parsed.value.waitMs);
   }
 
   async completeBotTool(input: BotToolResult) {

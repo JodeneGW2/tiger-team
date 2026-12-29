@@ -98,6 +98,7 @@ Run it after the deploy with the SELECT above. Set the flag to `"off"` if a step
 ## Limits
 
 - Events lost before the cloud session connects are lost, as they are for the relay.
-- A relay that is alive but whose Discord session is dead keeps its lease for up to about 33 seconds before the cloud copy
-  is sent.
+- A relay that is alive with a dead Discord session renews its 90-second lease every 30 seconds until its last heartbeat
+  answer is older than 60 seconds, so the lease can stay active for up to 150 seconds. While the lease is active, each
+  cloud copy still waits at most 3 seconds before it is sent.
 - `STANDBY_INGRESS=on` in the relay environment is optional. Without it the old relay keeps posting to the mention hook.

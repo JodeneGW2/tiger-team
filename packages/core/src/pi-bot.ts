@@ -156,7 +156,14 @@ export const botToolResult = Schema.Struct({
   isError: Schema.Boolean,
 });
 
+export const BOT_RUN_POLL_MAX_WAIT_MS = 5_000;
+
 export const botRunKey = Schema.Struct({ requestId: requestIdentifier });
+
+export const botRunPoll = Schema.Struct({
+  requestId: requestIdentifier,
+  waitMs: Schema.optional(Schema.Finite),
+});
 
 export type BotRunBudget = typeof botRunBudget.Type;
 
@@ -191,7 +198,7 @@ export type ImageLookResult = typeof imageLookResult.Type;
 
 export interface PiBotService {
   startBot(input: BotRunRequest): Promise<{ status: "accepted" | "conflict" | "invalid-request" }>;
-  pollBot(input: { requestId: string }): Promise<BotRunState>;
+  pollBot(input: { requestId: string; waitMs?: number }): Promise<BotRunState>;
   completeBotTool(input: BotToolResult): Promise<{ status: "accepted" | "conflict" | "invalid-request" }>;
   abortBot(input: { requestId: string }): Promise<boolean>;
   describeImage?(input: ImageLookRequest): Promise<ImageLookResult>;

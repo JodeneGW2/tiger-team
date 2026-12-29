@@ -7,7 +7,7 @@ import { PiHarness } from "agents/harness/pi";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { Lifecycle } from "agents/lifecycle";
 import type { TelemetryService } from "@tiger/core/telemetry";
-import { BOT_RUN_ANSWER_CHARS, BOT_RUN_BACKSTOP, BOT_RUN_MODEL, botRunRequest, botRunUsage, botToolResult, boundedToolResult, toolApiAnswer, TOOL_RESULT_BYTES, unconfirmedWrite } from "@tiger/core/pi-bot";
+import { BOT_RUN_ANSWER_CHARS, BOT_RUN_BACKSTOP, BOT_RUN_MODEL, BOT_RUN_POLL_MAX_WAIT_MS, botRunRequest, botRunUsage, botToolResult, boundedToolResult, toolApiAnswer, TOOL_RESULT_BYTES, unconfirmedWrite } from "@tiger/core/pi-bot";
 import { strictFields } from "@tiger/core/schema";
 import { OUTPUT_TOKENS } from "@tiger/core/text-model";
 import type { BotRunBudget, BotRunLimit, BotRunRequest, BotRunState, BotRunUsage, BotToolResult } from "@tiger/core/pi-bot";
@@ -59,9 +59,16 @@ export abstract class BotRun extends DurableObject<Env> {
   protected abstract readonly telemetry: TelemetryService;
   private readonly registry = createRegistry();
   private readonly waiters = new Map<string, () => void>();
+  private readonly pollWaiters = new Set<() => void>();
   private readonly report = createRunReporter();
   private partial = "";
+  private lastPolledPartial = "";
   private request: BotRunRequest | undefined;
+  private aborted: boolean | undefined;
+  private pendingCalls: Map<string, StoredCall> | undefined;
+  private callsVersion = 0;
+  private stateVersion = 0;
+  private runWatch: Promise<void> | undefined;
   private startedAtMonotonic: number | undefined;
   private codemodeReady = false;
   private background: Parameters<Harness["usage"]>[0] | undefined;
@@ -99,7 +106,14 @@ export abstract class BotRun extends DurableObject<Env> {
               save: () => this.ctx.storage.put("omitImages", true),
             },
             replyObserver: () => this.request?.streamReply ? delta => {
-              if (this.partial.length < 12000) this.partial = (this.partial + delta).slice(0, 12000);
+              if (this.partial.length < 12000) {
+                const next = (this.partial + delta).slice(0, 12000);
+
+                if (next !== this.partial) {
+                  this.partial = next;
+                  this.notifyPollers();
+                }
+              }
             } : undefined,
             privateOnly: () => this.request?.privateModelOnly === true,
             promptCache: () => {
@@ -121,7 +135,7 @@ export abstract class BotRun extends DurableObject<Env> {
 
             if (!request) throw new BotRunLimitReached({ reason: "missing_request" });
 
-            if (await this.ctx.storage.get("aborted")) throw new BotRunLimitReached({ reason: "aborted" });
+            if (await this.isAborted()) throw new BotRunLimitReached({ reason: "aborted" });
             const budget = budgetOf(request);
             const remaining = await this.remainingMs(budget);
 
@@ -162,7 +176,11 @@ export abstract class BotRun extends DurableObject<Env> {
 
             return payload;
           } }),
-          onWake,
+          onWake: wake => {
+            onWake(wake);
+
+            if (!wake.active) this.notifyPollers();
+          },
           registry: this.registry,
           settings: { retry: { enabled: false }, stream: { timeoutMs: MODEL_STREAM_TIMEOUT_MS } },
         }, context);
@@ -246,6 +264,9 @@ export abstract class BotRun extends DurableObject<Env> {
       execute: async (args, api, context) => {
         const key = `call:${api.callId}`;
 
+        let createdFresh = false;
+        let recoveredWrite = false;
+
         let call = await this.ctx.storage.transaction(async storage => {
           const saved = await storage.get<StoredCall>(key);
 
@@ -253,6 +274,7 @@ export abstract class BotRun extends DurableObject<Env> {
             if (saved.result !== undefined || request.toolApi === undefined || tool.access !== "write") return saved;
             const recovered = { ...saved, result: unconfirmedWrite };
             await storage.put(key, recovered);
+            recoveredWrite = true;
 
             return recovered;
           }
@@ -267,21 +289,26 @@ export abstract class BotRun extends DurableObject<Env> {
 
           const fresh: StoredCall = { callId: api.callId, name: tool.name, arguments: JSON.stringify(args), index: count };
           await storage.put({ [key]: fresh, toolCalls: count + 1 });
+          createdFresh = true;
 
           return fresh;
         });
+
+        if (createdFresh && call !== undefined) this.recordPendingCall(call);
+        else if (recoveredWrite && call !== undefined) this.clearPendingCall(call.callId);
 
         if (call === undefined) return { output: [{ type: "text" as const, text: toolLimitNotice(budgetOf(request).toolCalls) }], isError: true };
 
         if (!call.result && request.toolApi !== undefined) {
           call = { ...call, result: await this.callToolApi(request.toolApi, budgetOf(request), tool, call, context.abortSignal) };
           await this.ctx.storage.put(key, call);
+          this.clearPendingCall(call.callId);
         }
 
         while (!call.result) {
           context.abortSignal?.throwIfAborted();
 
-          if (await this.ctx.storage.get("aborted")) throw new BotRunLimitReached({ reason: "aborted" });
+          if (await this.isAborted()) throw new BotRunLimitReached({ reason: "aborted" });
           let wake: () => void = () => {};
 
           const waiting = new Promise<void>(resolve => { wake = resolve; });
@@ -291,7 +318,7 @@ export abstract class BotRun extends DurableObject<Env> {
           try {
             call = await this.ctx.storage.get<StoredCall>(key) ?? call;
 
-            if (!call.result && !(await this.ctx.storage.get("aborted"))) await waiting;
+            if (!call.result && !(await this.isAborted())) await waiting;
           } finally {
             context.abortSignal?.removeEventListener("abort", wake);
             this.waiters.delete(api.callId);
@@ -299,7 +326,7 @@ export abstract class BotRun extends DurableObject<Env> {
 
           context.abortSignal?.throwIfAborted();
 
-          if (await this.ctx.storage.get("aborted")) throw new BotRunLimitReached({ reason: "aborted" });
+          if (await this.isAborted()) throw new BotRunLimitReached({ reason: "aborted" });
           call = await this.ctx.storage.get<StoredCall>(key) ?? call;
         }
 
@@ -393,8 +420,8 @@ export abstract class BotRun extends DurableObject<Env> {
     await this.harness.pi();
 
     const accepted = await this.ctx.blockConcurrencyWhile(async () => {
-      if (await this.ctx.storage.get("aborted")) return null;
-      const saved = await this.ctx.storage.get<BotRunRequest>("request");
+      if (await this.isAborted()) return null;
+      const saved = await this.loadRequest();
 
       if (saved) {
         const compatible = runIdentity(saved) === runIdentity(request);
@@ -404,6 +431,7 @@ export abstract class BotRun extends DurableObject<Env> {
 
       await this.ctx.storage.put({ request, expires: Date.now() + budgetOf(request).elapsedMs });
       this.startedAtMonotonic = performance.now();
+      this.pendingCalls = new Map();
       await this.install(request);
       await this.harness.root({ agent: this.agentOf(request) });
 
@@ -483,36 +511,157 @@ export abstract class BotRun extends DurableObject<Env> {
     }
   }
 
-  async poll(): Promise<BotRunState> {
-    const request = await this.ctx.storage.get<BotRunRequest>("request");
+  private notifyPollers(): void {
+    this.stateVersion += 1;
+    const waiters = [...this.pollWaiters];
+    this.pollWaiters.clear();
 
-    if (!request) return { status: "unanswered" };
+    for (const wake of waiters) wake();
+  }
 
-    if (await this.ctx.storage.get("aborted")) return this.finish(request);
+  private async loadRequest(): Promise<BotRunRequest | undefined> {
+    if (this.request !== undefined) return this.request;
+    const saved = await this.ctx.storage.get<BotRunRequest>("request");
+
+    if (saved !== undefined) this.request = saved;
+
+    return saved;
+  }
+
+  private async isAborted(): Promise<boolean> {
+    if (this.aborted !== undefined) return this.aborted;
+    this.aborted = Boolean(await this.ctx.storage.get("aborted"));
+
+    return this.aborted;
+  }
+
+  private recordPendingCall(call: StoredCall): void {
+    this.callsVersion += 1;
+    this.pendingCalls?.set(call.callId, call);
+
+    if (this.request?.toolApi === undefined) this.notifyPollers();
+  }
+
+  private clearPendingCall(callId: string): void {
+    this.callsVersion += 1;
+    this.pendingCalls?.delete(callId);
+  }
+
+  private async loadPendingCalls(): Promise<Map<string, StoredCall>> {
+    while (this.pendingCalls === undefined) {
+      const version = this.callsVersion;
+      const calls = await this.ctx.storage.list<StoredCall>({ prefix: "call:" });
+
+      if (this.callsVersion !== version) continue;
+      const pending = new Map<string, StoredCall>();
+
+      for (const call of calls.values()) {
+        if (!call.result) pending.set(call.callId, call);
+      }
+
+      this.pendingCalls = pending;
+    }
+
+    return this.pendingCalls;
+  }
+
+  private formatPendingCalls(calls: Map<string, StoredCall>) {
+    return [...calls.values()]
+      .sort((a, b) => a.index - b.index)
+      .map(({ callId, name, arguments: args, index }) => ({ callId, name, arguments: args, index }));
+  }
+
+  private ensureRunWatch(): void {
+    if (this.runWatch !== undefined) return;
+
+    this.runWatch = this.harness.wait("run").then(
+      () => {
+        this.runWatch = undefined;
+        this.notifyPollers();
+      },
+      () => {
+        this.runWatch = undefined;
+        this.notifyPollers();
+      },
+    );
+  }
+
+  private async pollOnce(canWait: boolean): Promise<{ readonly ready: boolean; readonly remainingMs: number; readonly state: BotRunState }> {
+    const request = await this.loadRequest();
+
+    if (!request) return { ready: true, remainingMs: 0, state: { status: "unanswered" } };
+
+    if (await this.isAborted()) return { ready: true, remainingMs: 0, state: await this.finish(request) };
 
     const running = (await this.harness.pending()).length > 0;
 
-    if (running && (await this.remainingMs(budgetOf(request))) <= 0) {
-      await this.ctx.storage.put("limit", "time");
-      await this.abort();
-
-      return this.finish(request);
-    }
-
     if (running) {
-      if (request.streamReply) return { status: "running", calls: [], partial: this.partial };
+      const remainingMs = await this.remainingMs(budgetOf(request));
 
-      if (request.toolApi !== undefined) return { status: "running", calls: [] };
-      const calls = await this.ctx.storage.list<StoredCall>({ prefix: "call:" });
+      if (remainingMs <= 0) {
+        await this.ctx.storage.put("limit", "time");
+        await this.abort();
 
-      return { status: "running", calls: [...calls.values()].filter(call => !call.result).sort((a, b) => a.index - b.index).map(({ callId, name, arguments: args, index }) => ({ callId, name, arguments: args, index })) };
+        return { ready: true, remainingMs: 0, state: await this.finish(request) };
+      }
+
+      if (request.streamReply) {
+        const changed = this.partial !== this.lastPolledPartial;
+
+        if (!canWait || changed) {
+          this.lastPolledPartial = this.partial;
+
+          return { ready: true, remainingMs, state: { status: "running", calls: [], partial: this.partial } };
+        }
+
+        return { ready: false, remainingMs, state: { status: "running", calls: [], partial: this.partial } };
+      }
+
+      if (request.toolApi !== undefined) return { ready: !canWait, remainingMs, state: { status: "running", calls: [] } };
+      const pendingCalls = await this.loadPendingCalls();
+      const calls = this.formatPendingCalls(pendingCalls);
+
+      return { ready: !canWait || calls.length > 0, remainingMs, state: { status: "running", calls } };
     }
 
     const result = await this.harness.wait("run");
 
-    if (result.status === "unanswered" || result.text === undefined) return this.finish(request);
+    if (result.status === "unanswered" || result.text === undefined) return { ready: true, remainingMs: 0, state: await this.finish(request) };
 
-    return this.finish(request, result.text);
+    return { ready: true, remainingMs: 0, state: await this.finish(request, result.text) };
+  }
+
+  async poll(rawWaitMs = 0): Promise<BotRunState> {
+    const waitMs = Number.isFinite(rawWaitMs) ? Math.min(BOT_RUN_POLL_MAX_WAIT_MS, Math.max(0, Math.trunc(rawWaitMs))) : 0;
+    const versionBefore = this.stateVersion;
+    const initial = await this.pollOnce(waitMs > 0);
+
+    if (initial.ready || waitMs <= 0) return initial.state;
+
+    const sleepMs = Math.min(waitMs, Math.max(0, Math.ceil(initial.remainingMs)));
+
+    if (sleepMs <= 0) return initial.state;
+
+    this.ensureRunWatch();
+
+    if (this.stateVersion === versionBefore) {
+      await new Promise<void>(resolve => {
+        let settled = false;
+
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.pollWaiters.delete(done);
+          resolve();
+        };
+
+        const timer = setTimeout(done, sleepMs);
+        this.pollWaiters.add(done);
+      });
+    }
+
+    return (await this.pollOnce(false)).state;
   }
 
   async complete(input: BotToolResult) {
@@ -533,15 +682,20 @@ export abstract class BotRun extends DurableObject<Env> {
       return "accepted" as const;
     });
 
-    if (status === "accepted") this.waiters.get(result.callId)?.();
+    if (status === "accepted") {
+      this.clearPendingCall(result.callId);
+      this.waiters.get(result.callId)?.();
+    }
 
     return { status };
   }
 
   async abort() {
     await this.ctx.storage.put("aborted", true);
+    this.aborted = true;
 
     for (const wake of this.waiters.values()) wake();
+    this.notifyPollers();
 
     return this.harness.abort({ operationId: "run" });
   }

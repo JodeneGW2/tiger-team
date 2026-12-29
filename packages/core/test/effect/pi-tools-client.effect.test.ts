@@ -971,3 +971,153 @@ it.live("interruption during a pending usage abort shares the in-flight abort wi
   yield* Fiber.join(interrupting);
   assert.equal(aborts, 1);
 }));
+
+it.live("long-poll passes bounded waitMs, wakes immediately on tool call and completion with minimal RPCs, and falls back smoothly for non-waiting peers", () => Effect.gen(function* () {
+  const seenWaitMs: (number | undefined)[] = [];
+  let phase: "thinking-1" | "tool" | "thinking-2" | "done" = "thinking-1";
+  let notify: (() => void) | undefined;
+
+  const trigger = () => {
+    const wake = notify;
+    notify = undefined;
+    wake?.();
+  };
+
+  const service: PiBotService = {
+    async startBot() {
+      setTimeout(() => {
+        phase = "tool";
+        trigger();
+      }, 60);
+
+      return { status: "accepted" };
+    },
+    async pollBot(input) {
+      seenWaitMs.push(input.waitMs);
+
+      if (phase === "thinking-1" || phase === "thinking-2") {
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, input.waitMs ?? 0);
+
+          notify = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+
+      if (phase === "tool") return { status: "running", calls: [{ callId: "c-1", name: "read", arguments: "{}", index: 0 }] };
+
+      if (phase === "done") return { status: "done", text: "answered" };
+
+      return { status: "running", calls: [] };
+    },
+    async completeBotTool() {
+      phase = "thinking-2";
+      setTimeout(() => {
+        phase = "done";
+        trigger();
+      }, 60);
+
+      return { status: "accepted" };
+    },
+    async abortBot() { return true; },
+  };
+
+  const startedAt = performance.now();
+
+  const output = yield* runPiTools(service, "request-long-poll", "caller-1", { messages: [] }, {
+    timeoutMs: 60_000,
+    tools: [{
+      definition: { type: "function", function: { name: "read", description: "read", parameters: {} } },
+      run: () => Effect.succeed("data"),
+    }],
+  });
+
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(output.response, "answered");
+  assert.deepEqual(seenWaitMs, [5_000, 5_000]);
+  assert.ok(elapsedMs < 400, `long-poll run took ${elapsedMs}ms`);
+
+  const shortWaits: (number | undefined)[] = [];
+  let usagePolls = 0;
+
+  const shortService: PiBotService = {
+    async startBot() { return { status: "accepted" }; },
+    async pollBot(input) {
+      shortWaits.push(input.waitMs);
+      usagePolls += 1;
+
+      if (usagePolls === 1) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+
+        return { status: "running", calls: [] };
+      }
+
+      return { status: "unanswered", limit: "time" };
+    },
+    async completeBotTool() { return { status: "accepted" }; },
+    async abortBot() { return true; },
+  };
+
+  const timed = yield* runPiTools(shortService, "request-clamped", "caller-1", { messages: [] }, {
+    timeoutMs: 80,
+    reportUsage: true,
+    tools: [],
+  });
+
+  assert.equal(timed.response, null);
+  assert.ok(shortWaits[0] !== undefined && shortWaits[0] > 0 && shortWaits[0] <= 80, `first waitMs=${shortWaits[0]}`);
+  assert.equal(shortWaits[1], undefined, "post-abort usage poll omits waitMs");
+}));
+
+it.live("a poll rejected by an older strict agent falls back to legacy polling without waitMs and recovers the full answer", () => Effect.gen(function* () {
+  const seenInputs: Array<{ readonly requestId: string; readonly hasWaitMs: boolean }> = [];
+  const pollTimes: number[] = [];
+  const toolResults: BotToolResult[] = [];
+  let legacyPolls = 0;
+
+  const oldAgent: PiBotService = {
+    async startBot() { return { status: "accepted" }; },
+    async pollBot(input) {
+      seenInputs.push({ requestId: input.requestId, hasWaitMs: "waitMs" in input });
+      pollTimes.push(performance.now());
+
+      if ("waitMs" in input) return { status: "unanswered" };
+      legacyPolls += 1;
+
+      if (legacyPolls === 1) return { status: "running", calls: [] };
+
+      if (legacyPolls === 2) return { status: "running", calls: [{ callId: "old-call-1", name: "read", arguments: "{}", index: 0 }] };
+
+      if (toolResults.length === 0) return { status: "running", calls: [] };
+
+      return { status: "done", text: "Legacy agent answer." };
+    },
+    async completeBotTool(input) {
+      toolResults.push(input);
+
+      return { status: "accepted" };
+    },
+    async abortBot() { return true; },
+  };
+
+  const output = yield* runPiTools(oldAgent, "request-mixed-version", "caller-1", { messages: [] }, {
+    timeoutMs: 60_000,
+    tools: [{
+      definition: { type: "function", function: { name: "read", description: "read", parameters: {} } },
+      run: () => Effect.succeed("tool-data"),
+    }],
+  });
+
+  assert.equal(output.response, "Legacy agent answer.");
+  assert.equal(toolResults.length, 1);
+  assert.deepEqual(seenInputs, [
+    { requestId: "request-mixed-version", hasWaitMs: true },
+    { requestId: "request-mixed-version", hasWaitMs: false },
+    { requestId: "request-mixed-version", hasWaitMs: false },
+    { requestId: "request-mixed-version", hasWaitMs: false },
+  ]);
+  const legacyDelayMs = (pollTimes[2] ?? 0) - (pollTimes[1] ?? 0);
+  assert.ok(legacyDelayMs >= 80, `legacy idle poll waited ${legacyDelayMs}ms instead of ~100ms`);
+}));
