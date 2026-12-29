@@ -304,7 +304,7 @@ test("handleRequest shares one index runtime across rank, routed commands, addon
 
   const webCtx = { waitUntil() {} };
 
-  assert.equal((await handleRequest(new Request(`${ORIGIN}/addon`), env, webCtx, undefined, transport, clock)).status, 302);
+  assert.equal((await handleRequest(new Request(`${ORIGIN}/addon`), env, webCtx, undefined, transport, clock)).status, 200);
   assert.equal((await handleRequest(new Request(`${ORIGIN}/addon`, { headers: { Cookie: `tt_event_session=${sessionToken}` } }), env, webCtx, undefined, transport, clock)).status, 200);
 
   assert.equal((await handleRequest(new Request(`${ORIGIN}/officers/prized`), env, webCtx, undefined, transport, clock)).status, 302);

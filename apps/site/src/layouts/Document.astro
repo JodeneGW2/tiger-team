@@ -2,7 +2,6 @@
 import { displayFontPreloadHtml, fontPreloadHtml, iconLinksHtml, siteCssHref } from '@tiger/ui';
 import SiteFooter from '../components/SiteFooter.astro';
 import siteOverrides from '../styles/astra.css?url';
-import motionScript from '../scripts/motion-flag.js?raw';
 import { loadCopy, text } from '../lib/copy.ts';
 
 interface Props {
@@ -37,7 +36,6 @@ const socialCard = '/og.png?v=2';
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <Fragment set:html={fontPreloadHtml + displayFontPreloadHtml} />
-    <script is:inline set:html={motionScript.trim()}></script>
     <link rel="stylesheet" href={siteCssHref} />
     <link rel="stylesheet" href={siteOverrides} />
   </head>

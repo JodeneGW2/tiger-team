@@ -83,9 +83,15 @@ test("old HTML, HEAD and visitor requests do not load private initial data", asy
     assert.equal(head.status, 200);
     assert.equal(await head.text(), "");
     assert.equal(fixture.metrics().discordGets, 2);
+    fixture.resetMetrics();
     const visitor = await fixture.runtime.dispatchFetch("https://events.example/events", { redirect: "manual" });
-    assert.equal(visitor.status, 302);
-    assert.equal(await visitor.text(), "");
+    assert.equal(visitor.status, 200);
+    assert.equal(visitor.headers.get("Cache-Control"), "private, no-store");
+    const visitorHtml = await visitor.text();
+    assert.match(visitorHtml, /href="\/events\/auth\/login"/u);
+    assert.match(visitorHtml, /href="\/apply"/u);
+    assert.doesNotMatch(visitorHtml, /Old app|data-events-bootstrap/u);
+    assert.equal(fixture.metrics().discordGets, 0);
   } finally { await fixture.dispose(); }
 });
 
@@ -188,8 +194,13 @@ test("new page requests observe officer loss and logout before private initial d
     } });
 
     assert.equal(logout.status, 303);
+    fixture.resetMetrics();
     const loggedOut = await fixture.runtime.dispatchFetch("https://events.example/events", { redirect: "manual", headers: { Cookie: cookie } });
-    assert.equal(loggedOut.status, 302);
-    assert.equal(await loggedOut.text(), "");
+    assert.equal(loggedOut.status, 200);
+    assert.equal(loggedOut.headers.get("Cache-Control"), "private, no-store");
+    const loggedOutHtml = await loggedOut.text();
+    assert.doesNotMatch(loggedOutHtml, /data-events-bootstrap|data-events-app/u);
+    assert.match(loggedOutHtml, /href="\/events\/auth\/login"/u);
+    assert.equal(fixture.metrics().discordGets, 0);
   } finally { await fixture.dispose(); }
 });

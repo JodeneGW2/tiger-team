@@ -6,7 +6,6 @@ import AddonShowcase from '../components/AddonShowcase.astro';
 import { crewCopy, crewSeam } from '../lib/crew-seam.ts';
 import { siteLinks } from '../lib/site-nav.ts';
 import { publicData } from '../lib/build-data.ts';
-import { FIRST_RAID_DATE, longDate } from '../lib/raid-band.ts';
 
 const copy = await loadCopy();
 
@@ -17,10 +16,10 @@ const seam = crewSeam(publicData.roster.data, crewCopy(copy));
 const numbered = (prefix: string) => Array.from(copy).flatMap(([key, value]) =>
   key.startsWith(`${prefix}.`) && /^\d+$/u.test(key.slice(prefix.length + 1)) ? [value] : []);
 
-const week = numbered('raiding.week').map(value => {
-  const [when = '', what = ''] = value.split('::').map(part => part.trim());
+const night = numbered('home.night').map(value => {
+  const [line = '', detail = ''] = value.split('::').map(part => part.trim());
 
-  return { when, what, raid: /wednesday|sunday/iu.test(when) };
+  return { line, detail };
 });
 ---
 <Document title={text(copy, 'site.name')} description={text(copy, 'site.summary')} mainId="p-home">
@@ -39,11 +38,11 @@ const week = numbered('raiding.week').map(value => {
       </section>
 
     </header>
-    <section class="raid-line" data-next-night data-state="first" data-copy={JSON.stringify(Object.fromEntries(Array.from(copy).filter(([key]) => key.startsWith('home.next.'))))} aria-labelledby="status-title">
+    <section class="raid-line" data-next-night data-state="none" data-copy={JSON.stringify(Object.fromEntries(Array.from(copy).filter(([key]) => key.startsWith('home.next.'))))} aria-labelledby="status-title">
       <h2 id="status-title" class="sr-only">{text(copy, 'home.next.heading')}</h2>
       <div class="wrap raid-line-row">
-        <p class="raid-line-when"><span class="raid-line-label" data-next-label>{text(copy, 'home.next.first')}</span><span class="raid-line-date" data-next-date>{longDate(FIRST_RAID_DATE)}</span></p>
-        <p class="raid-line-time" data-next-detail>{text(copy, 'home.next.time')}</p>
+        <p class="raid-line-when"><span class="raid-line-label" data-next-label>{text(copy, 'home.next.none.label')}</span><span class="raid-line-date" data-next-date>{text(copy, 'facts.raids.value')}</span></p>
+        <p class="raid-line-time" data-next-detail></p>
         <p class="raid-line-count" data-next-countdown></p>
         <ul class="raid-line-crews">{seam.crews.map(crew => <li data-band-crew={crew.slug} hidden={!seam.placed}><b>{crew.name}</b><p>{seam.placed ? crew.needs : ''}</p></li>)}</ul>
         <a class="raid-line-link" href="/raiding">{text(copy, 'raiding.title')}</a>
@@ -60,11 +59,11 @@ const week = numbered('raiding.week').map(value => {
             <p class="more-link"><a class="more" href="/raiding">{text(copy, 'raiding.title')}</a></p>
           </div>
         </section>
-        <section class="band" aria-labelledby="week-title">
-          <h2 id="week-title">{text(copy, 'raiding.week.heading')}</h2>
-          <ol class="week">
-            {week.map(step => <li class:list={{ raid: step.raid }}><span class="when">{step.when}</span><span class="what">{step.what}</span></li>)}
-          </ol>
+        <section class="band" aria-labelledby="night-title">
+          <h2 id="night-title">{text(copy, 'home.night.heading')}</h2>
+          <ul class="vows">
+            {night.map(item => <li><strong>{item.line}</strong><span>{item.detail}</span></li>)}
+          </ul>
         </section>
         <section class="band" aria-labelledby="loot-title">
           <h2 id="loot-title">{text(copy, 'home.loot.heading')}</h2>

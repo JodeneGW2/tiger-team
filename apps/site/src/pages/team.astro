@@ -15,14 +15,14 @@ const positions = questions.find(question => question.key === 'position')?.choic
 ---
 <Section id="team" title={text(copy, 'team.title')} lede={text(copy, 'team.lede')} wide>
   <CrewSeam copy={copy} names />
-  <section class="astra-roles" aria-labelledby="guild-roles-title">
-    <h2 id="guild-roles-title">Guild roles</h2>
-    <div class="astra-role-list">{roleGroups.flat().map(role => <a href={`/roles/${role}`}>{text(copy, `role.${role}.title`)}</a>)}</div>
-  </section>
   <section class="astra-roles" aria-labelledby="open-positions-title">
     <h2 id="open-positions-title">Open positions</h2>
     <p>Choose a position when you apply.</p>
     <div class="astra-role-list">{positions.map(position => <a href={`/roles/${position.value}`}>{position.label}</a>)}</div>
+  </section>
+  <section class="astra-roles" aria-labelledby="guild-roles-title">
+    <h2 id="guild-roles-title">Guild roles</h2>
+    <div class="astra-role-list">{roleGroups.flat().map(role => <a href={`/roles/${role}`}>{text(copy, `role.${role}.title`)}</a>)}</div>
   </section>
   <p class="updated" data-updated data-template={text(copy, 'ui.updated')}>{publicData.roster.data.updated_at && <time datetime={publicData.roster.data.updated_at}>{updatedText(text(copy, 'ui.updated'), publicData.roster.data.updated_at)}</time>}</p>
   <TeamStructure />
