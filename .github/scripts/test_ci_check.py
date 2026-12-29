@@ -199,7 +199,19 @@ class WorkflowTests(unittest.TestCase):
         for shard in shards:
             env = {**os.environ, "SHARD": str(shard), "SHARDS": str(len(shards))}
             done = subprocess.run(["bash", "-euc", select + 'printf "%s\\n" "${families[@]}"'], cwd=ROOT, env=env, check=True, capture_output=True, text=True)
-            chosen += done.stdout.split()
+            families = done.stdout.split()
+            chosen += families
+            heavy = {"quartermaster-qa", "quartermaster-performance", "addon-crafts"}
+            self.assertEqual(len(heavy.intersection(families)), 1, families)
+            plan = subprocess.run(
+                ["bash", "verify/run.sh", "--dry-run", "--skip-covered", *families],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            )
+            full_client = re.findall(
+                r"^Check: (?:timeout \d+ )?lua addon/test/client\.test\.lua(?: addon/TigerQuartermaster)?$",
+                plan.stdout, re.MULTILINE,
+            )
+            self.assertLessEqual(len(full_client), 1, families)
         self.assertEqual(sorted(chosen), sorted(path.name.removesuffix(".verify.json") for path in (ROOT / "verify").glob("*.verify.json")))
 
     def test_the_nightly_run_runs_every_verify_check_and_fails_the_run(self):

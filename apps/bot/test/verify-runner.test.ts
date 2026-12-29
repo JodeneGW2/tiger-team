@@ -449,7 +449,7 @@ test("specs cannot hide node --test behind env, shell, or npm wrappers", () => {
 });
 
 test("proven read-only commands keep reuse and mutating or unknown commands clear it", () => {
-  const readOnly: CheckSpec[] = [
+  const readOnly = [
     ["npm", "run", "lint"],
     ["npm", "run", "check:docs"],
     ["node", "tools/architecture/check.ts"],
@@ -474,14 +474,7 @@ test("proven read-only commands keep reuse and mutating or unknown commands clea
     ["nix", "develop", ".#addon", "-c", "lua", "addon/test/store.test.lua"],
   ];
 
-  for (const command of readOnly) {
-    const result = run(repo(spec("alpha", check("first"), command, check("first"))), "--dry-run", "alpha");
-
-    assert.equal(result.status, 0, `${JSON.stringify(command)}: ${result.stderr}`);
-    assert.match(result.stdout, /^Reuse: node --test first\.check\.mjs$/mu, `expected reuse across ${JSON.stringify(command)}`);
-  }
-
-  const barriers: CheckSpec[] = [
+  const barriers = [
     ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster", "write-craft-fixture", "out.lua"],
     ["lua", "addon/test/other.test.lua", "addon/TigerQuartermaster"],
     ["node", "scripts/build-loot-guide.ts"],
@@ -499,12 +492,17 @@ test("proven read-only commands keep reuse and mutating or unknown commands clea
     ["timeout", "600", "nix", "develop", ".#addon", "--command", "node", "-e", "1"],
   ];
 
-  for (const command of barriers) {
-    const result = run(repo(spec("alpha", check("first"), command, check("first"))), "--dry-run", "alpha");
+  const commands = [...readOnly, ...barriers];
+  const checks = commands.flatMap(command => [check("first"), command, check("first"), build]);
+  const result = run(repo(spec("alpha", ...checks)), "--dry-run", "alpha");
 
-    assert.equal(result.status, 0, `${JSON.stringify(command)}: ${result.stderr}`);
-    assert.doesNotMatch(result.stdout, /^Reuse:/mu, `expected barrier for ${JSON.stringify(command)}`);
-  }
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split("\n"), commands.flatMap(command => [
+    "Check: node --test first.check.mjs",
+    `Check: ${command.join(" ")}`,
+    `${readOnly.includes(command) ? "Reuse" : "Check"}: node --test first.check.mjs`,
+    `Check: ${build.join(" ")}`,
+  ]));
 
   const clientAndTimeout = run(
     repo(

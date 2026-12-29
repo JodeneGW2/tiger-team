@@ -1,0 +1,21 @@
+{
+  "events": 90,
+  "lint-fence": 85,
+  "guild-roster-review": 80,
+  "quartermaster-qa": 75,
+  "guild-work-orders": 45,
+  "quartermaster-interface": 40,
+  "quartermaster-performance": 25,
+  "addon-crafts": 20,
+  "infra-contract": 19,
+  "legendary-chains": 12,
+  "architecture": 6,
+  "ci-performance": 6,
+  "addon-diagnostics": 6,
+  "shaman-totems": 6,
+  "boss-strategy": 6,
+  "addon-whats-new": 6,
+  "release-workspace": 4,
+  "character-spec": 3,
+  "relay-mentions": 3
+}
