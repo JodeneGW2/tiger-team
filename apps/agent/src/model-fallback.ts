@@ -167,8 +167,6 @@ function encodeStreamEvent(event: Sse.AnyEvent) {
   if (!Sse.Retry.is(event)) {
     if (event.data.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
 
-    if (event.id !== undefined && event.id.length + event.data.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
-
     if (isErrorEvent(event)) return { ok: false as const, failureCode: "stream_error" as const };
   }
 
@@ -181,9 +179,11 @@ function createFrameSizeGuard(limit: number) {
   let hasFrameLine = false;
   let frameChars = 0;
   let lineChars = 0;
+  let pending = "";
 
   return (chunk: string) => {
-    let safeEnd = 0;
+    let completed = "";
+    let pendingStart = 0;
 
     for (let index = 0; index < chunk.length; index++) {
       const code = chunk.charCodeAt(index);
@@ -192,7 +192,7 @@ function createFrameSizeGuard(limit: number) {
         isFirstChar = false;
 
         if (code === 0xfeff) {
-          safeEnd = index + 1;
+          pendingStart = index + 1;
           continue;
         }
       }
@@ -201,7 +201,11 @@ function createFrameSizeGuard(limit: number) {
         discardLf = false;
 
         if (code === 10) {
-          if (!hasFrameLine && lineChars === 0) safeEnd = index + 1;
+          if (!hasFrameLine && lineChars === 0) {
+            completed += chunk.slice(pendingStart, index + 1);
+            pendingStart = index + 1;
+          }
+
           continue;
         }
       }
@@ -210,9 +214,11 @@ function createFrameSizeGuard(limit: number) {
         if (code === 13) discardLf = true;
 
         if (lineChars === 0) {
+          completed += pending + chunk.slice(pendingStart, index + 1);
+          pending = "";
+          pendingStart = index + 1;
           hasFrameLine = false;
           frameChars = 0;
-          safeEnd = index + 1;
         } else {
           frameChars += (hasFrameLine ? 1 : 0) + lineChars;
           hasFrameLine = true;
@@ -225,11 +231,15 @@ function createFrameSizeGuard(limit: number) {
       lineChars += 1;
 
       if (frameChars + (hasFrameLine ? 1 : 0) + lineChars > limit) {
-        return { oversize: true as const, feedText: chunk.slice(0, safeEnd) };
+        pending = "";
+
+        return { oversize: true as const, feedText: completed };
       }
     }
 
-    return { oversize: false as const, feedText: chunk };
+    pending += chunk.slice(pendingStart);
+
+    return { oversize: false as const, feedText: completed };
   };
 }
 

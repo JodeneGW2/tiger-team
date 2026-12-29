@@ -1159,6 +1159,16 @@ test("fallback SSE parser handles CRLF frames, split boundaries, multi-line data
     const maxCommentSplit = await runChunked([maxComment, "\n\ndata: ok\n\n"]);
     assert.equal(maxCommentSingle.output, "data: ok\n\n");
     assert.equal(maxCommentSplit.output, "data: ok\n\n");
+
+    const inheritedIdSingle = await runChunked([`id: 1234567\ndata: first\n\n${exactEvent}\n\n`]);
+    assert.equal(inheritedIdSingle.output, `id: 1234567\ndata: first\n\nid: 1234567\n${exactEvent}\n\n`);
+    assert.equal(inheritedIdSingle.events.some(entry => entry.event === "model_fallback_stream_failed"), false);
+
+    const retryOverSingle = await runChunked([`retry: 123\n${overEvent}\n\n`]);
+    const retryOverSplit = await runChunked(["retry: 123\n", `${overEvent}\n\n`]);
+    assert.equal(retryOverSingle.output, FIXED_EVENT);
+    assert.equal(retryOverSplit.output, FIXED_EVENT);
+    assert.ok(retryOverSplit.events.some(entry => entry.event === "model_fallback_stream_failed" && entry.code === "stream_oversize"));
   } finally {
     warn.mock.restore();
   }
