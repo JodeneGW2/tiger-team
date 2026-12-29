@@ -14,7 +14,7 @@ const { nights, showBoss } = groupLootByNight(loot);
 
 const isSoon = nights.length === 0;
 
-const columns = allColumns.filter((column, index) => index !== 0 && (showBoss || index !== 1));
+const columns = allColumns.filter((_column, index) => index !== 0 && (showBoss || index !== 1));
 
 const kindLabel = {
   need: text(copy, 'ui.loot.kind.need'),
