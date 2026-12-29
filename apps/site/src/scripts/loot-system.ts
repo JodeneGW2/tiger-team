@@ -66,6 +66,8 @@ function startLootSystem(): void {
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   if ('IntersectionObserver' in window && !still) {
+    document.documentElement.classList.add('qm-motion');
+
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
@@ -75,7 +77,13 @@ function startLootSystem(): void {
       }
     }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
 
-    for (const element of revealElements) observer.observe(element);
+    for (const element of revealElements) {
+      if (element.getBoundingClientRect().top < window.innerHeight) {
+        element.classList.add('is-visible');
+      } else {
+        observer.observe(element);
+      }
+    }
   } else {
     for (const element of revealElements) element.classList.add('is-visible');
   }

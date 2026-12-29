@@ -25,11 +25,15 @@ home.fit.4: We stop at 10:00 pm Central and do not add nights.
 home.fit.6: We find the cause without blaming people. We handle individual concerns privately.
 home.stand.1: We settle our jobs in the boss thread before raid night and trust each other to arrive prepared.
 home.stand.2: Work and family come first. Tell us early when you cannot raid. There is no penalty.
-home.stand.3: We raid as one guild. From the new year we run two crews, Onyx and Amber.
-home.stand.4: Once the crews start, some weeks you will raid with the other crew to fill a gap, meet more players, and keep us one team.
+home.stand.3: We raid as one guild across two crews, Onyx and Amber.
+home.stand.4: Some weeks you raid with the other crew to fill a gap, meet more players, and keep us one team.
+home.night.heading: A night with us
+home.night.1: You know your job before you log in. :: We plan each fight together during the week.
+home.night.2: Someone always has your back. :: Every job has an owner and a backup.
+home.night.3: We wipe. One voice calls one change. We pull again. :: We look for the cause, not for someone to blame.
 team.title: The team
 team.lede: One guild, one team.
-team.crews.shared: We raid as one team for now. Two crews, Onyx and Amber, start in the new year.
+team.crews.shared: One guild, two 20-player crews: Onyx and Amber.
 links: How we raid | The team | Loot system | Addon | Loot log
 ui.soon: Coming soon
 footer.nav: Site links
@@ -66,10 +70,10 @@ raiding.title: How we raid
 raiding.lede: We plan fights in Discord during the week, so raid nights are for pulling bosses, not explaining them.
 raiding.identity.heading: Who we are
 raiding.identity.para.1: Tiger Team is a Horde guild in World of Warcraft: Forever, on the Normal (PvE) ruleset in NA. Forever does not allow grouping across factions or rulesets, so you need a Horde character on NA Normal. We are experienced raiders who want steady progress on a schedule that fits around work and family.
-raiding.identity.para.2: We raid Wednesday and Sunday, 8:00 to 10:00 pm Central, as one team for now. In the new year we split into two crews, Onyx and Amber, on the same nights. We stop at 10:00 pm and add no extra required nights. You spend some time in Discord during the week, on your own schedule.
+raiding.identity.para.2: We raid Wednesday and Sunday, 8:00 to 10:00 pm Central, across two crews, Onyx and Amber, on the same nights. We stop at 10:00 pm and add no extra required nights. You spend some time in Discord during the week, on your own schedule.
 raiding.para.1: Our first goal is Hyjal Summit (20 players). Barrow Deeps (10 players) is optional.
-raiding.crews.heading: Two crews in the new year
-raiding.crews.para.1: From the new year, Onyx and Amber each take 20 players into raids like Hyjal Summit. Both crews raid at the same time and follow the same rules. For 40-player raids, we bring everyone together.
+raiding.crews.heading: Two crews, one guild
+raiding.crews.para.1: Onyx and Amber each take 20 players into raids like Hyjal Summit. Both crews raid at the same time and follow the same rules. For 40-player raids, we bring everyone together.
 raiding.crews.para.2: Your crew will be your home. Some weeks you will raid with the other crew to fill a gap, meet more players, and keep us one team.
 raiding.preparation.heading: How we keep raid nights short
 raiding.preparation.para.1: Most of the planning happens in Discord before raid night, in boss threads that lay out the fight and who does what. Read your thread, weigh in when you have time, and show up knowing your job. Our bot handles sign-ups and reminders. People make the calls.
@@ -83,7 +87,7 @@ raiding.week.1: Two days before each raid :: Sign-ups lock for planning and the 
 raiding.week.2: During the week :: We settle plans in writing in the Discord boss threads. The final plan goes up the day before raid night.
 raiding.week.3: Wednesday and Sunday :: Invites start at 7:45 pm Central. We pull at 8:00, call the last pull at 9:50, and stop at 10:00. After a wipe, one voice calls one change and we pull again.
 raiding.faq.heading: FAQ
-raiding.faq.1: What about 40-player raids? :: Everyone raids together. From the new year we run two 20-player crews so we can fill a 40-player raid from our own guild.
+raiding.faq.1: What about 40-player raids? :: Everyone raids together. We run two 20-player crews so we can fill a 40-player raid from our own guild.
 raiding.faq.2: Can I change my main or spec? :: Now: yes, flexible. Many members are still deciding · Play what's fun and keeps you playing · By official release: settle it quickly · No serial re-rolling
 raiding.more.summary: About the name
 raiding.more.text: The name comes from the old engineering term: a small group with different skills, put together to crack one hard problem (Dempsey, Davis, Crossfield & Laspe, 1964). Swap the problem for a raid boss and that's us.
@@ -94,12 +98,12 @@ roles.title: Roles
 roles.structure.1: GM :: The GM talks guild decisions through in writing with the officers and raid leadership, makes the final call, and writes down why.
 roles.structure.2: Raid leads :: Each raid has a Raid Lead who owns the plan and runs comms, plus tank and healing leads who own assignments, dispels, and role calls.
 roles.structure.3: Guild officers :: Recruitment runs applications and trials. Loot & Gear keeps the prized list and loot records. Logistics tracks professions, supplies, and camp setup across the guild. Officers raid too.
-roles.structure.4: Two crews :: From the new year, Onyx and Amber each have 20 raiders. They raid at the same time on Wednesdays and Sundays and join forces for 40-player raids.
+roles.structure.4: Two crews :: Onyx and Amber each have 20 raiders. They raid at the same time on Wednesdays and Sundays and join forces for 40-player raids.
 roles.structure.5: Reserves :: A part-time way to raid with Tiger Team if you cannot make both nights every week. Reserves agree on their nights up front, prep from the same boss threads, and step in when needed.
-roles.structure.6: One team :: From the new year, your crew will be your home. Some weeks you will raid with the other crew to fill a gap, meet more players, and keep us one team.
+roles.structure.6: One team :: Your crew is your home. Some weeks you raid with the other crew to fill a gap, meet more players, and keep us one team.
 roles.structure.heading: How the team is organized
-roles.note: Onyx and Amber start in the new year. They are one guild, not separate teams, and officers manage crew placement. Leads, officers, and the GM all raid on the same roster, and every drop follows our published loot rules.
-roles.identity: Tiger Team is a Horde guild in World of Warcraft: Forever, on NA Normal (PvE). We raid two nights a week, with two crews, Onyx and Amber, from the new year. We handle strategy in Discord during the week so raid nights go to pulling.
+roles.note: Onyx and Amber are one guild, not separate teams, and officers manage crew placement. Leads, officers, and the GM all raid on the same roster, and every drop follows our published loot rules.
+roles.identity: Tiger Team is a Horde guild in World of Warcraft: Forever, on NA Normal (PvE). We raid two nights a week across two crews, Onyx and Amber. We handle strategy in Discord during the week so raid nights go to pulling.
 roles.time: We raid Wednesday and Sunday. Invites start at 7:45 pm Central, first pull is at 8:00, last pull is at 9:50, and we stop at 10:00. There are no extra required nights. Strategy happens in Discord during the week, and reserves agree up front on which nights and hours they can stand by.
 
 ### role.raid-lead
@@ -197,7 +201,7 @@ The site knowledge file uses these five entries. The live form uses `application
 apply.title: Apply to Tiger Team
 apply.intro: Tiger Team is a Horde guild in World of Warcraft: Forever, on the Normal (PvE) ruleset in NA. The application takes about 20 to 30 minutes: read the posting, then answer eighteen questions. If you want to ask something first, post in #welcome on our Discord. You must be 18 or older to apply.
 apply.age.help: Just your age in years. You must be 18 or older. We don't need your birthday.
-apply.position.help: Pick the posting you want. Pick Reserve if you can't make both raid nights every week. The two officer postings are for the second crew that starts in the new year. Leads and officers raid too.
+apply.position.help: Pick the posting you want. Pick Reserve if you can't make both raid nights every week. Leads and officers raid too.
 apply.schedule.help: Invites at 7:45 pm Central, first pull at 8:00, last pull at 9:50, done at 10:00. No extra required nights. Central time shifts with daylight saving time, so check both nights in your own time zone.
 
 ## loot
@@ -222,7 +226,7 @@ prized.note: Changes apply from the next raid. Each raid freezes its list 30 min
 
 # Interface strings (keys are fixed)
 site.name: Tiger Team
-site.summary: Horde raiding guild in World of Warcraft: Forever, NA Normal (PvE), raiding Wednesday and Sunday, 8:00 to 10:00 pm Central. Two crews, Onyx and Amber, start in the new year. We plan fights in Discord during the week so raid nights are for pulling.
+site.summary: Horde raiding guild in World of Warcraft: Forever, NA Normal (PvE), raiding Wednesday and Sunday, 8:00 to 10:00 pm Central across two crews, Onyx and Amber. We plan fights in Discord during the week so raid nights are for pulling.
 ui.back: Back
 ui.skip: Skip to content
 ui.role.groups: Leadership | Officers | Raid seats | Part-time

@@ -13,6 +13,7 @@ import {
 import { applicationSignatures } from "./application-security.ts";
 import { addonVisitor, type Audience, type Visitor } from "./addon-visitor.ts";
 import { eventSessionCookie, eventSignInPath, type EventAccessEnv } from "./events-access.ts";
+import { renderPublicDoorResponse } from "./public-door.ts";
 import { bearer, refusal } from "./addon-http.ts";
 import { authenticated, replyWithEtag } from "./addon-api.ts";
 import { failureCode } from "./background-failures.ts";
@@ -78,6 +79,21 @@ function deniedPage(audience: Audience): Response {
 
 function signInRedirect(returnTo: string): Response {
   return new Response(null, { status: 302, headers: { Location: eventSignInPath(returnTo), "Cache-Control": "no-store" } });
+}
+
+function publicAddonDoor(headOnly: boolean): Response {
+  return renderPublicDoorResponse({
+    id: "raider-addon",
+    currentPath: "/addon",
+    title: "The Tiger Team addon",
+    lede: "Our own in-game tool for boss loot, guild crafting, raid plans and the guild calendar.",
+    signInHref: eventSignInPath("/addon"),
+    memberNote: "The download is for current members. Discord tells us who you are. It does not share your messages.",
+    imageBase: "/images/addon/raid-overview",
+    imageAlt: "The raid overview in Tiger Quartermaster",
+    extraHtml: `<style>${ADDON_PAGE_STYLES}</style>${renderFeatures()}`,
+    headOnly,
+  });
 }
 
 function buildLink(builds: Builds, platform: Platform, label: string): string {
@@ -495,9 +511,10 @@ export function handleAddonWebRequest(request: Request, env: AddonWebEnv, transp
   if (target === null) return Effect.succeed(null);
 
   if (!read && !(target.confirm !== null && request.method === "POST")) return Effect.succeed(notAllowedMethod(target.confirm === null ? "GET, HEAD" : "GET, HEAD, POST"));
+  const signedOutResponse = () => path === "/addon" && read ? publicAddonDoor(request.method === "HEAD") : signInRedirect(path);
   const cookie = eventSessionCookie(request);
 
-  if (cookie === null) return Effect.succeed(signInRedirect(path));
+  if (cookie === null) return Effect.succeed(signedOutResponse());
 
   return Effect.gen(function* () {
     const who = yield* addonVisitor(request, env, transport, now, target.audience, cookie);
@@ -505,7 +522,7 @@ export function handleAddonWebRequest(request: Request, env: AddonWebEnv, transp
     if (who.kind !== "allowed") {
       return Match.value(who).pipe(
         Match.discriminatorsExhaustive("kind")({
-          signed_out: () => signInRedirect(path),
+          signed_out: signedOutResponse,
           denied: () => deniedPage(target.audience),
           failed: current => current.response,
         }),

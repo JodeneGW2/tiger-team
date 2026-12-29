@@ -80,6 +80,9 @@ function drawTeam(roster: PublicRoster): void {
     seam.rows.forEach((row, index) => {
       const element = elements[index];
       const hidden = element?.querySelector("h3 .sr-only");
+      const rowCount = element?.querySelector<HTMLElement>("[data-row-count]");
+
+      if (rowCount) rowCount.textContent = countText(row.onyx.members.length + row.amber.members.length);
 
       if (hidden) hidden.textContent = seam.placed ? seam.crews.map(crew => say(words, "team.crews.seats", { crew: crew.name, filled: row[crew.slug].filled, target: row[crew.slug].target })).join(", ") : "";
 

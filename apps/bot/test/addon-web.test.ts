@@ -885,8 +885,28 @@ test("the /addon page shows one download button for the visitor's system; others
 
   const signedOut = await f.web("/addon");
 
-  assert.equal(signedOut?.status, 302);
-  assert.equal(signedOut?.headers.get("Location"), "/events/auth/login?next=%2Faddon");
+  assert.equal(signedOut?.status, 200);
+  assert.equal(signedOut?.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(signedOut?.headers.get("Vary"), "Cookie");
+  const signedOutHtml = await signedOut?.text() ?? "";
+  assert.match(signedOutHtml, /href="\/events\/auth\/login\?next=%2Faddon"/u, "signed-out /addon offers member sign-in with Discord");
+  assert.match(signedOutHtml, /href="\/apply"/u, "signed-out /addon offers Apply to Tiger Team");
+  assert.match(signedOutHtml, /The download is for current members/u, "signed-out /addon explains membership gate");
+  assert.doesNotMatch(signedOutHtml, /\/downloads\//u, "signed-out /addon exposes no private download paths");
+  assert.doesNotMatch(signedOutHtml, /0\.4\.0|0\.2\.0|Plain Member|Officer Fern/u, "signed-out /addon exposes no manifest versions or member data");
+
+  const staleCookie = await f.web("/addon", credential("f".repeat(32)));
+  assert.equal(staleCookie?.status, 200, "expired or unknown cookie sees the public front door");
+  assert.doesNotMatch(await staleCookie?.text() ?? "", /\/downloads\//u, "stale cookie sees no private download paths");
+
+  const headSignedOut = await f.web("/addon", { method: "HEAD" });
+  assert.equal(headSignedOut?.status, 200);
+  assert.equal(headSignedOut?.headers.get("Cache-Control"), "private, no-store");
+
+  assert.equal((await f.web("/api/addon/raider-latest"))?.status, 401, "private addon API stays fail-closed");
+  assert.equal((await f.web("/api/addon/latest"))?.status, 401, "officer addon API stays fail-closed");
+  assert.equal((await f.web("/downloads/TigerQuartermaster-0.4.0.zip"))?.status, 401, "addon download stays fail-closed");
+
   assert.equal((await f.web("/addon", credential(SESSION_STRANGER)))?.status, 403);
   assert.equal((await f.web("/addon", { method: "POST" }))?.status, 405);
   assert.equal(await f.web("/addonx"), null);

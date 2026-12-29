@@ -1,15 +1,20 @@
 ---
 import Section from '../layouts/Section.astro';
 import { loadCopy, text } from '../lib/copy.ts';
-import { publicData, raidDate } from '../lib/build-data.ts';
+import { publicData } from '../lib/build-data.ts';
+import { formatLootReason, groupLootByNight, lootItemCountLabel } from '../lib/loot-log.ts';
 
 const copy = await loadCopy();
 
-const columns = text(copy, 'ui.loot.columns').split('|').map(value => value.trim());
+const allColumns = text(copy, 'ui.loot.columns').split('|').map(value => value.trim());
 
 const { loot } = publicData.loot.data;
 
-const isSoon = loot.length === 0;
+const { nights, showBoss } = groupLootByNight(loot);
+
+const isSoon = nights.length === 0;
+
+const columns = allColumns.filter((column, index) => index !== 0 && (showBoss || index !== 1));
 
 const kindLabel = {
   need: text(copy, 'ui.loot.kind.need'),
@@ -18,27 +23,41 @@ const kindLabel = {
   assigned: text(copy, 'ui.loot.kind.assigned'),
 } as const;
 ---
-<Section id="loot" title={text(copy, 'loot.title')} lede={text(copy, 'loot.lede')} wide>
+<Section id="loot" title={text(copy, 'loot.title')} lede={text(copy, 'loot.lede')} wide rail={false}>
   {isSoon && <p class="soon-banner"><span class="soon-sign">{text(copy, 'ui.soon')}</span>{text(copy, 'loot.soon')}</p>}
-  <div class:list={['table-scroll', 'loot-scroll', { 'is-soon': isSoon }]} role="region" aria-label={text(copy, 'loot.title')} tabindex="0">
-  <div class="table-scroll-inner">
-  <table class:list={['loot-table', { 'table-populated': !isSoon }]}>
-    <thead><tr>{columns.map(column => <th scope="col">{column}</th>)}</tr></thead>
-    <tbody>
-      {isSoon
-        ? <tr><td colspan={columns.length} class="dim">{text(copy, 'loot.empty')}</td></tr>
-        : loot.map(entry => <tr>
-          <td class="loot-date"><time datetime={entry.raid_date}>{raidDate.format(new Date(entry.raid_date))}</time></td>
-          <td class="loot-boss">{entry.boss ?? '—'}</td>
-          <th scope="row" class="loot-item">{entry.item_name}</th>
-          <td class="loot-to">{entry.character_first_name} {entry.character_last_name}</td>
-          <td class="loot-kind-cell">{entry.kind === null ? <span class="dim">—</span> : <span class="loot-kind" data-kind={entry.kind}>{kindLabel[entry.kind]}</span>}</td>
-          <td class="loot-reason">{entry.reason ?? '—'}</td>
-        </tr>)}
-    </tbody>
-  </table>
-  </div>
-  </div>
+  {isSoon
+    ? <div class="table-scroll loot-scroll is-soon" role="region" aria-label={text(copy, 'loot.title')} tabindex="0">
+        <div class="table-scroll-inner">
+          <table class="loot-table">
+            <thead><tr>{columns.map(column => <th scope="col">{column}</th>)}</tr></thead>
+            <tbody><tr><td colspan={columns.length} class="dim">{text(copy, 'loot.empty')}</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    : <div class="loot-nights">
+        {nights.map(night => <section class="loot-night" aria-labelledby={`loot-night-${night.key}`}>
+          <div class="loot-night-head">
+            <h2 id={`loot-night-${night.key}`}><time datetime={night.dateIso}>{night.label}</time></h2>
+            <span class="loot-night-count">{lootItemCountLabel(night.entries.length)}</span>
+          </div>
+          <div class="table-scroll loot-scroll" role="region" aria-label={night.label} tabindex="0">
+            <div class="table-scroll-inner">
+              <table class:list={['loot-table', 'table-populated', { 'has-boss': showBoss }]}>
+                <thead><tr>{columns.map(column => <th scope="col">{column}</th>)}</tr></thead>
+                <tbody>
+                  {night.entries.map(entry => <tr>
+                    {showBoss && <td class="loot-boss">{entry.boss ?? '—'}</td>}
+                    <th scope="row" class="loot-item">{entry.item_name}</th>
+                    <td class="loot-to">{entry.character_first_name} {entry.character_last_name}</td>
+                    <td class="loot-kind-cell">{entry.kind === null ? <span class="dim">—</span> : <span class="loot-kind" data-kind={entry.kind}>{kindLabel[entry.kind]}</span>}</td>
+                    <td class="loot-reason">{formatLootReason(entry.reason)}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>)}
+      </div>}
   <p class="note">{text(copy, 'loot.note')}</p>
   <p class="note"><a href="/loot-system">{text(copy, 'loot.policy')}</a></p>
 </Section>

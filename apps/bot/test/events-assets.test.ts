@@ -54,7 +54,13 @@ test("authenticated event pages use the canonical asset route without a redirect
 
     for (const path of ["/events", "/events.html", "/events/index.html", "/%65vents"]) {
       const visitor = await runtime.dispatchFetch(`https://events.example${path}`, { redirect: "manual" });
-      assert.equal(visitor.status, 302, path);
+      assert.equal(visitor.status, 200, path);
+      assert.equal(visitor.headers.get("Cache-Control"), "private, no-store", path);
+      assert.equal(visitor.headers.get("Vary"), "Cookie", path);
+      const visitorBody = await visitor.text();
+      assert.doesNotMatch(visitorBody, /Private guild events/u, `${path} never serves private assets to visitors`);
+      assert.match(visitorBody, /href="\/events\/auth\/login"/u, `${path} shows Discord sign-in link`);
+      assert.match(visitorBody, /href="\/apply"/u, `${path} shows Apply link`);
       const member = await runtime.dispatchFetch(`https://events.example${path}`, { headers: { Cookie: `tt_event_session=${session}` }, redirect: "manual" });
       assert.equal(member.status, 200, path);
       assert.equal(member.headers.get("Cache-Control"), "private, no-store");

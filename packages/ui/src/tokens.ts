@@ -25,6 +25,17 @@ export const tokensCss = String.raw`
     --placeholder: #807e79; /* placeholder text in a field */
     --raise: #141414;       /* a row under the pointer */
     --raise-accent: #161310;/* a chosen row */
+    /* Carved Stone surfaces and accents, shared with the Quartermaster addon. */
+    --stone-rail: #141311;
+    --stone-panel: #1a1917;
+    --stone-control: #242220;
+    --stone-lift: #2e2b27;
+    --stone-sel: #38261a;
+    --stone-bevel: #3d3a35;
+    --stone-edge: #5c574f;
+    --stone-dim: #a5a29b;
+    --status-ok: #aad372;
+    --status-warn: #f4c56a;
 
     /*
      * Two faces of one family. Reading text is IBM Plex Sans. Titles, side-heads, and key

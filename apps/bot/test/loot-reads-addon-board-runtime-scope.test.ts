@@ -587,7 +587,7 @@ test("U45 addon commands, loot board, web routes, records, and command routing r
     tracker.assertOpens(1);
 
     const addonWebOut = await counted.measure(() => handleRequest(new Request(`${ORIGIN}/addon`), env, ctx, undefined, transport, clock));
-    assert.equal(addonWebOut.value.status, 302);
+    assert.equal(addonWebOut.value.status, 200);
     expectCounts("addonWeb:signed_out", addonWebOut.counts, { statements: 0, batches: 0 });
 
     tracker.reset();

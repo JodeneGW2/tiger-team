@@ -255,14 +255,43 @@ test("guild-only HTTP access refuses visitors, departed members and unverifiable
   assert.equal((await f.request("/events"))?.status, 200);
 });
 
-test("encoded app aliases stay behind authentication and never serve private assets to visitors", async () => {
+test("signed-out Events entry paths serve a public front door with zero private data, while deep links and APIs stay fail-closed", async () => {
   const f = app();
+  await f.login(OFFICER);
+  assert.equal((await f.request("/events/api/events", "POST", { ...settings(), title: "Secret Guild Raid Title" }))?.status, 201);
+  assert.equal((await f.request("/events/auth/logout", "POST"))?.status, 303);
+
+  const anonymous = (path: string, method = "GET") =>
+    run(f.env, handleEventRequest(new Request(`https://tiger.test${path}`, { method }), f.env, withDiscordGlobalLimit(f.transport, createDiscordGlobalLimit()), () => new Date(NOW)));
 
   for (const path of ["/events", "/events.html", "/%65vents", "/events%2ehtml", "/events/index.html"]) {
-    const response = await f.request(path);
-    assert.equal(response?.status, 302, path);
-    assert.equal(response?.headers.get("Location"), "/events/auth/login");
+    for (const response of [await anonymous(path), await f.request(path)]) {
+      assert.equal(response?.status, 200, path);
+      assert.equal(response?.headers.get("Cache-Control"), "private, no-store", path);
+      assert.equal(response?.headers.get("Vary"), "Cookie", path);
+      const body = await response?.text() ?? "";
+      assert.match(body, /href="\/events\/auth\/login"/u, `${path} offers Discord sign-in`);
+      assert.match(body, /href="\/apply"/u, `${path} offers Apply to Tiger Team`);
+      assert.match(body, /Event sign-ups and rosters are for current members/u, `${path} explains member gate`);
+      assert.doesNotMatch(body, /Secret Guild Raid Title|private event app|data-events-bootstrap|data-events-app/u, `${path} leaks no private events or private app shell`);
+    }
   }
+
+  const headDoor = await anonymous("/events", "HEAD");
+  assert.equal(headDoor?.status, 200);
+  assert.equal(headDoor?.headers.get("Cache-Control"), "private, no-store");
+
+  const rosterDeepLink = await anonymous("/events?roster=1");
+  assert.equal(rosterDeepLink?.status, 302);
+  assert.equal(rosterDeepLink?.headers.get("Location"), "/events/auth/login?next=%2Fevents%3Froster%3D1");
+
+  const reportDeepLink = await anonymous("/events/report?id=123456789012345678");
+  assert.equal(reportDeepLink?.status, 302);
+  assert.equal(reportDeepLink?.headers.get("Location"), "/events/auth/login?next=%2Fevents%2Freport%3Fid%3D123456789012345678");
+
+  const apiSignedOut = await anonymous("/events/api/events");
+  assert.equal(apiSignedOut?.status, 401);
+  assert.equal(apiSignedOut?.headers.get("Cache-Control"), "private, no-store");
 });
 
 test("member cannot manage events; officer writes require CSRF and channel access", async () => {

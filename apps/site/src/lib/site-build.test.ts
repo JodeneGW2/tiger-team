@@ -95,7 +95,30 @@ test("the built website shows no recruiting text and keeps the apply button", as
         Match.when("/public/roster.json", () => currentRoster),
         Match.when("/public/progress.json", () => progress),
         Match.when("/public/prized.json", () => ({ revision: 0, prized: [] })),
-        Match.orElse(() => ({ loot: [] })),
+        Match.orElse(() => ({
+          loot: [
+            {
+              item_id: 1001,
+              item_name: "Astral Veil",
+              boss: null,
+              character_first_name: "Rook",
+              character_last_name: "Dale",
+              raid_date: "2026-12-17T02:30:00Z",
+              reason: "Quartermaster: Wins: highest credit. main group, 5 claimants. The addon saw the delivery.",
+              kind: "need",
+            },
+            {
+              item_id: 1002,
+              item_name: "Oath of Elune",
+              boss: null,
+              character_first_name: "Moss",
+              character_last_name: "Vale",
+              raid_date: "2026-12-14T02:15:00Z",
+              reason: "Quartermaster: Wins: the only claim in its group, so the item is free. No credit or turn changes. main group, 1 claimant. The addon saw the delivery.",
+              kind: "need",
+            },
+          ],
+        })),
       ),
     ));
   });
@@ -141,7 +164,33 @@ test("the built website shows no recruiting text and keeps the apply button", as
 
     await checkPages();
 
-    assert.match(await readFile(`${site}/dist/index.html`, "utf8"), /class="apply" href="\/apply"/u);
+    const indexHtml = await readFile(`${site}/dist/index.html`, "utf8");
+    assert.match(indexHtml, /class="apply" href="\/apply"/u);
+    assert.match(indexHtml, /data-next-night data-state="none"/u, "static home raid band uses neutral state instead of flashing an old date");
+    assert.doesNotMatch(indexHtml, /December 9/u, "static home does not flash the expired first raid date");
+    assert.match(indexHtml, /A night with us/u, "home uses people-first night copy instead of repeated logistics");
+    assert.doesNotMatch(indexHtml, /Invites start at 7:45/u, "home omits repeated invite/pull/stop logistics");
+    assert.match(raiding, /7:45 pm Central/u, "How we raid keeps raid logistics");
+
+    const teamHtml = await readFile(`${site}/dist/team.html`, "utf8");
+    const openPosIndex = teamHtml.indexOf("open-positions-title");
+    const guildRolesIndex = teamHtml.indexOf("guild-roles-title");
+    assert.ok(openPosIndex > 0 && guildRolesIndex > 0 && openPosIndex < guildRolesIndex, "Open positions appear above Guild roles on the Team page");
+
+    for (const staleCheck of [indexHtml, raiding, teamHtml]) {
+      assert.doesNotMatch(staleCheck, /\b(?:in|from) the new year\b/iu, "timeless crew copy contains no 'new year' phrasing");
+    }
+
+    const lootHtml = await readFile(`${site}/dist/loot.html`, "utf8");
+    assert.match(lootHtml, /class="loot-night"/u, "loot log groups items by raid night");
+    assert.match(lootHtml, /Wednesday, December 16, 2026/u, "loot log shows raid night heading in guild time");
+    assert.match(lootHtml, /Highest credit of 5 claims/u, "loot log shortens verbose Quartermaster reasons");
+    assert.match(lootHtml, /Only claim, so it was free/u, "loot log shortens free uncontested reasons");
+    assert.doesNotMatch(lootHtml, /<th scope="col">Boss<\/th>/u, "loot log hides Boss column when no rows have boss data");
+    assert.doesNotMatch(lootHtml, /<aside class="rail"/u, "loot log expands to full width without an empty side rail");
+
+    const lootSystemHtml = await readFile(`${site}/dist/loot-system.html`, "utf8");
+    assert.doesNotMatch(lootSystemHtml, /classList\.add\(["']qm-motion["']\)/u, "loot-system does not inline-hide sections when scripts fail or are disabled");
 
     const positions = questions.find(question => question.key === "position")?.choices ?? [];
 
