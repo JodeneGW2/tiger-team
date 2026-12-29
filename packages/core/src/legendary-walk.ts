@@ -97,13 +97,6 @@ export function unusedOfferCode(code: string, used: ReadonlySet<string>) {
   return offerCodePattern.test(code) && !used.has(code);
 }
 
-export function legendaryPassCode(text: string) {
-  const match = /^[ \t]*[Pp][Aa][Ss][Ss][ \t]*([A-Za-z0-9]{4})[ \t]*$/u.exec(text);
-  const code = match?.[1]?.toUpperCase();
-
-  return code !== undefined && offerCodePattern.test(code) ? code : null;
-}
-
 interface Offer {
   readonly number: number;
   readonly code: string;

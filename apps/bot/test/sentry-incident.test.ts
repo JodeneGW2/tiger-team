@@ -1,4 +1,4 @@
-import { sha256Hex } from "../src/sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import * as Match from "effect/Match";

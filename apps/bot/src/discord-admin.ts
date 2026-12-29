@@ -1,5 +1,6 @@
 import * as Match from "effect/Match";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
+import { DISCORD_SNOWFLAKE_PATTERN } from "@tiger/core/discord-id";
 import * as Effect from "effect/Effect";
 import { fitRows } from "./discord-format.ts";
 import * as Option from "effect/Option";
@@ -124,17 +125,14 @@ function adminCardEmbeds(plan: DiscordAdminPlan) {
   return plan.steps.map((step, index) => ({ title: `Change ${index + 1}`, description: describeDiscordAdmin({ kind: "operations", steps: [step] }).slice(3).replace(/[\\`*_~|<>]/gu, "\\$&") }));
 }
 
-const snowflakeId = /^\d{17,20}$/u;
-
 function acknowledge<R>(env: DiscordAdminEnv, transport: DiscordFetch<R>, row: AdminRequestRow): Effect.Effect<void, D1Failed, AdminStore | BotHistoryStore | R> {
   return Effect.gen(function* () {
     const store = yield* AdminStore;
     const currentReplyId = yield* store.readBotRequestReplyId(row.message_id);
 
-    if (currentReplyId !== null && snowflakeId.test(currentReplyId)) return;
+    if (currentReplyId !== null && DISCORD_SNOWFLAKE_PATTERN.test(currentReplyId)) return;
 
-    const hash = yield* tryAdmin("discord-admin.acknowledge", async () => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`discord-admin-ack:${row.message_id}`))));
-    const nonce = Hex.encode(hash.subarray(0, 12));
+    const nonce = yield* tryAdmin("discord-admin.acknowledge", () => sha256Hex(`discord-admin-ack:${row.message_id}`, 12));
 
     const response = yield* discordFetchWithRetry(transport, `${DISCORD_API}/channels/${row.channel_id}/messages`, {
       method: "POST", headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, "Content-Type": "application/json" },
@@ -393,7 +391,7 @@ function deliverResult(env: DiscordAdminEnv, transport: DiscordFetch, row: Admin
     const content = message.content.replace(`<@${row.requester_id}> `, "");
     const ackReplyId = yield* store.readBotRequestReplyId(row.message_id);
 
-    const edited = ackReplyId !== null && snowflakeId.test(ackReplyId)
+    const edited = ackReplyId !== null && DISCORD_SNOWFLAKE_PATTERN.test(ackReplyId)
       ? yield* discordFetchWithRetry(transport, `${DISCORD_API}/channels/${row.channel_id}/messages/${ackReplyId}`, {
         method: "PATCH", headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify(message),
       }).pipe(discordFailed("discord-admin.deliverResult.patch"))
@@ -524,7 +522,7 @@ function clearUndoControls(job: JobRecord, env: DiscordAdminEnv, transport: Disc
     const id = (yield* tryAdminSync("discord-admin.decodeJobPayload", () => decodeMessageJobPayload(JSON.parse(working.payload)))).message_id;
     const row = yield* Effect.flatMap(AdminStore, store => store.readBotRequestChannelAndReply(id));
 
-    if (row?.reply_id && snowflakeId.test(row.reply_id)) {
+    if (row?.reply_id && DISCORD_SNOWFLAKE_PATTERN.test(row.reply_id)) {
       yield* adminDiscord(env, transport, `/channels/${row.channel_id}/messages/${row.reply_id}`, "PATCH", { components: [], allowed_mentions: { parse: [] } }).pipe(
         discordFailed("discord-admin.clearUndoControls"),
         Effect.catch(failure => failure.cause instanceof AdminHttpError && failure.cause.status === 404 ? Effect.void : Effect.fail(failure)),

@@ -1,3 +1,5 @@
+import { readStreamBytes } from "@tiger/core/bounded-stream";
+import { hmacSha256VerifyHex } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -41,32 +43,13 @@ const decodeTicket = Schema.decodeUnknownSync(ticket, strictFields);
 
 async function signedBody(request: Request, secret: string): Promise<string | null> {
   const signature = request.headers.get("sentry-hook-signature");
-  const reader = request.body?.getReader();
 
-  if (!reader || !signature || !/^[a-f0-9]{64}$/u.test(signature)) return null;
-  const bytes = new Uint8Array(256 * 1024);
-  let length = 0;
+  if (!signature || !/^[a-f0-9]{64}$/u.test(signature)) return null;
+  const raw = await readStreamBytes(request.body, 256 * 1024);
 
-  for (;;) {
-    const chunk = await reader.read();
+  if (raw === null) return null;
 
-    if (chunk.done) break;
-
-    if (length + chunk.value.length > bytes.length) {
-      await reader.cancel();
-
-      return null;
-    }
-
-    bytes.set(chunk.value, length);
-    length += chunk.value.length;
-  }
-
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const mac = Uint8Array.from(signature.match(/../gu) ?? [], hex => Number.parseInt(hex, 16));
-  const raw = bytes.subarray(0, length);
-
-  return await crypto.subtle.verify("HMAC", key, mac, raw) ? new TextDecoder().decode(raw) : null;
+  return (await hmacSha256VerifyHex(secret, raw, signature)) ? new TextDecoder().decode(raw) : null;
 }
 
 async function parseSentryIssueRequest(request: Request, env: SentryHookEnv): Promise<{ readonly id: string; readonly payload: string } | Response> {

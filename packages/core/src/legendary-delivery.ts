@@ -250,27 +250,3 @@ export function foldLegendaryDelivery(input: DeliveryInput) {
 
   return { state, unresolved, holders: [...holders].sort(), custody, incidents, memberReceipts, confirmedTransfers: [...confirmedTransfers] };
 }
-
-export function duplicateLegendaryHolders(copies: readonly {
-  readonly copy: CopyKey;
-  readonly chainId: number;
-  readonly holders: readonly string[];
-}[]) {
-  const byChain = new Map<number, Map<string, Set<CopyKey>>>();
-
-  for (const record of copies) {
-    const members = byChain.get(record.chainId) ?? new Map<string, Set<CopyKey>>();
-
-    for (const member of record.holders) {
-      const keys = members.get(member) ?? new Set<CopyKey>();
-      keys.add(record.copy);
-      members.set(member, keys);
-    }
-
-    byChain.set(record.chainId, members);
-  }
-
-  return [...byChain].toSorted(([a], [b]) => a - b).flatMap(([chainId, members]) =>
-    [...members].toSorted(([a], [b]) => compareText(a, b)).flatMap(([memberId, keys]) =>
-      keys.size > 1 ? [{ chainId, memberId, copies: [...keys].sort() }] : []));
-}

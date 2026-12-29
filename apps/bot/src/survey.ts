@@ -1,5 +1,5 @@
 import type { Survey as Campaign, DraftLookup, DraftPatch, MoveResult } from "./capabilities/surveys.ts";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -7,7 +7,6 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { strictFields } from "@tiger/core/schema";
 import { failureCode } from "./background-failures.ts";
-import { fitRows } from "./discord-format.ts";
 import { D1Failed, tryD1Sync as trySync, tryD1 } from "./stores/d1.ts";
 import { JobsStore } from "./stores/jobs-store.ts";
 import { MemberCommandStore } from "./stores/member-command-store.ts";
@@ -44,46 +43,8 @@ const useSurvey = <A>(
 ): Effect.Effect<A, D1Failed, SurveyStore> =>
   Effect.flatMap(SurveyStore, fn).pipe(Effect.mapError(mapSurveyError));
 
-export const QUESTIONS = [
-  { id: "time_used", label: "Our raid time is well used (1 to 5)" },
-  { id: "expectations", label: "I know what to prepare (1 to 5)" },
-  { id: "fairness", label: "Decisions and loot are fair (1 to 5)" },
-] as const;
-
 export function surveyPeriod(now: string): string {
   return now.slice(0, 7);
-}
-
-interface Totals {
-  readonly answers: number;
-  readonly averages: readonly number[];
-  readonly comments: readonly string[];
-}
-
-export function surveyTotals(period: string): Effect.Effect<Totals, D1Failed, SurveyStore> {
-  return Effect.map(useSurvey(store => store.listLegacyResponses(period)), rows => {
-    const answers = rows.length;
-    const average = (pick: (row: (typeof rows)[number]) => number): number => answers === 0 ? 0 : Math.round((rows.reduce((sum, row) => sum + pick(row), 0) / answers) * 10) / 10;
-    const comments = rows.flatMap(row => row.comment === null || row.comment.trim() === "" ? [] : [row.comment.trim()]).sort();
-
-    return { answers, averages: [average(row => row.time_used), average(row => row.expectations), average(row => row.fairness)], comments };
-  });
-}
-
-export function totalsText(period: string, totals: Totals): string {
-  if (totals.answers === 0) return `**Member survey, ${period}:** no answers.`;
-  const summary = `**Member survey · ${period}**\n${totals.answers} answer${totals.answers === 1 ? "" : "s"}`;
-  const averages = QUESTIONS.map((question, index) => `• ${question.label.replace(" (1 to 5)", "")}: ${totals.averages[index] ?? 0}`);
-  const report = `${summary}\n\n**Averages from 1 to 5**\n${averages.join("\n")}`;
-
-  if (totals.comments.length === 0) return report;
-
-  if (totals.answers < MINIMUM_WRITTEN_RESPONDENTS) return `${report}\n\n${totals.comments.length} comment(s) hidden: fewer than ${MINIMUM_WRITTEN_RESPONDENTS} people answered, so they could give someone away.`;
-
-  const heading = `${report}\n\n**Comments**\n`;
-  const comments = totals.comments.map(comment => `> ${comment.replaceAll("\n", " ")}`);
-
-  return heading + fitRows(comments, 1_950 - heading.length);
 }
 
 export type SurveyEnv = SurveyForumEnv & {
@@ -182,10 +143,8 @@ export function recipients(audience: Audience): Effect.Effect<readonly Person[],
     rows.map(row => ({ id: row.id, displayName: row.display_name, name: plain(row.display_name, 40) || row.id })));
 }
 
-async function digest(text: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-
-  return Hex.encode(bytes.subarray(0, 4));
+function digest(text: string): Promise<string> {
+  return sha256Hex(text, 4);
 }
 
 function sign(env: CardServicesEnv, action: string, campaignId: string, version: number, extra?: string): Promise<string> {

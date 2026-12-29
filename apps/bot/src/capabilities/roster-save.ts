@@ -1,5 +1,6 @@
+import { assertActor, failRefusal, failUnavailable } from "./event-refusal.ts";
 import { ROSTER_PROPOSAL_MINUTES } from "./raid-common.ts";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Match from "effect/Match";
 import { Temporal } from "@js-temporal/polyfill";
 import * as Context from "effect/Context";
@@ -26,8 +27,6 @@ const GROUP_REQUIRED_MESSAGE = "Place at least one player in a group.";
 const STALE_ROSTER_MESSAGE = "The roster changed. Reload it before saving.";
 
 const UNAVAILABLE_PLAYER_MESSAGE = "A selected player is unavailable. Check the lineup.";
-
-const digestEncoder = new TextEncoder();
 
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9-]{16,80}$/u;
 
@@ -301,42 +300,8 @@ export async function rosterSaveProposalId(
 ): Promise<string> {
   const normalizedSeats = seats.map(({ id, group, role }) => ({ id, group, role }));
   const payload = JSON.stringify([memberId, raidId, idempotencyKey, { revision, seats: normalizedSeats }]);
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", digestEncoder.encode(payload)));
-  const hex = Hex.encode(bytes);
 
-  return `rp${hex.slice(0, 24)}`;
-}
-
-function refuse(
-  raidId: number,
-  source: RosterSaveSource,
-  status: RosterSaveRefusalStatus,
-  reason: RosterSaveRefusalReason,
-  message: string,
-): Effect.Effect<never, RosterSaveFailure> {
-  return Effect.fail<RosterSaveFailure>({
-    outcome: "refused",
-    raidId,
-    source,
-    reason,
-    status,
-    message,
-  });
-}
-
-function failUnavailable(
-  raidId: number,
-  source: RosterSaveSource,
-  reason: RosterSaveUnavailableReason,
-  message: string,
-): Effect.Effect<never, RosterSaveFailure> {
-  return Effect.fail<RosterSaveFailure>({
-    outcome: "unavailable_evidence",
-    raidId,
-    source,
-    reason,
-    message,
-  });
+  return `rp${await sha256Hex(payload, 12)}`;
 }
 
 function mapRosterSeats(
@@ -397,37 +362,36 @@ export const rosterSave = implement(rosterSaveContract, input => Effect.gen(func
     return yield* Effect.die(new Error("RequestTime.now is not a valid timestamp."));
   }
 
+  const scope = { raidId: input.raidId, source };
+
   const authorized = yield* authorize({
-    raidId: input.raidId,
-    source,
+    ...scope,
     now,
   }).pipe(Effect.catchTags({
-    RosterSaveDenied: denied => refuse(input.raidId, source, denied.status, denied.reason, denied.message),
-    RosterSaveEvidenceUnavailable: missing => failUnavailable(input.raidId, source, missing.reason, missing.message),
+    RosterSaveDenied: denied => failRefusal(scope, denied.status, denied.reason, denied.message),
+    RosterSaveEvidenceUnavailable: missing => failUnavailable({ ...scope, reason: missing.reason }, missing.message),
   }));
 
   const { actor, raid, prepare } = authorized;
 
-  if (actor.memberId.trim() === "") {
-    return yield* Effect.die(new Error("Authorization returned an empty memberId."));
-  }
+  yield* assertActor(actor.memberId);
 
   if (raid.id !== input.raidId) {
     return yield* Effect.die(new Error("Authorization returned a snapshot for a different raid."));
   }
 
   if (actor.canManageRosters !== true) {
-    return yield* refuse(input.raidId, source, 403, "not_allowed", OFFICER_ONLY_MESSAGE);
+    return yield* failRefusal(scope, 403, "not_allowed", OFFICER_ONLY_MESSAGE);
   }
 
   const startsAtMs = Date.parse(raid.starts_at);
 
   if (raid.status !== "planned" || !Number.isFinite(startsAtMs) || startsAtMs <= nowMs) {
-    return yield* refuse(input.raidId, source, 404, "not_found", UPCOMING_RAID_MESSAGE);
+    return yield* failRefusal(scope, 404, "not_found", UPCOMING_RAID_MESSAGE);
   }
 
   if (!input.seats.some(item => item.group !== null)) {
-    return yield* refuse(input.raidId, source, 400, "invalid", GROUP_REQUIRED_MESSAGE);
+    return yield* failRefusal(scope, 400, "invalid", GROUP_REQUIRED_MESSAGE);
   }
 
   const localDate = yield* Effect.try({
@@ -439,7 +403,7 @@ export const rosterSave = implement(rosterSaveContract, input => Effect.gen(func
     raidId: input.raidId,
     localDate,
     now,
-  }).pipe(Effect.catchTag("RosterSaveEvidenceUnavailable", missing => failUnavailable(input.raidId, source, missing.reason, missing.message)));
+  }).pipe(Effect.catchTag("RosterSaveEvidenceUnavailable", missing => failUnavailable({ ...scope, reason: missing.reason }, missing.message)));
 
   if (prepared.channelId.trim() === "") {
     return yield* Effect.die(new Error("Prepare returned an empty officer channelId."));
@@ -450,13 +414,13 @@ export const rosterSave = implement(rosterSaveContract, input => Effect.gen(func
   );
 
   if (prepared.revision !== input.revision && prepared.expectedDraft?.id !== requestedProposalId) {
-    return yield* refuse(input.raidId, source, 409, "stale", STALE_ROSTER_MESSAGE);
+    return yield* failRefusal(scope, 409, "stale", STALE_ROSTER_MESSAGE);
   }
 
   const seats = mapRosterSeats(input.seats, prepared.players);
 
   if (seats === null) {
-    return yield* refuse(input.raidId, source, 409, "conflict", UNAVAILABLE_PLAYER_MESSAGE);
+    return yield* failRefusal(scope, 409, "conflict", UNAVAILABLE_PLAYER_MESSAGE);
   }
 
   const built = yield* prepared.save({
@@ -477,7 +441,7 @@ export const rosterSave = implement(rosterSaveContract, input => Effect.gen(func
   if (!("proposal" in built)) {
     const denied = ownerRefusal(built);
 
-    return yield* refuse(input.raidId, source, 409, denied.reason, denied.message);
+    return yield* failRefusal(scope, 409, denied.reason, denied.message);
   }
 
   if (built.proposal.id.trim() === "" || built.proposal.id.length > 100) {

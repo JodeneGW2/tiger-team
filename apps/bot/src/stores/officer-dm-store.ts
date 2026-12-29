@@ -1,4 +1,5 @@
 import { foldName } from "@tiger/core/name-fold";
+import { DISCORD_SNOWFLAKE_PATTERN } from "@tiger/core/discord-id";
 import type { D1Database } from "@tiger/core/d1-types";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -38,12 +39,10 @@ const COLUMNS = "id, request_id, requester_id, recipients, parts, status, previe
 
 const MENTION = /^<@!?(\d{17,20})>$/u;
 
-const BARE_ID = /^\d{17,20}$/u;
-
 export function mentionedId(wanted: string): string | undefined {
   const trimmed = wanted.trim();
 
-  return MENTION.exec(trimmed)?.[1] ?? (BARE_ID.test(trimmed) ? trimmed : undefined);
+  return MENTION.exec(trimmed)?.[1] ?? (DISCORD_SNOWFLAKE_PATTERN.test(trimmed) ? trimmed : undefined);
 }
 
 export class OfficerDmStore extends Context.Service<OfficerDmStore, {

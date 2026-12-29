@@ -72,9 +72,3 @@ export function awayNames(
     return [...new Set(rows.flatMap(row => row.name === null ? [] : [row.name]))].sort();
   }).pipe(program => recoverEffectWith("events_roster_recovery", "list_away_names", () => null, program));
 }
-
-export function omittedMembers(eventId: string): Effect.Effect<ReadonlyMap<string, string>, D1Failed, EventRosterStore> {
-  return Effect.flatMap(EventRosterStore, store => store.listOmittedMembers(eventId)).pipe(
-    Effect.map(rows => new Map(rows.map(row => [row.member_id, row.omitted_at]))),
-  );
-}

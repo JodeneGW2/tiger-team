@@ -1,4 +1,4 @@
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,8 +17,6 @@ import type { BotOperation } from "./operation-layer.ts";
 import { failureRead, type WclRuntime } from "./warcraftlogs-reads.ts";
 
 const redaction: Redaction = { hide: redactNames, hasUnknown: hasUnknownPlayer };
-
-const hex = async (text: string): Promise<string> => Hex.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
 
 const storedReceiptSchema = Schema.Struct({
   call_id: Schema.NullOr(Schema.String),
@@ -63,7 +61,7 @@ function memoryReceipts(maxQueries: number): QueryJobs["reserve"] {
 function d1Receipts(rt: Pick<WclRuntime, "nowMs">, runId: string, maxQueries: number): QueryJobs["reserve"] {
   return (text, callId) => Effect.gen(function*() {
     const store = yield* LogBudgetStore;
-    const key = yield* Effect.promise(() => hex(text));
+    const key = yield* Effect.promise(() => sha256Hex(text));
 
     const reserved = yield* store.reserveQueryCall({
       requestId: runId,

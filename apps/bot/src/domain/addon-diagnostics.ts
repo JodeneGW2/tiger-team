@@ -1,4 +1,4 @@
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -173,9 +173,8 @@ export function milestoneFor(hits: number): number {
 
 export async function reproductionKey(detail: DiagnosticDetail): Promise<string> {
   const text = JSON.stringify({ ...detail, hits: undefined, sessions: undefined, span: undefined, qa: undefined, trail: detail.trail?.map(step => step.event) });
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 
-  return `shape:${Hex.encode(new Uint8Array(bytes).subarray(0, 8))}`;
+  return `shape:${await sha256Hex(text, 8)}`;
 }
 
 export interface DiagnosticSample {

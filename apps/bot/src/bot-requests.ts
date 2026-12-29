@@ -1,6 +1,6 @@
 import { dieOnLeaseStop } from "./lease-stop.ts";
 import * as Match from "effect/Match";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -345,8 +345,7 @@ function sendAnswer<R>(env: BotRequestEnv, transport: DiscordFetch<R>, endpoint:
 
 function postReply<R>(env: BotRequestEnv, transport: DiscordFetch<R>, channel: string, requester: string, content: string, key: string, reference?: string, ping = true, card: ReplyCard = null, images: readonly (Blob | null)[] = []): Effect.Effect<string, D1Failed, BotHistoryStore | RequestStore | R> {
   return Effect.gen(function* () {
-    const hash = new Uint8Array(yield* tryD1("bot-requests.digest", () => crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))));
-    const nonce = Hex.encode(hash.subarray(0, 12));
+    const nonce = yield* tryD1("bot-requests.digest", () => sha256Hex(key, 12));
 
     if (ping && (yield* isDmChannel(channel))) ping = false;
 

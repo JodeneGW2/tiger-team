@@ -27,7 +27,7 @@ import { attendanceCoverage } from "./attendance-spans.ts";
 import type { D1Database, D1PreparedStatement } from "@tiger/core/d1-types";
 import type { Actor } from "./jobs-store.ts";
 import { heldRaidVisible } from "./raid-store.ts";
-import { characterName, gameNames, NO_CHARACTER } from "./game-name.ts";
+import { characterName, gameNames, NO_CHARACTER } from "@tiger/core/game-name";
 import { isPrizedItem, readPrizedList } from "./qm-items-store.ts";
 import { D1Failed, tryD1 } from "./d1.ts";
 

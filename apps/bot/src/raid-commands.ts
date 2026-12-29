@@ -1,6 +1,6 @@
 import { ROSTER_PROPOSAL_MINUTES } from "./capabilities/raid-common.ts";
 import { addMinutes } from "./stores/iso-millis.ts";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -14,7 +14,7 @@ import { rosterChannel, rosterReminderCurrent } from "./roster-reminders.ts";
 import { rosterPostTime } from "./events-domain.ts";
 import { raidEventId } from "./events-raid-record.ts";
 import { bullets, fitCount, fitRows, section } from "./discord-format.ts";
-import { postName } from "./game-name.ts";
+import { postName } from "@tiger/core/game-name";
 import { cancelRaidEvent } from "./events-runs.ts";
 import { recoverEffectVoid, recoverEffectWith } from "./background-failures.ts";
 import { queueChannelMessage } from "./raid-post-queue.ts";
@@ -1288,16 +1288,6 @@ function raidNext(ctx: RaidCommandServicesContext): Effect.Effect<Response, D1Fa
     const raid = raids[0];
 
     return raid === undefined ? commandReply("No raids scheduled yet.") : commandReply(yield* trySync("raid-commands.describeRaid", () => describeRaid(raid)));
-  });
-}
-
-export function cancelRaidCard(env: RaidSignupServicesEnv, transport: DiscordFetch, raidId: number, memberId: string, now: string): Effect.Effect<string | null, D1Failed, EventAccessStore | EventRaidStore> {
-  return Effect.gen(function* () {
-    const eventId = yield* raidEventId(raidId);
-
-    if (eventId === null) return null;
-
-    return yield* cancelLinkedEvent(env, transport, eventId, memberId, now);
   });
 }
 

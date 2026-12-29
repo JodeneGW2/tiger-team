@@ -1,3 +1,4 @@
+import { sha256Bytes } from "@tiger/core/crypto";
 import type { DiscordFetch } from "@tiger/core/discord";
 import { Temporal } from "@js-temporal/polyfill";
 import * as Effect from "effect/Effect";
@@ -91,7 +92,7 @@ export function writeAgentUsage(
 ): Effect.Effect<void, never, AgentUsageStore> {
   return Effect.gen(function* () {
     const runKey = yield* Effect.tryPromise({
-      try: async () => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(run.id))),
+      try: () => sha256Bytes(run.id),
       catch: cause => cause,
     });
 

@@ -1,10 +1,10 @@
+import { catchCapabilityStoreError, runCapabilityWithStore, type StoreQueryRunner } from "./capability-query.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
-import { findLeaseLost } from "./capabilities/lease.ts";
 import {
   GUILD_TIME_OFF_ACCESS_UNAVAILABLE_MESSAGE,
   GUILD_TIME_OFF_UNAVAILABLE_MESSAGE,
@@ -38,7 +38,7 @@ import { failureOutcome } from "./store-effects.ts";
 import type { ReadOnlyTextTool } from "@tiger/core/text-model";
 import { isServingOfficer, readGuildTimeOff } from "./domain/members.ts";
 import type { GuildTimeOffRow } from "./stores/membership-store.ts";
-import { postName } from "./game-name.ts";
+import { postName } from "@tiger/core/game-name";
 import { MembershipStore } from "./stores/membership-store.ts";
 
 export interface GuildTimeOffActionRequest {
@@ -53,8 +53,6 @@ export type GuildTimeOffActionOutcome =
   | { readonly kind: "unavailable_evidence"; readonly decision: typeof UnavailableEvidenceGuildTimeOff.Type; readonly cause?: D1Failed }
   | { readonly kind: "invalid"; readonly error: InvalidInput };
 
-type GuildTimeOffQueryRunner = <A>(program: Effect.Effect<A, D1Failed, MembershipStore>) => Effect.Effect<A, D1Failed>;
-
 function formatNotice(row: GuildTimeOffRow): GuildNotice {
   return {
     member: postName(row.displayName, row.character),
@@ -67,30 +65,16 @@ function formatNotice(row: GuildTimeOffRow): GuildNotice {
 
 function makeServices(
   { memberId, now }: GuildTimeOffActionRequest,
-  runQuery: GuildTimeOffQueryRunner,
+  runQuery: StoreQueryRunner<MembershipStore>,
   onCause: (error: D1Failed) => void,
 ) {
   const actor = { member_id: memberId };
 
-  function read<T>(
-    reason: GuildTimeOffUnavailableReason,
-    program: Effect.Effect<T, D1Failed, MembershipStore>,
-  ) {
-    return runQuery(program).pipe(
-      Effect.catch(error => {
-        const lease = findLeaseLost(error);
-
-        if (lease !== null) return Effect.die(lease);
-
-        onCause(error);
-
-        return Effect.fail(new GuildTimeOffEvidenceUnavailable({
-          reason,
-          message: reason === "access" ? GUILD_TIME_OFF_ACCESS_UNAVAILABLE_MESSAGE : GUILD_TIME_OFF_UNAVAILABLE_MESSAGE,
-        }));
-      }),
-    );
-  }
+  const read = <T>(reason: GuildTimeOffUnavailableReason, program: Effect.Effect<T, D1Failed, MembershipStore>) =>
+    catchCapabilityStoreError(runQuery(program), onCause, () => new GuildTimeOffEvidenceUnavailable({
+      reason,
+      message: reason === "access" ? GUILD_TIME_OFF_ACCESS_UNAVAILABLE_MESSAGE : GUILD_TIME_OFF_UNAVAILABLE_MESSAGE,
+    }));
 
   const authorize = () => read("access", isServingOfficer(actor.member_id)).pipe(
     Effect.flatMap((allowed): Effect.Effect<AuthorizedGuildTimeOff, GuildTimeOffDenied> => {
@@ -159,20 +143,11 @@ export function runGuildTimeOff(
 
   if (Result.isFailure(decoded)) return Effect.succeed({ kind: "invalid", error: decoded.failure });
 
-  return Effect.gen(function* () {
-    const store = yield* MembershipStore;
-    let cause: D1Failed | undefined;
-
-    const services = makeServices(
-      request,
-      program => program.pipe(Effect.provideService(MembershipStore, store)),
-      error => { cause = error; },
-    );
-
-    const result = yield* Effect.result(runDecoded(guildTimeOff, decoded.success, services));
-
-    return toOutcome(result, cause);
-  });
+  return runCapabilityWithStore(
+    MembershipStore,
+    (runQuery, onCause) => Effect.result(runDecoded(guildTimeOff, decoded.success, makeServices(request, runQuery, onCause))),
+    toOutcome,
+  );
 }
 
 export function guildTimeOffTool(

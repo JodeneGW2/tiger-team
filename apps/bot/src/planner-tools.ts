@@ -15,7 +15,7 @@ import type { PrivacyClass } from "./agent-tool-registry.ts";
 import { heldViewer, type HeldViewerEnv } from "./agent-parity-shared.ts";
 import { characterReadToken } from "./character-read-token.ts";
 import type { DiscordAdminEnv } from "./discord-admin.ts";
-import { gameNames } from "./game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 import { pendingProposal, proposalView } from "./raid-proposal-edit.ts";
 import { readSignupChanges } from "./raid-signup-evidence.ts";
 import { findMember, KnowledgePages, MemberDirectory, myCharacters, mySignups, OwnCharacters, OwnSignups, PlannerCaller, RaidRosters, RaidSchedule, raidRoster, raidSchedule, searchKnowledge, type DirectoryEntry, type PlannerServices } from "./capabilities/planner.ts";

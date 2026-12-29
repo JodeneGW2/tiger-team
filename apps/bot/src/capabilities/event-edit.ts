@@ -1,4 +1,4 @@
-import { EventRefusalStatus, EventEditRefusalReason, assertEventSnapshot, eventFailure, ownerRefusalReason, refuse } from "./event-refusal.ts";
+import { EventRefusalStatus, EventEditRefusalReason, assertEventSnapshot, eventFailure, refuse, refuseOwnerEdit } from "./event-refusal.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -287,13 +287,7 @@ function settleOwnerResult(
   applied: EventEditOwnerResult,
   phase: "peek" | "edit",
 ): Effect.Effect<EventEditOutput, EventEditFailure> {
-  if ("error" in applied) {
-    if (applied.conflict === "key_conflict") {
-      return refuse(eventId, source, 409, "key_conflict", applied.error);
-    }
-
-    return refuse(eventId, source, applied.status, ownerRefusalReason(applied.status, applied.error), applied.error);
-  }
+  if ("error" in applied) return refuseOwnerEdit(eventId, source, applied);
 
   const error = editReceiptError("Edit", eventId, applied, phase === "peek");
 

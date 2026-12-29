@@ -1,3 +1,4 @@
+import { Snowflake } from "@tiger/core/discord-id";
 import { READ_ACTIVE_MEMBER_RANK_SQL } from "./raid-ranks.ts";
 import type { D1Database } from "@tiger/core/d1-types";
 import * as Context from "effect/Context";
@@ -9,9 +10,7 @@ import * as Schema from "effect/Schema";
 import { tryD1, tryD1Sync, type D1Failed } from "./d1.ts";
 import { heldWhere, prepareCommitOwnerEffectStatement, type JournalWriter } from "./operation-journal-store.ts";
 
-const SNOWFLAKE_PATTERN = /^\d{17,20}$/u;
-
-const snowflake = Schema.String.check(Schema.isPattern(SNOWFLAKE_PATTERN));
+const snowflake = Snowflake;
 
 export const rosterRankSchema = Schema.Literals(["gm", "officer", "raider", "trial", "reserve", "member", "founding"]);
 

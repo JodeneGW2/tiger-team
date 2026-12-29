@@ -2,7 +2,7 @@ import type { DiscordFetch } from "@tiger/core/discord";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import { Temporal } from "@js-temporal/polyfill";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { recordWithdrawal, type WithdrawSource } from "./raid-signup-evidence.ts";
 import { declineRaid, signup, withdrawSignup } from "./domain/raid-commands.ts";
 import type { RaidCommandRecord, RaidRole, SignupOutcome } from "./stores/raid-store.ts";

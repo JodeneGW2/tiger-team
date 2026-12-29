@@ -1,8 +1,8 @@
+import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from "@tiger/core/crypto";
 import { classSpecs } from "@tiger/core/character-classes";
 import { addMinutes } from "./stores/iso-millis.ts";
 import { failureCode } from "./background-failures.ts";
 import * as Effect from "effect/Effect";
-import { Base64Url } from "effect/encoding";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -462,15 +462,13 @@ function parseApplicationPayload<T>(payload: string, decode: (value: Schema.Json
   }
 }
 
-const componentInput = (action: string, applicationId: string, spec: string | null): Uint8Array<ArrayBuffer> =>
-  new TextEncoder().encode([COMPONENT_DOMAIN, action, applicationId, ...(spec === null ? [] : [spec])].join("\u0000"));
+const componentInput = (action: string, applicationId: string, spec: string | null): string =>
+  [COMPONENT_DOMAIN, action, applicationId, ...(spec === null ? [] : [spec])].join("\u0000");
 
-async function componentKey(secret: string, use: "sign" | "verify"): Promise<CryptoKey> {
+function assertFormSecret(secret: string): void {
   if (secret.length < 32) {
     throw new Error("FORM_SECRET must contain at least 32 characters.");
   }
-
-  return globalThis.crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [use]);
 }
 
 export async function createApplicationComponentId(
@@ -485,7 +483,8 @@ export async function createApplicationComponentId(
     throw new Error("An application ID is required");
   }
 
-  const signature = Base64Url.encode(new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", await componentKey(secret, "sign"), componentInput(action, id, spec))));
+  assertFormSecret(secret);
+  const signature = await hmacSha256Base64Url(secret, componentInput(action, id, spec));
 
   return [COMPONENT_PREFIX, action, id, ...(spec === null ? [] : [spec]), signature].join(":");
 }
@@ -516,9 +515,9 @@ async function verifyComponentId(
   const applicationId = applicationIdValue(applicationIdText);
 
   if (applicationId === null) return null;
-  const suppliedBytes = /^[A-Za-z0-9_-]+$/u.test(suppliedSignature) ? Result.getOrNull(Base64Url.decode(suppliedSignature)) : null;
+  assertFormSecret(secret);
 
-  if (suppliedBytes === null || !(await globalThis.crypto.subtle.verify("HMAC", await componentKey(secret, "verify"), new Uint8Array(suppliedBytes), componentInput(actionValue, applicationIdText, spec)))) {
+  if (!(await hmacSha256VerifyBase64Url(secret, componentInput(actionValue, applicationIdText, spec), suppliedSignature))) {
     return null;
   }
 

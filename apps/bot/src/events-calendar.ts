@@ -1,4 +1,7 @@
-import { readBoundedText } from "./bounded-text.ts";
+import { readStreamText } from "@tiger/core/bounded-stream";
+import { sha256Bytes } from "@tiger/core/crypto";
+import { Base64, Base64Url } from "effect/encoding";
+import * as Result from "effect/Result";
 import type { DiscordFetch } from "@tiger/core/discord";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -117,12 +120,16 @@ function reply(data: CalendarReply): Response {
 
 function configured(env: EventCalendarEnv): boolean { return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET); }
 
-function base64(value: Uint8Array): string { return btoa(String.fromCharCode(...value)); }
+function unbase64(value: string): Uint8Array<ArrayBuffer> {
+  const decoded = Base64.decode(value);
 
-function unbase64(value: string): Uint8Array<ArrayBuffer> { return Uint8Array.from(atob(value), item => item.charCodeAt(0)); }
+  if (Result.isFailure(decoded)) throw new CalendarFailure("Connect Google Calendar again.", 409);
+
+  return new Uint8Array(decoded.success);
+}
 
 async function key(env: EventCalendarEnv): Promise<CryptoKey> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(`tiger-event-calendar-v1:${env.FORM_SECRET}`));
+  const digest = await sha256Bytes(`tiger-event-calendar-v1:${env.FORM_SECRET}`);
 
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
@@ -131,7 +138,7 @@ async function seal(env: EventCalendarEnv, owner: string, value: string): Promis
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(owner) }, await key(env), encoder.encode(value));
 
-  return `${base64(iv)}.${base64(new Uint8Array(ciphertext))}`;
+  return `${Base64.encode(iv)}.${Base64.encode(new Uint8Array(ciphertext))}`;
 }
 
 async function open(env: EventCalendarEnv, owner: string, value: string): Promise<string> {
@@ -317,22 +324,14 @@ function syncEvent(env: EventCalendarEnv, transport: DiscordFetch, actor: EventA
 
 async function jsonBody(request: Request): Promise<CalendarBody | null> {
   if (request.headers.get("Content-Type")?.split(";")[0] !== "application/json") return null;
-  const reader = request.body?.getReader();
-
-  if (reader === undefined) return null;
 
   try {
-    const text = await readBoundedText(reader, 8192, new TextDecoder());
+    const text = await readStreamText(request.body, 8192);
 
-    if (text === null) {
-      await reader.cancel();
-
-      return null;
-    }
+    if (text === null) return null;
 
     return decodeJson(JSON.parse(text, (keyName, entry) => keyName === "__proto__" ? undefined : entry));
   } catch { return null; }
-  finally { reader.releaseLock(); }
 }
 
 function revoke(env: EventCalendarEnv, transport: typeof fetch, row: Connection): Effect.Effect<void, D1Failed, EventCalendarStore> {
@@ -375,7 +374,7 @@ export function handleEventCalendar(request: Request, env: EventCalendarEnv, act
       const browser = applicationToken();
       const stateHash = yield* tryCalendarPromise("digest", () => applicationDigest(state));
       const verifier = `${applicationToken()}${applicationToken()}`;
-      const challenge = base64(new Uint8Array(yield* tryCalendarPromise("digest", () => crypto.subtle.digest("SHA-256", encoder.encode(verifier))))).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/u, "");
+      const challenge = Base64Url.encode(yield* tryCalendarPromise("digest", () => sha256Bytes(verifier)));
       const browserHash = yield* tryCalendarPromise("digest", () => applicationDigest(browser));
       const sessionHash = yield* tryCalendarPromise("digest", () => applicationDigest(session));
       const sealedVerifier = yield* tryCalendarPromise("seal", () => seal(env, stateHash, verifier));

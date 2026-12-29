@@ -25,7 +25,7 @@ import { AdminHttpError, adminDiscord } from "./discord-admin-http.ts";
 import { adminRead, decoded, discordFailed, failOnThrow } from "./discord-calls.ts";
 import { createHistoryReadabilityVerifier, isHistoryAccessStatus } from "./discord-rest.ts";
 import { CARD_TEMPLATE_VERSION, discordTime, eventCard, eventZoneTime, newRunAlert, quietCard } from "./events-card.ts";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { attendeeDetails, ClassEmojiCache, createClassEmojiCache, readCardCharacters, withCharacterNames } from "./events-card-icons.ts";
 import { signCommandId } from "./command-context.ts";
 import { EventStore, INVALID_EDIT_OPERATION_ERROR, peekClearedPublishEdit, peekEventCreate, peekEventEdit, type EventEditCallOptions, type EventEditChange, type EventEditOperation, type EventSql } from "./events-store.ts";

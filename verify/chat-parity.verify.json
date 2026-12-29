@@ -114,7 +114,7 @@
       "apps/bot/src/agent-tool-registry.ts",
       "apps/bot/src/agent-guild-facts.ts",
       "apps/bot/src/agent-attendance-history.ts",
-      "apps/bot/src/game-name.ts",
+      "packages/core/src/game-name.ts",
       "apps/bot/src/raid-jobs.ts",
       "apps/bot/src/raid-commands.ts",
       "apps/bot/src/raid-event-signup.ts",

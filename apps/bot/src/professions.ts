@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Match from "effect/Match";
 import { bullets, section } from "./discord-format.ts";
 import { isServingOfficer } from "./domain/members.ts";

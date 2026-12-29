@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  canGiveLegendary, copyKey, legendaryCorrectionRecipient, legendaryExclusion, legendaryPassCode, matchLootCopies,
+  canGiveLegendary, copyKey, legendaryCorrectionRecipient, legendaryExclusion, matchLootCopies,
   nextLegendaryCandidate, replayLegendaryWalk, unusedOfferCode,
 } from "../src/legendary-walk.ts";
 import type { ChainCandidate, CopyKey, LootOpen, WalkEvent, WalkFact } from "../src/legendary-walk.ts";
-import { duplicateLegendaryHolders, foldLegendaryDelivery, isFinalLegendaryReceipt, unsupportedLegendaryReceipt } from "../src/legendary-delivery.ts";
+import { foldLegendaryDelivery, isFinalLegendaryReceipt, unsupportedLegendaryReceipt } from "../src/legendary-delivery.ts";
+import { duplicateLegendaryHolders, legendaryPassCode } from "./legendary-test-helpers.ts";
 import type { ChainAward, ChainTransfer, DeliveryFact } from "../src/legendary-delivery.ts";
 import { canWriteChainRaid, foldLegendaryReport } from "../src/legendary-report.ts";
 import type { ReportEvent } from "../src/legendary-report.ts";

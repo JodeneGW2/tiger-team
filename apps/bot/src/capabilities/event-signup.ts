@@ -1,7 +1,7 @@
 import { EventRefusalStatus, OwnerRefusalStatus, ownerReasons } from "./event-refusal.ts";
 import { positiveInt } from "@tiger/core/schema";
 import { EventId } from "./events-inputs.ts";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -324,9 +324,7 @@ export async function eventSignupOperation(memberId: string, source: EventSignup
   const option = input.choice.kind === "signup" ? input.choice.option ?? null : null;
   const characterId = input.choice.kind === "signup" ? input.choice.characterId ?? null : null;
   const payload = JSON.stringify([DIGEST_VERSION, memberId, source, input.eventId, input.choice.kind, option, characterId]);
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload)));
-
-  const digest = Hex.encode(bytes);
+  const digest = await sha256Hex(payload);
 
   return { id: `${source}:${input.operationId}`, digest };
 }

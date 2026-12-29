@@ -1,3 +1,4 @@
+import { hmacSha256Base64Url, hmacSha256VerifyBase64Url } from "@tiger/core/crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -131,10 +132,7 @@ export function integerOption(input: CommandInput, name: string): number | undef
 
 export async function signCommandId(scope: string, action: string, reference: string, secret: string): Promise<string> {
   const body = `tiger-team:command:${scope}:${action}:${reference}`;
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
-  const signature = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-  const id = `${body}:${signature}`;
+  const id = `${body}:${await hmacSha256Base64Url(secret, body)}`;
 
   if (id.length > 100) throw new RangeError("Command component identifier is too long");
 
@@ -156,10 +154,7 @@ export async function verifyCommandId(id: string, secret: string): Promise<{ rea
 
   if (parsed === null) return null;
   const { scope, action, reference, signature } = parsed;
-
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const bytes = Uint8Array.from(atob(signature.replaceAll("-", "+").replaceAll("_", "/") + "="), character => character.charCodeAt(0));
-  const valid = await crypto.subtle.verify("HMAC", key, bytes, new TextEncoder().encode(`tiger-team:command:${scope}:${action}:${reference}`));
+  const valid = await hmacSha256VerifyBase64Url(secret, `tiger-team:command:${scope}:${action}:${reference}`, signature);
 
   return valid ? { scope, action, reference } : null;
 }

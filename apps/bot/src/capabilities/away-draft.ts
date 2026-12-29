@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import type { AwayDraft as CoreAwayDraft, AwayDraftResult } from "../stores/member-command-store.ts";
 import { isRaidRank } from "../stores/member-policy.ts";
 import { AWAY_REASONS } from "./away-data.ts";
+import { assertActor, failSourceRefusal as refuse, failSourceUnavailable as failUnavailable } from "./event-refusal.ts";
 import { RequestTime, defineContract, implement, strictFields } from "./contract.ts";
 import { PlainJsonInput } from "./effect-parameters.ts";
 
@@ -241,23 +242,6 @@ export const awayDraftEditContract = defineContract({
   annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
 });
 
-function refuse(
-  source: AwayDraftSource,
-  status: AwayDraftRefusalStatus,
-  reason: AwayDraftRefusalReason,
-  message: string,
-): Effect.Effect<never, AwayDraftReadFailure> {
-  return Effect.fail<AwayDraftReadFailure>({ outcome: "refused", source, reason, status, message });
-}
-
-function failUnavailable(
-  source: AwayDraftSource,
-  reason: AwayDraftUnavailableReason,
-  message: string,
-): Effect.Effect<never, AwayDraftReadFailure> {
-  return Effect.fail<AwayDraftReadFailure>({ outcome: "unavailable_evidence", source, reason, message });
-}
-
 function failUnknownCommit(
   source: AwayDraftSource,
   operation: "create" | "edit",
@@ -284,9 +268,7 @@ function authorizeCaller(
       AwayDraftEvidenceUnavailable: missing => failUnavailable(source, missing.reason, missing.message),
     }));
 
-    if (authorized.memberId.trim() === "") {
-      return yield* Effect.die(new Error("Authorization returned an empty memberId."));
-    }
+    yield* assertActor(authorized.memberId);
 
     if (!isRaidRank(authorized.rank)) {
       return yield* refuse(source, 403, "forbidden", AWAY_DRAFT_FORBIDDEN_MESSAGE);

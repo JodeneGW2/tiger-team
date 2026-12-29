@@ -88,7 +88,7 @@ import {
   startSeason,
 } from "../../domain/quartermaster.ts";
 import { readMemberAttendance } from "../../domain/raid-commands.ts";
-import { gameNames } from "../../game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 import { enqueueGearJob } from "../../gear-jobs.ts";
 import { dieUnlessLeaseStop } from "../../lease-stop.ts";
 import { legendaryOfficerAction, sendLegendaryNotices } from "../../legendary-ops.ts";

@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { type D1Failed } from "./stores/d1.ts";
 import { RosterStore } from "./stores/roster-store.ts";
 
-import { gameNames } from "./game-name.ts";
+import { gameNames } from "@tiger/core/game-name";
 
 export const SIGNUP_CHANGE_LIMIT = 50;
 

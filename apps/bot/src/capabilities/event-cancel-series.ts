@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RequestTime, defineContract, implement, strictFields } from "./contract.ts";
 import { PlainJsonInput } from "./effect-parameters.ts";
-import { assertEventSnapshot } from "./event-refusal.ts";
+import { assertEventSnapshot, refuse } from "./event-refusal.ts";
 import { EventId, EventStatus, EventVersion, SeriesInput } from "./events-inputs.ts";
 import type { RunMember } from "./events.ts";
 
@@ -160,23 +160,6 @@ export const eventCancelSeriesContract = defineContract({
   failure: EventCancelSeriesFailure,
   annotations: { readOnly: false, destructive: true, idempotent: true, openWorld: false },
 });
-
-function refuse(
-  eventId: string,
-  source: EventCancelSeriesSource,
-  status: EventCancelSeriesRefusalStatus,
-  reason: EventCancelSeriesRefusalReason,
-  message: string,
-): Effect.Effect<never, EventCancelSeriesFailure> {
-  return Effect.fail<EventCancelSeriesFailure>({
-    outcome: "refused",
-    eventId,
-    source,
-    reason,
-    status,
-    message,
-  });
-}
 
 export const eventCancelSeries = implement(eventCancelSeriesContract, input => Effect.gen(function*() {
   const { source } = yield* EventCancelSeriesRequest;

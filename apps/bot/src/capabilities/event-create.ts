@@ -1,8 +1,8 @@
-import { EventRefusalStatus, OwnerRefusalStatus, ownerReasons } from "./event-refusal.ts";
+import { EventRefusalStatus, OwnerRefusalStatus, failSourceUnavailable as failUnavailable, ownerReasons } from "./event-refusal.ts";
 import { positiveInt } from "@tiger/core/schema";
 import { Snowflake } from "./discord-id.ts";
 import { EventId, EventKind, EventStatus, isEventId } from "./events-inputs.ts";
-import { Hex } from "effect/encoding";
+import { sha256Hex } from "@tiger/core/crypto";
 import * as Context from "effect/Context";
 import * as Match from "effect/Match";
 import * as Effect from "effect/Effect";
@@ -36,8 +36,6 @@ const PARTIAL_UNCONFIRMED_MESSAGE = "Only part of the repeating event was confir
 const PARTIAL_PAST_START_MESSAGE = "Only part of the repeating event was saved before its start time passed. The remaining occurrences were not created.";
 
 const EVENT_CREATE_DESCRIPTION = "Create one event, repeating event set, or weekly raid series through its durable owner.";
-
-const encoder = new TextEncoder();
 
 export const EVENT_CREATE_SOURCES = ["website", "activity", "command", "addon", "chat"] as const;
 
@@ -375,10 +373,8 @@ export const eventCreateContract = defineContract({
   annotations: { readOnly: false, destructive: false, idempotent: true, openWorld: false },
 });
 
-async function shortSha256(value: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-
-  return Hex.encode(bytes.subarray(0, 8));
+function shortSha256(value: string): Promise<string> {
+  return sha256Hex(value, 8);
 }
 
 export function eventCreateOccurrenceId(actorId: string, key: string, index: number): Promise<string> {
@@ -456,14 +452,6 @@ function failRefused(
   return Effect.fail<EventCreateFailure>(eventId === undefined
     ? { outcome: "refused", source, reason, status, message }
     : { outcome: "refused", source, eventId, reason, status, message });
-}
-
-function failUnavailable(
-  source: EventCreateSource,
-  reason: EventCreateUnavailableReason,
-  message: string,
-): Effect.Effect<never, EventCreateFailure> {
-  return Effect.fail<EventCreateFailure>({ outcome: "unavailable_evidence", source, reason, message });
 }
 
 function failPartial(

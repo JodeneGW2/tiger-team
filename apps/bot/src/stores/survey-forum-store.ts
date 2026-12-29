@@ -1,3 +1,4 @@
+import { Snowflake } from "@tiger/core/discord-id";
 import type { D1Database } from "@tiger/core/d1-types";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -7,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { D1Failed, tryD1 } from "./d1.ts";
 import type { PostOnceFence } from "./post-once-store.ts";
 
-const snowflake = Schema.String.check(Schema.isPattern(/^\d{17,20}$/u));
+const snowflake = Snowflake;
 
 const threadRowSchema = Schema.Struct({
   forum_id: Schema.NullOr(snowflake),

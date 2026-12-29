@@ -1,3 +1,4 @@
+import { Snowflake } from "@tiger/core/discord-id";
 import { bossKey, parseStoredStrategy, STRATEGY_LIMITS, type BossStrategy } from "@tiger/core/boss-strategy";
 import type { D1Database } from "@tiger/core/d1-types";
 import { classifyFailure } from "@tiger/core/error";
@@ -23,9 +24,7 @@ const LEGACY_NIGHT = "wednesday";
 
 export const storedContent = (strategy: BossStrategy): string => JSON.stringify({ ...strategy, night: LEGACY_NIGHT });
 
-const snowflake = Schema.String.check(Schema.isPattern(/^\d{17,20}$/u));
-
-export const bossStrategySetupSchema = Schema.Struct({ forum_id: snowflake });
+export const bossStrategySetupSchema = Schema.Struct({ forum_id: Snowflake });
 
 const decodeBossStrategySetup = Schema.decodeUnknownOption(bossStrategySetupSchema);
 

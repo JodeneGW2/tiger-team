@@ -5,7 +5,8 @@ import * as Schema from "effect/Schema";
 import { looseStruct, positiveInt } from "@tiger/core/schema";
 import { findLeaseLost } from "./capabilities/lease.ts";
 import { REPLY_LIMIT_BYTES } from "./capabilities/look.ts";
-import { clean, pageSection, publicUrl, readCapped, type LinkResult } from "./link-reader.ts";
+import { readBoundedBytes } from "@tiger/core/bounded-stream";
+import { clean, pageSection, publicUrl, type LinkResult } from "./link-reader.ts";
 
 const OFFICIAL_HOSTS = new Set(["us.forums.blizzard.com", "eu.forums.blizzard.com"]);
 
@@ -172,7 +173,7 @@ export async function readDiscourseTopic(transport: typeof fetch, ref: TopicRef,
     if (reader !== undefined) readers.push(reader);
 
     if (!response.ok || reader === undefined) return null;
-    const bytes = await readCapped(reader, REPLY_LIMIT_BYTES);
+    const bytes = await readBoundedBytes(reader, REPLY_LIMIT_BYTES);
     const parsed = bytes === null ? Option.none() : decodeTopicReply(JSON.parse(new TextDecoder().decode(bytes)));
     const found = Option.isSome(parsed) && parsed.value.id === ref.id && parsed.value.archetype !== "private_message" && parsed.value.visible !== false ? parsed.value : null;
 

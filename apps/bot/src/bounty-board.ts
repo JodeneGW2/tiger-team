@@ -1,4 +1,4 @@
-import { sha256Hex } from "./sha256-hex.ts";
+import { sha256Hex } from "@tiger/core/crypto";
 import { failureCode } from "./background-failures.ts";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";

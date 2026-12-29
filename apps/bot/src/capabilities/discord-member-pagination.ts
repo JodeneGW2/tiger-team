@@ -1,4 +1,4 @@
-const SNOWFLAKE_PATTERN = /^\d{17,20}$/u;
+import { DISCORD_SNOWFLAKE_PATTERN } from "@tiger/core/discord-id";
 
 export const MEMBER_PAGE_SIZE = 1_000;
 
@@ -22,7 +22,7 @@ export function nextMemberAfter<T extends { readonly user: { readonly id: string
   if (page.length < MEMBER_PAGE_SIZE) return { done: true };
   const last = page.at(-1)?.user.id;
 
-  if (last === undefined || !SNOWFLAKE_PATTERN.test(last) || (after !== "0" && !SNOWFLAKE_PATTERN.test(after))) return { stalled: true };
+  if (last === undefined || !DISCORD_SNOWFLAKE_PATTERN.test(last) || (after !== "0" && !DISCORD_SNOWFLAKE_PATTERN.test(after))) return { stalled: true };
 
   return BigInt(last) > BigInt(after) ? { done: false, nextAfter: last } : { stalled: true };
 }
