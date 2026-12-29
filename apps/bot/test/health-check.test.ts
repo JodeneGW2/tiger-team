@@ -158,7 +158,7 @@ test("runHealthCheck batches all 5 read queries into 1 D1 batch round-trip and b
   assert.deepEqual(safeWithQuote, []);
 });
 
-test("runHealthCheck falls back to per-check queries when D1 batch returns truncated or success:false results", async t => {
+test("runHealthCheck falls back to per-check queries when D1 batch returns truncated or non-true success results", async t => {
   const { database, d1 } = openMigratedDatabase();
   t.after(() => database.close());
 
@@ -175,7 +175,7 @@ test("runHealthCheck falls back to per-check queries when D1 batch returns trunc
   const rawBatch = d1.batch;
   assert.ok(rawBatch);
 
-  for (const mode of ["truncated", "failed-slot"] as const) {
+  for (const mode of ["truncated", "failed-slot", "missing-success", "null-success", "string-false-success"] as const) {
     const errors: string[] = [];
     const mockError = t.mock.method(console, "error", (message: string) => { errors.push(message); });
 
@@ -186,7 +186,19 @@ test("runHealthCheck falls back to per-check queries when D1 batch returns trunc
 
         if (mode === "truncated") return real.slice(0, 2);
 
-        return real.map((entry, index) => (index === 3 ? { success: false, results: [], meta: entry.meta } : entry));
+        const corrupted = real.map((entry, index) => {
+          if (index !== 3) return entry;
+
+          if (mode === "failed-slot") return { success: false, results: [], meta: entry.meta };
+
+          if (mode === "missing-success") return { results: [], meta: entry.meta };
+
+          if (mode === "null-success") return { success: null, results: [], meta: entry.meta };
+
+          return { success: "false", results: [], meta: entry.meta };
+        });
+
+        return JSON.parse(JSON.stringify(corrupted));
       },
     };
 

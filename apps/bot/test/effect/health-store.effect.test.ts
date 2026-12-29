@@ -116,14 +116,17 @@ layer(TestStoresLayer, { buildPerTest: true })("HealthStore", suite => {
         missedSince: "2026-12-06T15:30:00.000Z",
       };
 
-      const badBatchDb = (transform: (results: readonly D1Result[]) => readonly D1Result[]): D1Database => ({
+      const badBatchDb = (transform: (results: readonly D1Result[]) => readonly unknown[]): D1Database => ({
         prepare: query => d1.prepare(query),
-        batch: async statements => transform(await rawBatch.call(d1, statements)),
+        batch: async statements => JSON.parse(JSON.stringify(transform(await rawBatch.call(d1, statements)))),
       });
 
-      const snapshotCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly D1Result[]])[] = [
+      const snapshotCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly unknown[]])[] = [
         ["truncated", results => results.slice(0, 2)],
         ["success:false", results => results.map((entry, index) => (index === 2 ? { success: false, results: [], meta: entry.meta } : entry))],
+        ["success:missing", results => results.map((entry, index) => (index === 2 ? { results: [], meta: entry.meta } : entry))],
+        ["success:null", results => results.map((entry, index) => (index === 2 ? { success: null, results: [], meta: entry.meta } : entry))],
+        ["success:string-false", results => results.map((entry, index) => (index === 2 ? { success: "false", results: [], meta: entry.meta } : entry))],
         ["missing-results", results => results.map((entry, index) => (index === 1 ? { success: true, meta: entry.meta } : entry))],
       ];
 
@@ -137,9 +140,12 @@ layer(TestStoresLayer, { buildPerTest: true })("HealthStore", suite => {
         expectD1Failure(exit, "health.readHealthCheckSnapshot");
       }
 
-      const digestCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly D1Result[]])[] = [
+      const digestCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly unknown[]])[] = [
         ["truncated", results => results.slice(0, 1)],
         ["success:false", results => results.map((entry, index) => (index === 1 ? { success: false, results: [], meta: entry.meta } : entry))],
+        ["success:missing", results => results.map((entry, index) => (index === 1 ? { results: [], meta: entry.meta } : entry))],
+        ["success:null", results => results.map((entry, index) => (index === 1 ? { success: null, results: [], meta: entry.meta } : entry))],
+        ["success:string-false", results => results.map((entry, index) => (index === 1 ? { success: "false", results: [], meta: entry.meta } : entry))],
         ["missing-results", results => results.map((entry, index) => (index === 0 ? { success: true, meta: entry.meta } : entry))],
       ];
 

@@ -539,3 +539,67 @@ test("stale bulk snapshot confirms live Discord crew before importing so a manua
   assert.equal(crewRow(database)?.["crew"], "amber");
   assert.deepEqual(crewsHeld(liveRoles.get(MEMBER) ?? new Set()), [CREW_ROLES.amber]);
 });
+
+test("ambiguous two-crew bulk snapshot confirms live Discord roles before taking crew action", async t => {
+  const { database, env, config } = setup();
+  t.after(() => database.close());
+
+  const crewEnv = withCrews(env);
+  const trialRole = config.ranks.get("trial");
+  const foundingRole = config.ranks.get("founding");
+  const warriorRole = CLASS_IDS.warrior;
+  const tankRole = RAID_IDS.tank;
+  assert.ok(trialRole && foundingRole && warriorRole && tankRole);
+
+  database.prepare("UPDATE members SET crew = 'onyx', crew_set_at = '2026-09-01T00:00:00Z' WHERE id = ?").run(MEMBER);
+
+  const liveRoles = new Map<string, Set<string>>([
+    [MEMBER, new Set([trialRole, foundingRole, warriorRole, tankRole, CREW_ROLES.onyx, CREW_ROLES.amber, UNMANAGED])],
+  ]);
+
+  const calls: Array<{ readonly method: string; readonly path: string }> = [];
+
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    calls.push({ method, path: `${url.pathname}${url.search}` });
+
+    if (method === "GET" && url.pathname.endsWith("/members")) {
+      return Response.json([
+        { user: { id: MEMBER, username: "raider" }, roles: [...(liveRoles.get(MEMBER) ?? [])] },
+      ]);
+    }
+
+    const parts = url.pathname.split("/");
+    const memberIndex = parts.indexOf("members");
+    const memberId = memberIndex >= 0 ? (parts[memberIndex + 1] ?? "") : "";
+    const held = liveRoles.get(memberId);
+
+    if (method === "GET" && held !== undefined) {
+      return Response.json({ roles: [...held] });
+    }
+
+    const roleId = parts.at(-1) ?? "";
+
+    if (method === "PUT" && held !== undefined) held.add(roleId);
+
+    if (method === "DELETE" && held !== undefined) held.delete(roleId);
+
+    return new Response(null, { status: 204 });
+  };
+
+  const limited = withDiscordGlobalLimit(transport, createDiscordGlobalLimit());
+  const snapshot = await run(crewEnv.DB, fetchServerMemberSnapshot(crewEnv, limited));
+  assert.ok(snapshot !== null);
+
+  liveRoles.set(MEMBER, new Set([trialRole, foundingRole, warriorRole, tankRole, CREW_ROLES.amber, UNMANAGED]));
+  calls.length = 0;
+
+  await run(crewEnv.DB, runRoleReconciliation(crewEnv, NOW, limited, () => Date.parse(NOW), snapshot));
+
+  const perMemberGets = calls.filter(call => call.method === "GET" && /\/members\/\d+$/u.test(call.path));
+  assert.deepEqual(perMemberGets.map(call => call.path.split("/").at(-1)), [MEMBER], "ambiguous two-crew snapshot must confirm live Discord roles with 1 live GET");
+  assert.deepEqual(calls.filter(call => call.method === "DELETE"), [], "live Amber role must not be deleted");
+  assert.equal(crewRow(database)?.["crew"], "amber");
+  assert.deepEqual(crewsHeld(liveRoles.get(MEMBER) ?? new Set()), [CREW_ROLES.amber]);
+});

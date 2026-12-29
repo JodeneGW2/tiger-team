@@ -406,12 +406,8 @@ export function runRoleReconciliation(
               const snapshotCrews = CREWS.filter(slug => snapshotRoles.includes(crews[slug]));
               const snapshotCrew = snapshotCrews[0] ?? null;
 
-              if (snapshotCrews.length <= 1 && snapshotCrew !== member.crew) {
-                const cutoff = new Date(Date.parse(now) - CREW_GRACE_MS).toISOString();
-
-                if (!(yield* withReconcile(store => store.isCrewFresh(member.id, cutoff)))) {
-                  live = yield* fetchLiveMember(base);
-                }
+              if (snapshotCrews.length > 1 || snapshotCrew !== member.crew) {
+                live = yield* fetchLiveMember(base);
               }
             }
           } else {

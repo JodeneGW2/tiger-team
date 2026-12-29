@@ -52,7 +52,7 @@ function readBatchResults(
   }
 
   return batch.map((entry, index) => {
-    if (entry === undefined || entry === null || entry.success === false || !Array.isArray(entry.results)) {
+    if (entry === undefined || entry === null || entry.success !== true || !Array.isArray(entry.results)) {
       throw new Error(`${operation}: D1 batch slot ${index} failed or returned invalid results`);
     }
 
