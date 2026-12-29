@@ -21,7 +21,7 @@ updates:
       - dependency-name: "tla"
         versions: [">0.0.21"]
       - dependency-name: "sentry"
-        versions: [">=1.0.0"]
+        versions: [">=0.51.0"]
 
   - package-ecosystem: "npm"
     directory: "/tools/coherence"

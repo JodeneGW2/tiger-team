@@ -39,7 +39,7 @@ Dependabot does not move npm aliases (`typescript-compiler`), the Go and Bun CI 
 - Keep the `css-select` override on `7.x`. `svgo` still asks for `6.x`, which pulls in a `domutils` release with open advisories. Remove the override when `svgo` asks for `css-select` 7 or newer.
 - Keep the `css-what` override on `8.1.0` or newer. `svgo` still asks for `7.x`, which has open advisories. Remove the override when `svgo` asks for `css-what` 8.1 or newer.
 - Keep `workerd` parent-specific across Alchemy, `miniflare`, and `wrangler`. Do not force one version across them.
-- Keep `sentry` on `0.50.x` while `@sentry/bundler-plugins` requires `^0.50.0` so the bundler plugin and `upload-sourcemaps.ts` share one copy. The `sentry` ignore rule in `.github/dependabot.yml` blocks `>=1.0.0` until `@sentry/bundler-plugins` upgrades.
+- Keep `sentry` on `0.50.x` while `@sentry/bundler-plugins` requires `^0.50.0` so the bundler plugin and `upload-sourcemaps.ts` share one copy. The `sentry` ignore rule in `.github/dependabot.yml` blocks `>=0.51.0` until `@sentry/bundler-plugins` upgrades.
 - Keep `@anomaly/tear` and `@anomaly/tear-cloudflare` test-only. They have no install scripts and pick a native binary by platform or `TEAR_BIN`.
 
 ## Nix flake and CI toolchain updates
