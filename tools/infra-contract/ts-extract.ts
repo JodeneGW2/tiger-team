@@ -55,21 +55,230 @@ export function agentConfigSnapshot(config: AgentConfig): AgentConfigSnapshot {
   return toAgentConfigSnapshot(config);
 }
 
-export function readProgramConfig(tsconfigPath: string) {
+const EMPTY_OVERLAY_FILES: ReadonlyMap<string, string> = new Map();
+
+const DECLARATION_FILE_PATTERN = /\.d\.[cm]?ts$/iu;
+
+const TYPESCRIPT_SOURCE_PATTERN = /\.[cm]?tsx?$/iu;
+
+function normalizeOverlayFiles(
+  overlayFiles?: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  if (overlayFiles === undefined || overlayFiles.size === 0) return EMPTY_OVERLAY_FILES;
+
+  const normalized = new Map<string, string>();
+
+  for (const [filePath, content] of overlayFiles.entries()) {
+    normalized.set(path.resolve(filePath), content);
+  }
+
+  return normalized;
+}
+
+function matchesTsConfigPattern(absFile: string, rootDir: string, pattern: string): boolean {
+  const absPattern = path.resolve(rootDir, pattern);
+
+  if (path.matchesGlob(absFile, absPattern)) return true;
+
+  if (!/[*?[\]{}]/u.test(pattern) && !/\.[a-z]+$/iu.test(pattern)) {
+    return path.matchesGlob(absFile, path.join(absPattern, "**", "*"));
+  }
+
+  return false;
+}
+
+function createParseConfigHost(overlayFiles: ReadonlyMap<string, string>): ts.ParseConfigHost {
+  if (overlayFiles.size === 0) return ts.sys;
+
+  return {
+    useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+    fileExists: filePath => overlayFiles.has(path.resolve(filePath)) || ts.sys.fileExists(filePath),
+    readFile: filePath => overlayFiles.get(path.resolve(filePath)) ?? ts.sys.readFile(filePath),
+    readDirectory(rootDir, extensions, excludes, includes, depth) {
+      const matched = new Set(ts.sys.readDirectory(rootDir, extensions, excludes, includes, depth).map(filePath => path.resolve(filePath)));
+
+      for (const overlayPath of overlayFiles.keys()) {
+        if (matched.has(overlayPath)) continue;
+
+        if (extensions.length > 0 && !extensions.some(ext => overlayPath.endsWith(ext))) continue;
+
+        if (depth !== undefined) {
+          const relative = path.relative(rootDir, overlayPath);
+
+          if (relative.startsWith("..") || relative.split(path.sep).length > depth) continue;
+        }
+
+        if (!includes.some(pattern => matchesTsConfigPattern(overlayPath, rootDir, pattern))) continue;
+
+        if (excludes !== undefined && excludes.some(pattern => matchesTsConfigPattern(overlayPath, rootDir, pattern))) {
+          continue;
+        }
+
+        matched.add(overlayPath);
+      }
+
+      return [...matched];
+    },
+  };
+}
+
+function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(modifier => modifier.kind === kind) ?? false);
+}
+
+function hasGlobalAugmentationOrReference(filePath: string, content: string): boolean {
+  const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
+
+  if (
+    sourceFile.referencedFiles.length > 0
+    || sourceFile.typeReferenceDirectives.length > 0
+    || sourceFile.libReferenceDirectives.length > 0
+  ) {
+    return true;
+  }
+
+  let isExternalModule = false;
+  let hasAmbientDeclaration = false;
+
+  for (const statement of sourceFile.statements) {
+    if (
+      ts.isImportDeclaration(statement)
+      || ts.isImportEqualsDeclaration(statement)
+      || ts.isExportDeclaration(statement)
+      || ts.isExportAssignment(statement)
+      || hasModifier(statement, ts.SyntaxKind.ExportKeyword)
+    ) {
+      isExternalModule = true;
+    }
+
+    if (
+      ts.isModuleDeclaration(statement)
+      && ((statement.flags & ts.NodeFlags.GlobalAugmentation) !== 0 || ts.isStringLiteral(statement.name))
+    ) {
+      return true;
+    }
+
+    if (
+      ts.isInterfaceDeclaration(statement)
+      || ts.isTypeAliasDeclaration(statement)
+      || ts.isModuleDeclaration(statement)
+      || hasModifier(statement, ts.SyntaxKind.DeclareKeyword)
+    ) {
+      hasAmbientDeclaration = true;
+    }
+  }
+
+  return !isExternalModule && hasAmbientDeclaration;
+}
+
+function collectScopedRootFiles(
+  parsedFileNames: readonly string[],
+  rootFiles: readonly string[],
+  readFile: (filePath: string) => string | undefined,
+): readonly string[] {
+  const rootNames = new Set(rootFiles.map(file => path.resolve(file)));
+
+  for (const fileName of parsedFileNames) {
+    const resolved = path.resolve(fileName);
+
+    if (rootNames.has(resolved)) continue;
+
+    if (DECLARATION_FILE_PATTERN.test(resolved)) {
+      rootNames.add(resolved);
+      continue;
+    }
+
+    if (!TYPESCRIPT_SOURCE_PATTERN.test(resolved)) continue;
+
+    const content = readFile(resolved);
+
+    if (content !== undefined && hasGlobalAugmentationOrReference(resolved, content)) {
+      rootNames.add(resolved);
+    }
+  }
+
+  return [...rootNames];
+}
+
+function parseProgramConfig(tsconfigPath: string, parseHost: ts.ParseConfigHost) {
   const absoluteConfig = path.resolve(tsconfigPath);
-  const configFile = ts.readConfigFile(absoluteConfig, ts.sys.readFile);
+  const configFile = ts.readConfigFile(absoluteConfig, filePath => parseHost.readFile(filePath));
 
   if (configFile.error !== undefined) {
     throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\n"));
   }
 
-  return ts.parseJsonConfigFileContent(configFile.config, ts.sys, path.dirname(absoluteConfig));
+  return ts.parseJsonConfigFileContent(configFile.config, parseHost, path.dirname(absoluteConfig));
 }
 
-export function createProgramForConfig(tsconfigPath: string): ts.Program {
-  const { fileNames, options } = readProgramConfig(tsconfigPath);
+export interface ProgramOverlayOptions {
+  readonly overlayFiles?: ReadonlyMap<string, string> | undefined;
+  readonly oldProgram?: ts.Program | undefined;
+}
 
-  return ts.createProgram(fileNames, options);
+export function readProgramConfig(
+  tsconfigPath: string,
+  overlayFiles?: ReadonlyMap<string, string>,
+) {
+  return parseProgramConfig(tsconfigPath, createParseConfigHost(normalizeOverlayFiles(overlayFiles)));
+}
+
+function collectOverlayDirectories(overlayFiles: ReadonlyMap<string, string>): ReadonlySet<string> {
+  const directories = new Set<string>();
+
+  for (const filePath of overlayFiles.keys()) {
+    let current = path.dirname(filePath);
+
+    while (!directories.has(current)) {
+      directories.add(current);
+      const parent = path.dirname(current);
+
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+
+  return directories;
+}
+
+export function createProgramForConfig(
+  tsconfigPath: string,
+  rootFiles?: readonly string[],
+  programOptions?: ProgramOverlayOptions,
+): ts.Program {
+  const normalizedOverlays = normalizeOverlayFiles(programOptions?.overlayFiles);
+  const oldProgram = programOptions?.oldProgram;
+  const parseHost = createParseConfigHost(normalizedOverlays);
+  const { fileNames, options } = parseProgramConfig(tsconfigPath, parseHost);
+
+  const rootNames = rootFiles === undefined
+    ? fileNames
+    : collectScopedRootFiles(fileNames, rootFiles, filePath => parseHost.readFile(filePath));
+
+  if (normalizedOverlays.size === 0 && oldProgram === undefined) {
+    return ts.createProgram(rootNames, options);
+  }
+
+  const host = ts.createCompilerHost(options);
+  const overlayDirectories = collectOverlayDirectories(normalizedOverlays);
+  const originalGetSourceFile = host.getSourceFile.bind(host);
+  const originalFileExists = host.fileExists.bind(host);
+  const originalReadFile = host.readFile.bind(host);
+  const originalDirectoryExists = host.directoryExists?.bind(host);
+
+  host.fileExists = fileName => normalizedOverlays.has(path.resolve(fileName)) || originalFileExists(fileName);
+  host.readFile = fileName => normalizedOverlays.get(path.resolve(fileName)) ?? originalReadFile(fileName);
+  host.directoryExists = dirName =>
+    overlayDirectories.has(path.resolve(dirName)) || (originalDirectoryExists?.(dirName) ?? false);
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
+    const content = normalizedOverlays.get(path.resolve(fileName));
+
+    if (content !== undefined) return ts.createSourceFile(fileName, content, languageVersion);
+
+    return oldProgram?.getSourceFile(fileName) ?? originalGetSourceFile(fileName, languageVersion, onError, shouldCreate);
+  };
+
+  return ts.createProgram(rootNames, options, host, oldProgram);
 }
 
 function isStringLikeType(type: ts.Type): boolean {
@@ -640,12 +849,10 @@ export function extractAgentGeneratedTypes(
   return { baseEnvProperties, globalDurableNamespaces };
 }
 
-export function extractRpcContractComparison(
+export function extractRequiredRpcMethods(
   botProgram: ts.Program,
-  agentProgram: ts.Program,
   piBotFilePath: string,
-  agentWorkerFilePath: string,
-): RpcContractComparison {
+): readonly string[] {
   const { type: serviceType } = findExportedType(botProgram, piBotFilePath, "PiBotService");
   const requiredMethods: string[] = [];
 
@@ -653,6 +860,13 @@ export function extractRpcContractComparison(
     if ((prop.flags & ts.SymbolFlags.Optional) === 0) requiredMethods.push(prop.name);
   }
 
+  return requiredMethods;
+}
+
+export function extractImplementedRpcMethods(
+  agentProgram: ts.Program,
+  agentWorkerFilePath: string,
+): ReadonlySet<string> {
   const agentChecker = agentProgram.getTypeChecker();
   const agentFile = agentProgram.getSourceFile(path.resolve(agentWorkerFilePath));
 
@@ -679,5 +893,17 @@ export function extractRpcContractComparison(
     }
   }
 
-  return { requiredMethods, implementedMethods };
+  return implementedMethods;
+}
+
+export function extractRpcContractComparison(
+  botProgram: ts.Program,
+  agentProgram: ts.Program,
+  piBotFilePath: string,
+  agentWorkerFilePath: string,
+): RpcContractComparison {
+  return {
+    requiredMethods: extractRequiredRpcMethods(botProgram, piBotFilePath),
+    implementedMethods: extractImplementedRpcMethods(agentProgram, agentWorkerFilePath),
+  };
 }

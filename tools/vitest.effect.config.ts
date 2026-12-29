@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 
 export default {
@@ -17,6 +18,8 @@ export default {
   ],
   test: {
     environment: "node",
+    isolate: false,
+    maxWorkers: Math.min(4, availableParallelism()),
     include: [
       "apps/*/test/effect/**/*.effect.test.ts",
       "packages/*/test/effect/**/*.effect.test.ts",
