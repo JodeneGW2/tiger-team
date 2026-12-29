@@ -574,3 +574,56 @@ test("runSpoolLoop preserves wake notifications arriving during drain and respec
   assert.deepEqual(delivered, [mentionA.id, mentionB.id]);
   assert.ok(elapsedMs < 500, `retry and mid-drain wake should not wait for 30s idle delay (got ${elapsedMs}ms)`);
 });
+
+test("removing a failed spool file during retry backoff resets failure count and enters idle wait instead of spinning", async t => {
+  const state = makeState(t);
+  const stop = new AbortController();
+  const bodyA = validMention("500000000000000001", "removed during backoff");
+  await writeSpool(state, FILE_A, bodyA);
+
+  const retrySleeps: number[] = [];
+  const idleWaits: number[] = [];
+  let scanAttempts = 0;
+
+  const wake = createSpoolWake(async (ms, signal) => {
+    idleWaits.push(ms);
+    stop.abort();
+    await waitForRelay(ms, signal);
+  });
+
+  const loop = runSpoolLoop({
+    state,
+    signal: stop.signal,
+    wake,
+    warn: () => undefined,
+    postHook: async () => {
+      scanAttempts += 1;
+
+      return new Response("retry", { status: 503 });
+    },
+    sleep: async ms => {
+      retrySleeps.push(ms);
+      rmSync(join(state, FILE_A));
+    },
+  });
+
+  const watchdog = setTimeout(() => stop.abort(), 500);
+
+  try {
+    await loop;
+  } finally {
+    clearTimeout(watchdog);
+  }
+
+  assert.equal(scanAttempts, 1);
+  assert.deepEqual(retrySleeps, [2_000]);
+  assert.deepEqual(idleWaits, [IDLE_DELAY_MS]);
+  assert.equal(await drainSpool({
+    state,
+    signal: new AbortController().signal,
+    failures: 4,
+    postHook: async () => new Response("unused", { status: 200 }),
+    warn: () => undefined,
+    sleep: async () => undefined,
+  }), 0);
+});

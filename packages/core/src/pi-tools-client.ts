@@ -181,17 +181,25 @@ export const runPiTools = <E = never, R = never>(service: PiBotService, requestI
 
       let lastPartial = "";
       let nextDelayMs = 0;
+      let legacyPoll = false;
 
       const poll: Effect.Effect<Option.Option<TextModelOutput>, Error | E, R> = Effect.gen(function* () {
         nextDelayMs = 0;
         const remaining = deadline - Date.now();
 
         if (!active || remaining <= 0) return Option.some({ response: null, ...limited("time") });
-        const waitMs = Math.min(BOT_RUN_POLL_MAX_WAIT_MS, Math.floor(remaining));
+        const waitMs = legacyPoll ? 0 : Math.min(BOT_RUN_POLL_MAX_WAIT_MS, Math.floor(remaining));
         const startedAt = Date.now();
-        const state = yield* pollState(waitMs);
+        let state = yield* pollState(waitMs);
 
         if (!active) return Option.some({ response: null, ...limited("time") });
+
+        if (waitMs > 0 && state.status === "unanswered" && state.limit === undefined && state.usage === undefined) {
+          legacyPoll = true;
+          state = yield* pollState(0);
+
+          if (!active) return Option.some({ response: null, ...limited("time") });
+        }
 
         if (state.status !== "running") {
           const details: { limit?: BotRunLimit; usage?: TextModelOutput["usage"] } = limited(state.limit);
@@ -221,7 +229,7 @@ export const runPiTools = <E = never, R = never>(service: PiBotService, requestI
           else yield* Effect.forEach(state.calls, serve, { concurrency: "unbounded", discard: true });
         }
 
-        if (!progressed && Date.now() - startedAt < 50) nextDelayMs = Math.min(100, Math.max(0, deadline - Date.now()));
+        if (!progressed && (legacyPoll || Date.now() - startedAt < 50)) nextDelayMs = Math.min(100, Math.max(0, deadline - Date.now()));
 
         return Option.none();
       });

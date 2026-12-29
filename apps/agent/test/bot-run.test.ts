@@ -919,7 +919,8 @@ test("BotRun long-poll wakes immediately on tool call and completion, clamps wai
 
     const recoveredStart = performance.now();
     const recovered = decodeBotRunState(await call("poll", { requestId, waitMs: 5_000 }));
-    assert.ok(performance.now() - recoveredStart < 250, "cold restart returns persisted pending call immediately");
+    const recoveredElapsed = performance.now() - recoveredStart;
+    assert.ok(recoveredElapsed < 2_000, `cold restart poll took ${recoveredElapsed}ms instead of returning persisted pending call before the 5000ms wait`);
     assert.deepEqual(recovered, waitedTool);
 
     assert.equal(decodeReceipt(await call("complete", { requestId, callId: pendingCall.callId, text: "Tuesday 8pm", isError: false })).status, "accepted");

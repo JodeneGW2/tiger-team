@@ -1102,6 +1102,63 @@ test("fallback SSE parser handles CRLF frames, split boundaries, multi-line data
     splitOversizeStream.push("b".repeat(600_000));
     assert.equal(await readAll(splitOversizeAnswer), chunkEvent({ role: "assistant", content: "before" }) + FIXED_EVENT);
     assert.equal(splitOversizeStream.state.cancelled, true);
+
+    const maxEventChars = 1_048_576;
+    const exactEvent = `data: ${"x".repeat(maxEventChars - 6)}`;
+    assert.equal(exactEvent.length, maxEventChars);
+    const overEvent = `data: ${"x".repeat(maxEventChars - 5)}`;
+    assert.equal(overEvent.length, maxEventChars + 1);
+
+    const runChunked = async (chunks: readonly string[]) => {
+      const events: FallbackTelemetryEvent[] = [];
+      const stream = liveStream();
+      const response = await routeChat({ gateway: down, fallback: fallbackOf(fakeAi(async () => stream.response).ai), onTelemetry: entry => { events.push(entry); } }, post());
+
+      for (const chunk of chunks) stream.push(chunk);
+      stream.close();
+      const output = await readAll(response);
+
+      return { output, events, cancelled: stream.state.cancelled };
+    };
+
+    const exactSingle = await runChunked([`${exactEvent}\n\n`]);
+    assert.equal(exactSingle.output, `${exactEvent}\n\n`);
+    assert.equal(exactSingle.events.some(entry => entry.event === "model_fallback_stream_failed"), false);
+
+    const exactSplitMid = await runChunked([exactEvent.slice(0, 600_000), `${exactEvent.slice(600_000)}\n\n`]);
+    assert.equal(exactSplitMid.output, `${exactEvent}\n\n`);
+
+    const exactSplitBeforeNewline = await runChunked([exactEvent, "\n\n"]);
+    assert.equal(exactSplitBeforeNewline.output, `${exactEvent}\n\n`);
+
+    const exactSplitBetweenNewlines = await runChunked([`${exactEvent}\n`, "\n"]);
+    assert.equal(exactSplitBetweenNewlines.output, `${exactEvent}\n\n`);
+
+    const exactSplitCrlf = await runChunked([`${exactEvent}\r`, "\n\r", "\n"]);
+    assert.equal(exactSplitCrlf.output, `${exactEvent}\n\n`);
+
+    const overSingle = await runChunked([`${overEvent}\n\n`]);
+    assert.equal(overSingle.output, FIXED_EVENT);
+    assert.ok(overSingle.events.some(entry => entry.event === "model_fallback_stream_failed" && entry.code === "stream_oversize"));
+
+    const overSplit = await runChunked([overEvent.slice(0, 600_000), `${overEvent.slice(600_000)}\n\n`]);
+    assert.equal(overSplit.output, FIXED_EVENT);
+    assert.ok(overSplit.events.some(entry => entry.event === "model_fallback_stream_failed" && entry.code === "stream_oversize"));
+
+    const hugeComment = `:${"c".repeat(maxEventChars)}`;
+    const hugeCommentSingle = await runChunked([`${hugeComment}\ndata: ok\n\n`]);
+    const hugeCommentSplit = await runChunked([hugeComment, "\ndata: ok\n\n"]);
+    assert.equal(hugeCommentSingle.output, FIXED_EVENT);
+    assert.equal(hugeCommentSplit.output, FIXED_EVENT);
+    assert.ok(hugeCommentSingle.events.some(entry => entry.event === "model_fallback_stream_failed" && entry.code === "stream_oversize"));
+    assert.ok(hugeCommentSplit.events.some(entry => entry.event === "model_fallback_stream_failed" && entry.code === "stream_oversize"));
+
+    const maxComment = `:${"c".repeat(maxEventChars - 1)}`;
+    assert.equal(maxComment.length, maxEventChars);
+    const maxCommentSingle = await runChunked([`${maxComment}\n\ndata: ok\n\n`]);
+    const maxCommentSplit = await runChunked([maxComment, "\n\ndata: ok\n\n"]);
+    assert.equal(maxCommentSingle.output, "data: ok\n\n");
+    assert.equal(maxCommentSplit.output, "data: ok\n\n");
   } finally {
     warn.mock.restore();
   }

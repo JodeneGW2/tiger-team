@@ -167,14 +167,70 @@ function encodeStreamEvent(event: Sse.AnyEvent) {
   if (!Sse.Retry.is(event)) {
     if (event.data.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
 
+    if (event.id !== undefined && event.id.length + event.data.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
+
     if (isErrorEvent(event)) return { ok: false as const, failureCode: "stream_error" as const };
   }
 
-  const text = Sse.encoder.write(event);
+  return { ok: true as const, text: Sse.encoder.write(event) };
+}
 
-  if (text.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
+function createFrameSizeGuard(limit: number) {
+  let isFirstChar = true;
+  let discardLf = false;
+  let hasFrameLine = false;
+  let frameChars = 0;
+  let lineChars = 0;
 
-  return { ok: true as const, text };
+  return (chunk: string) => {
+    let safeEnd = 0;
+
+    for (let index = 0; index < chunk.length; index++) {
+      const code = chunk.charCodeAt(index);
+
+      if (isFirstChar) {
+        isFirstChar = false;
+
+        if (code === 0xfeff) {
+          safeEnd = index + 1;
+          continue;
+        }
+      }
+
+      if (discardLf) {
+        discardLf = false;
+
+        if (code === 10) {
+          if (!hasFrameLine && lineChars === 0) safeEnd = index + 1;
+          continue;
+        }
+      }
+
+      if (code === 13 || code === 10) {
+        if (code === 13) discardLf = true;
+
+        if (lineChars === 0) {
+          hasFrameLine = false;
+          frameChars = 0;
+          safeEnd = index + 1;
+        } else {
+          frameChars += (hasFrameLine ? 1 : 0) + lineChars;
+          hasFrameLine = true;
+          lineChars = 0;
+        }
+
+        continue;
+      }
+
+      lineChars += 1;
+
+      if (frameChars + (hasFrameLine ? 1 : 0) + lineChars > limit) {
+        return { oversize: true as const, feedText: chunk.slice(0, safeEnd) };
+      }
+    }
+
+    return { oversize: false as const, feedText: chunk };
+  };
 }
 
 export async function awaitInitialResponse(
@@ -208,6 +264,7 @@ function guardStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const startedMs = performance.now();
+  const checkFrameSize = createFrameSizeGuard(MAX_EVENT_CHARS);
   let out = "";
   let failureCode: string | undefined;
   let finished = false;
@@ -266,9 +323,13 @@ function guardStream(
           failureCode = undefined;
 
           const chunk = done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
-          const parseError = parser.feed(chunk);
+          const checked = checkFrameSize(chunk);
+          const parseError = checked.feedText === "" ? undefined : parser.feed(checked.feedText);
 
-          if (failureCode === undefined && parseError !== undefined) failureCode = "stream_oversize";
+          if (failureCode === undefined && (checked.oversize || parseError !== undefined)) {
+            failureCode = "stream_oversize";
+            parser.reset();
+          }
 
           if (out !== "") controller.enqueue(encoder.encode(out));
 

@@ -1070,3 +1070,54 @@ it.live("long-poll passes bounded waitMs, wakes immediately on tool call and com
   assert.ok(shortWaits[0] !== undefined && shortWaits[0] > 0 && shortWaits[0] <= 80, `first waitMs=${shortWaits[0]}`);
   assert.equal(shortWaits[1], undefined, "post-abort usage poll omits waitMs");
 }));
+
+it.live("a poll rejected by an older strict agent falls back to legacy polling without waitMs and recovers the full answer", () => Effect.gen(function* () {
+  const seenInputs: Array<{ readonly requestId: string; readonly hasWaitMs: boolean }> = [];
+  const pollTimes: number[] = [];
+  const toolResults: BotToolResult[] = [];
+  let legacyPolls = 0;
+
+  const oldAgent: PiBotService = {
+    async startBot() { return { status: "accepted" }; },
+    async pollBot(input) {
+      seenInputs.push({ requestId: input.requestId, hasWaitMs: "waitMs" in input });
+      pollTimes.push(performance.now());
+
+      if ("waitMs" in input) return { status: "unanswered" };
+      legacyPolls += 1;
+
+      if (legacyPolls === 1) return { status: "running", calls: [] };
+
+      if (legacyPolls === 2) return { status: "running", calls: [{ callId: "old-call-1", name: "read", arguments: "{}", index: 0 }] };
+
+      if (toolResults.length === 0) return { status: "running", calls: [] };
+
+      return { status: "done", text: "Legacy agent answer." };
+    },
+    async completeBotTool(input) {
+      toolResults.push(input);
+
+      return { status: "accepted" };
+    },
+    async abortBot() { return true; },
+  };
+
+  const output = yield* runPiTools(oldAgent, "request-mixed-version", "caller-1", { messages: [] }, {
+    timeoutMs: 60_000,
+    tools: [{
+      definition: { type: "function", function: { name: "read", description: "read", parameters: {} } },
+      run: () => Effect.succeed("tool-data"),
+    }],
+  });
+
+  assert.equal(output.response, "Legacy agent answer.");
+  assert.equal(toolResults.length, 1);
+  assert.deepEqual(seenInputs, [
+    { requestId: "request-mixed-version", hasWaitMs: true },
+    { requestId: "request-mixed-version", hasWaitMs: false },
+    { requestId: "request-mixed-version", hasWaitMs: false },
+    { requestId: "request-mixed-version", hasWaitMs: false },
+  ]);
+  const legacyDelayMs = (pollTimes[2] ?? 0) - (pollTimes[1] ?? 0);
+  assert.ok(legacyDelayMs >= 80, `legacy idle poll waited ${legacyDelayMs}ms instead of ~100ms`);
+}));

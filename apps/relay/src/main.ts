@@ -96,6 +96,8 @@ export async function drainSpool(deps: SpoolDrainDeps): Promise<number> {
   let failures = deps.failures ?? 0;
   const names = (await readdir(deps.state)).filter(name => SPOOL_FILE.test(name)).sort();
 
+  if (names.length === 0) return 0;
+
   for (const name of names) {
     if (deps.signal.aborted) break;
     const source = join(deps.state, name);
