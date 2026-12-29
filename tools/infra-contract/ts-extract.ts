@@ -126,8 +126,17 @@ function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(modifier => modifier.kind === kind) ?? false);
 }
 
-function hasGlobalOrModuleAugmentation(filePath: string, content: string): boolean {
+function hasGlobalAugmentationOrReference(filePath: string, content: string): boolean {
   const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false);
+
+  if (
+    sourceFile.referencedFiles.length > 0
+    || sourceFile.typeReferenceDirectives.length > 0
+    || sourceFile.libReferenceDirectives.length > 0
+  ) {
+    return true;
+  }
+
   let isExternalModule = false;
   let hasAmbientDeclaration = false;
 
@@ -183,7 +192,7 @@ function collectScopedRootFiles(
 
     const content = readFile(resolved);
 
-    if (content !== undefined && hasGlobalOrModuleAugmentation(resolved, content)) {
+    if (content !== undefined && hasGlobalAugmentationOrReference(resolved, content)) {
       rootNames.add(resolved);
     }
   }
@@ -214,6 +223,24 @@ export function readProgramConfig(
   return parseProgramConfig(tsconfigPath, createParseConfigHost(normalizeOverlayFiles(overlayFiles)));
 }
 
+function collectOverlayDirectories(overlayFiles: ReadonlyMap<string, string>): ReadonlySet<string> {
+  const directories = new Set<string>();
+
+  for (const filePath of overlayFiles.keys()) {
+    let current = path.dirname(filePath);
+
+    while (!directories.has(current)) {
+      directories.add(current);
+      const parent = path.dirname(current);
+
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+
+  return directories;
+}
+
 export function createProgramForConfig(
   tsconfigPath: string,
   rootFiles?: readonly string[],
@@ -233,12 +260,16 @@ export function createProgramForConfig(
   }
 
   const host = ts.createCompilerHost(options);
+  const overlayDirectories = collectOverlayDirectories(normalizedOverlays);
   const originalGetSourceFile = host.getSourceFile.bind(host);
   const originalFileExists = host.fileExists.bind(host);
   const originalReadFile = host.readFile.bind(host);
+  const originalDirectoryExists = host.directoryExists?.bind(host);
 
   host.fileExists = fileName => normalizedOverlays.has(path.resolve(fileName)) || originalFileExists(fileName);
   host.readFile = fileName => normalizedOverlays.get(path.resolve(fileName)) ?? originalReadFile(fileName);
+  host.directoryExists = dirName =>
+    overlayDirectories.has(path.resolve(dirName)) || (originalDirectoryExists?.(dirName) ?? false);
   host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
     const content = normalizedOverlays.get(path.resolve(fileName));
 

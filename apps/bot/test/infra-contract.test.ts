@@ -1661,3 +1661,72 @@ test("scoped TS programs preserve global Env declarations moved into separate de
     assert.deepEqual(movedFindings, [], `${movedFileName}:\n${formatFindings(movedFindings)}`);
   }
 });
+
+test("scoped TS programs follow triple-slash reference directives in standalone source files", async () => {
+  const agentStack = await loadAgentStack(SYNTHETIC_AGENT_RELEASE);
+  const agentProd = extractWorkerSnapshot(await evaluateStackOffline(agentStack, { stage: "prod", ...AGENT_SENTRY_CASE }), "PiAgent", "agent");
+  const agentTest = extractWorkerSnapshot(await evaluateStackOffline(agentStack, { stage: "e2e-contract", ...AGENT_SENTRY_CASE }), "PiAgent", "agent");
+
+  const cases: readonly {
+    readonly label: string;
+    readonly binding: string;
+    readonly overlayFiles: ReadonlyMap<string, string>;
+  }[] = [
+    {
+      label: "reference path",
+      binding: "REVIEW_REF_PATH_REQUIRED",
+      overlayFiles: new Map([
+        [
+          path.join(REPO_ROOT, "apps/agent/src/__synthetic_ref_path_entry.ts"),
+          '/// <reference path="../__synthetic_ref_path_env.d.ts" />\nexport {};\n',
+        ],
+        [
+          path.join(REPO_ROOT, "apps/agent/__synthetic_ref_path_env.d.ts"),
+          "interface Env {\n  readonly REVIEW_REF_PATH_REQUIRED: string;\n}\n",
+        ],
+      ]),
+    },
+    {
+      label: "reference types",
+      binding: "REVIEW_REF_TYPES_REQUIRED",
+      overlayFiles: new Map([
+        [
+          path.join(REPO_ROOT, "apps/agent/src/__synthetic_ref_types_entry.ts"),
+          '/// <reference types="__synthetic_env_types" />\nexport {};\n',
+        ],
+        [
+          path.join(REPO_ROOT, "node_modules/@types/__synthetic_env_types/index.d.ts"),
+          "interface Env {\n  readonly REVIEW_REF_TYPES_REQUIRED: string;\n}\n",
+        ],
+      ]),
+    },
+  ];
+
+  for (const testCase of cases) {
+    const referencedAgent = extractAgentOverlayContract(testCase.overlayFiles);
+
+    const findings = verifyAgentContract({
+      config: agentConfig,
+      generatedTypes: referencedAgent.generatedTypes,
+      consumer: referencedAgent.consumer,
+      rpcContract: {
+        requiredMethods: getRequiredRpcMethods(),
+        implementedMethods: referencedAgent.implementedMethods,
+      },
+      prod: agentProd,
+      test: agentTest,
+      release: SYNTHETIC_AGENT_RELEASE,
+      bundleMain: AGENT_BUNDLE_MAIN,
+      botProdSnapshot: prodBot,
+    });
+
+    assert.ok(
+      findings.some(item => item.code === "missing_required_binding" && item.stage === "prod" && item.binding === testCase.binding),
+      `${testCase.label} (prod):\n${formatFindings(findings)}`,
+    );
+    assert.ok(
+      findings.some(item => item.code === "missing_required_binding" && item.stage === "test" && item.binding === testCase.binding),
+      `${testCase.label} (test):\n${formatFindings(findings)}`,
+    );
+  }
+});
