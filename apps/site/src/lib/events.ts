@@ -1,4 +1,3 @@
-import { Temporal } from "@js-temporal/polyfill";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
@@ -225,19 +224,357 @@ export function eventSignupClosed(event: GuildEvent, now: string): boolean {
     || Date.parse(event.signupClosesAt ?? event.startsAt) <= Date.parse(now);
 }
 
+type ResolvedTimeZone =
+  | { readonly kind: "offset"; readonly offsetMs: number }
+  | { readonly kind: "iana"; readonly formatter: Intl.DateTimeFormat };
+
+interface DateTimeParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+}
+
+const ISO_TIME_ZONE_PATTERN =
+  /^([+-]\d{6}|\d{4})-?(\d{2})-?(\d{2})(?:[Tt ](\d{2})(?::?(\d{2})(?::?(\d{2})(?:[.,]\d+)?)?)?)?(?:([Zz])|([+-]\d{2}(?::?\d{2}(?::?\d{2}(?:[.,]\d+)?)?)?))?((?:\[[^\]]+\])*)$/u;
+
+function utcMillis(year: number, month: number, day: number, hour = 0, minute = 0, second = 0, ms = 0): number {
+  const date = new Date(0);
+
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, ms);
+
+  return date.getTime();
+}
+
+function zonedFormatter(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    era: "short",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+}
+
+function parseOffsetTimeZone(value: string): number | null {
+  const match = /^([+-])(\d{2})(?::?(\d{2}))?$/u.exec(value);
+
+  if (match === null) return null;
+  const hours = Number(match[2]);
+  const minutes = match[3] === undefined ? 0 : Number(match[3]);
+
+  if (hours > 23 || minutes > 59) return null;
+  const totalMs = (hours * 60 + minutes) * 60_000;
+
+  if (totalMs === 0) return 0;
+
+  return match[1] === "-" ? -totalMs : totalMs;
+}
+
+function resolveDirectTimeZone(value: string): ResolvedTimeZone {
+  const offsetMs = parseOffsetTimeZone(value);
+
+  if (offsetMs !== null) return { kind: "offset", offsetMs };
+
+  if (/^[+-]/u.test(value)) throw new RangeError(`Invalid time zone: ${value}`);
+
+  if (value.toUpperCase() === "UTC") return { kind: "offset", offsetMs: 0 };
+
+  return { kind: "iana", formatter: zonedFormatter(value) };
+}
+
+function extractBracketedTimeZone(annotations: string, original: string): string | null {
+  if (annotations === "") return null;
+  let zone: string | null = null;
+  let index = 0;
+
+  for (const match of annotations.matchAll(/\[([^\]]+)\]/gu)) {
+    const raw = match[1] ?? "";
+    const content = raw.startsWith("!") ? raw.slice(1) : raw;
+
+    if (content.includes("=")) {
+      if (!/^[a-z_][a-z0-9_-]*=[A-Za-z0-9_-]+$/u.test(content)) {
+        throw new RangeError(`Invalid time zone: ${original}`);
+      }
+    } else {
+      if (index !== 0 || content === "") throw new RangeError(`Invalid time zone: ${original}`);
+      zone = content;
+    }
+
+    index += 1;
+  }
+
+  return zone;
+}
+
+function resolveTimeZone(timeZone: string): ResolvedTimeZone {
+  const directOffset = parseOffsetTimeZone(timeZone);
+
+  if (directOffset !== null) return { kind: "offset", offsetMs: directOffset };
+
+  const iso = ISO_TIME_ZONE_PATTERN.exec(timeZone);
+
+  if (iso !== null) {
+    parseDateParts(`${iso[1]}-${iso[2]}-${iso[3]}`);
+
+    if (iso[4] !== undefined) {
+      const hour = Number(iso[4]);
+      const minute = iso[5] === undefined ? 0 : Number(iso[5]);
+      const second = iso[6] === undefined ? 0 : Number(iso[6]);
+
+      if (hour > 23 || minute > 59 || second > 60) throw new RangeError(`Invalid time zone: ${timeZone}`);
+    }
+
+    const bracketed = extractBracketedTimeZone(iso[9] ?? "", timeZone);
+
+    if (bracketed !== null) return resolveDirectTimeZone(bracketed);
+
+    if (iso[4] === undefined) throw new RangeError(`Invalid time zone: ${timeZone}`);
+
+    if (iso[7] !== undefined) return { kind: "offset", offsetMs: 0 };
+
+    if (iso[8] !== undefined) {
+      const offsetMs = parseOffsetTimeZone(iso[8]);
+
+      if (offsetMs === null) throw new RangeError(`Invalid time zone: ${timeZone}`);
+
+      return { kind: "offset", offsetMs };
+    }
+
+    throw new RangeError(`Invalid time zone: ${timeZone}`);
+  }
+
+  return resolveDirectTimeZone(timeZone);
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function pad4(value: number): string {
+  if (value < 0) return `-${String(Math.abs(value)).padStart(6, "0")}`;
+
+  if (value > 9999) return `+${String(value).padStart(6, "0")}`;
+
+  return String(value).padStart(4, "0");
+}
+
+function formatUtcDate(date: Date): string {
+  return `${pad4(date.getUTCFullYear())}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+function parseDateParts(date: string) {
+  const match = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})$/u.exec(date);
+
+  if (match === null || match[1] === "-000000") throw new RangeError(`Invalid date: ${date}`);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(utcMillis(year, month, day));
+
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) {
+    throw new RangeError(`Invalid date: ${date}`);
+  }
+
+  return { year, month, day };
+}
+
+function parseYearMonth(month: string) {
+  const match = /^(\d{4})-(\d{2})$/u.exec(month);
+
+  if (match === null) throw new RangeError(`Invalid month: ${month}`);
+  const year = Number(match[1]);
+  const monthNumber = Number(match[2]);
+
+  if (monthNumber < 1 || monthNumber > 12) throw new RangeError(`Invalid month: ${month}`);
+
+  return { year, month: monthNumber };
+}
+
+function parseLocalDateTime(localTime: string): DateTimeParts {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/u.exec(localTime);
+
+  if (match === null || match[1] === undefined) throw new RangeError(`Invalid local time: ${localTime}`);
+  const date = parseDateParts(match[1]);
+  const hour = Number(match[2]);
+  const minute = Number(match[3]);
+  const second = match[4] === undefined ? 0 : Number(match[4]);
+
+  if (hour > 23 || minute > 59 || second > 59) throw new RangeError(`Invalid local time: ${localTime}`);
+
+  return { ...date, hour, minute, second };
+}
+
+function zonedDateTimeParts(epochMs: number, zone: ResolvedTimeZone): DateTimeParts {
+  if (zone.kind === "offset") {
+    const shifted = new Date(epochMs + zone.offsetMs);
+
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hour: shifted.getUTCHours(),
+      minute: shifted.getUTCMinutes(),
+      second: shifted.getUTCSeconds(),
+    };
+  }
+
+  const parts = zone.formatter.formatToParts(new Date(epochMs));
+  const read = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find(part => part.type === type)?.value ?? "NaN");
+  const era = parts.find(part => part.type === "era")?.value;
+  const rawYear = read("year");
+  const rawHour = read("hour");
+
+  return {
+    year: era === "BC" || era === "B" ? 1 - rawYear : rawYear,
+    month: read("month"),
+    day: read("day"),
+    hour: rawHour === 24 ? 0 : rawHour,
+    minute: read("minute"),
+    second: read("second"),
+  };
+}
+
+function zonedAsUtcMs(epochMs: number, zone: ResolvedTimeZone): number {
+  const parts = zonedDateTimeParts(epochMs, zone);
+
+  return utcMillis(parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second);
+}
+
+function matchingInstants(target: DateTimeParts, zone: ResolvedTimeZone): readonly number[] {
+  const guessMs = utcMillis(target.year, target.month, target.day, target.hour, target.minute, target.second);
+
+  if (zone.kind === "offset") return [guessMs - zone.offsetMs];
+
+  const candidates = new Set<number>();
+
+  for (const probe of [guessMs - 86_400_000, guessMs, guessMs + 86_400_000]) {
+    const offset = zonedAsUtcMs(probe, zone) - probe;
+    const candidate = guessMs - offset;
+    candidates.add(candidate);
+    const refinedOffset = zonedAsUtcMs(candidate, zone) - candidate;
+    candidates.add(guessMs - refinedOffset);
+  }
+
+  const matches: number[] = [];
+
+  for (const candidate of candidates) {
+    const parts = zonedDateTimeParts(candidate, zone);
+
+    if (
+      parts.year === target.year &&
+      parts.month === target.month &&
+      parts.day === target.day &&
+      parts.hour === target.hour &&
+      parts.minute === target.minute &&
+      parts.second === target.second
+    ) {
+      matches.push(candidate);
+    }
+  }
+
+  return matches.toSorted((left, right) => left - right);
+}
+
+function compatibleInstant(target: DateTimeParts, zone: ResolvedTimeZone): number {
+  const matches = matchingInstants(target, zone);
+
+  if (matches[0] !== undefined) return matches[0];
+  const guessMs = utcMillis(target.year, target.month, target.day, target.hour, target.minute, target.second);
+  const beforeOffset = zonedAsUtcMs(guessMs - 86_400_000, zone) - (guessMs - 86_400_000);
+
+  return guessMs - beforeOffset;
+}
+
+function formatUtcInstant(epochMs: number): string {
+  return new Date(epochMs).toISOString().replace(/\.000Z$/u, "Z");
+}
+
+export function addCalendarDays(date: string, days: number): string {
+  const { year, month, day } = parseDateParts(date);
+
+  return formatUtcDate(new Date(utcMillis(year, month, day + days)));
+}
+
+export function formatCalendarDate(date: string, options: Intl.DateTimeFormatOptions, locale?: string): string {
+  const { year, month, day } = parseDateParts(date);
+
+  return new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(new Date(utcMillis(year, month, day)));
+}
+
+export function eventCurrentDate(timeZone: string, now: Date = new Date()): string {
+  return eventDate(now.toISOString(), timeZone);
+}
+
+export function eventAddMinutes(instant: string, minutes: number): string {
+  const epochMs = Date.parse(instant);
+
+  if (!Number.isFinite(epochMs)) throw new RangeError(`Invalid instant: ${instant}`);
+
+  return formatUtcInstant(epochMs + Math.round(minutes * 60_000));
+}
+
 export function eventLocalTime(instant: string, timeZone: string): string {
-  return Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone).toPlainDateTime().toString({ smallestUnit: "minute" });
+  const epochMs = Date.parse(instant);
+
+  if (!Number.isFinite(epochMs)) throw new RangeError(`Invalid instant: ${instant}`);
+  const parts = zonedDateTimeParts(epochMs, resolveTimeZone(timeZone));
+
+  return `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}`;
 }
 
 export function eventInstant(localTime: string, timeZone: string): string {
-  return Temporal.PlainDateTime.from(localTime).toZonedDateTime(timeZone, { disambiguation: "reject" }).toInstant().toString();
+  const target = parseLocalDateTime(localTime);
+  const matches = matchingInstants(target, resolveTimeZone(timeZone));
+
+  if (matches.length !== 1 || matches[0] === undefined) {
+    throw new RangeError(`Ambiguous or missing local time ${localTime} in ${timeZone}`);
+  }
+
+  return formatUtcInstant(matches[0]);
 }
 
 export function eventEditorStart(event: Pick<GuildEvent, "startsAt" | "timeZone"> | null, viewerTimeZone: string, now: string) {
   if (event !== null) return { timeZone: event.timeZone, localTime: eventLocalTime(event.startsAt, event.timeZone) };
-  const start = Temporal.Instant.from(now).toZonedDateTimeISO(viewerTimeZone).add({ days: 1 }).with({ hour: 20, minute: 0, second: 0 });
+  const epochMs = Date.parse(now);
 
-  return { timeZone: viewerTimeZone, localTime: start.toPlainDateTime().toString({ smallestUnit: "minute" }) };
+  if (!Number.isFinite(epochMs)) throw new RangeError(`Invalid instant: ${now}`);
+  const zone = resolveTimeZone(viewerTimeZone);
+  const current = zonedDateTimeParts(epochMs, zone);
+  const nextDay = new Date(utcMillis(current.year, current.month, current.day + 1));
+
+  const shiftedMs = compatibleInstant(
+    {
+      year: nextDay.getUTCFullYear(),
+      month: nextDay.getUTCMonth() + 1,
+      day: nextDay.getUTCDate(),
+      hour: current.hour,
+      minute: current.minute,
+      second: current.second,
+    },
+    zone,
+  );
+
+  const shifted = zonedDateTimeParts(shiftedMs, zone);
+
+  const eveningMs = compatibleInstant(
+    { year: shifted.year, month: shifted.month, day: shifted.day, hour: 20, minute: 0, second: 0 },
+    zone,
+  );
+
+  const evening = zonedDateTimeParts(eveningMs, zone);
+
+  return {
+    timeZone: viewerTimeZone,
+    localTime: `${pad4(evening.year)}-${pad2(evening.month)}-${pad2(evening.day)}T${pad2(evening.hour)}:${pad2(evening.minute)}`,
+  };
 }
 
 export function eventGuildTime(localTime: string, timeZone: string): string {
@@ -247,9 +584,16 @@ export function eventGuildTime(localTime: string, timeZone: string): string {
 interface EventTimeParts { hour: string; minute: string; period: "AM" | "PM" }
 
 export function eventTimeParts(time: string): EventTimeParts {
-  const value = Temporal.PlainTime.from(time);
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/u.exec(time);
 
-  return { hour: String(value.hour % 12 || 12), minute: String(value.minute).padStart(2, "0"), period: value.hour < 12 ? "AM" : "PM" };
+  if (match === null) throw new RangeError(`Invalid time: ${time}`);
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = match[3] === undefined ? 0 : Number(match[3]);
+
+  if (hour > 23 || minute > 59 || second > 59) throw new RangeError(`Invalid time: ${time}`);
+
+  return { hour: String(hour % 12 || 12), minute: pad2(minute), period: hour < 12 ? "AM" : "PM" };
 }
 
 export function eventTimeValue(hour: string, minute: string, period: string): string | null {
@@ -263,24 +607,35 @@ export function eventTimeValue(hour: string, minute: string, period: string): st
 }
 
 export function calendarDates(month: string): { date: string; inMonth: boolean }[] {
-  const first = Temporal.PlainYearMonth.from(month).toPlainDate({ day: 1 });
-  const start = first.subtract({ days: first.dayOfWeek % 7 });
-  const last = first.add({ months: 1 }).subtract({ days: 1 });
-  const count = Math.ceil((first.dayOfWeek % 7 + last.day) / 7) * 7;
+  const { year, month: monthNumber } = parseYearMonth(month);
+  const first = new Date(utcMillis(year, monthNumber, 1));
+  const firstWeekday = first.getUTCDay();
+  const daysInMonth = new Date(utcMillis(year, monthNumber + 1, 0)).getUTCDate();
+  const count = Math.ceil((firstWeekday + daysInMonth) / 7) * 7;
 
   return Array.from({ length: count }, (_, index) => {
-    const date = start.add({ days: index });
+    const date = new Date(utcMillis(year, monthNumber, 1 - firstWeekday + index));
 
-    return { date: date.toString(), inMonth: date.month === first.month };
+    return { date: formatUtcDate(date), inMonth: date.getUTCMonth() + 1 === monthNumber };
   });
 }
 
 export function moveEventMonth(month: string, change: number): string {
-  return Temporal.PlainYearMonth.from(month).add({ months: change }).toString();
+  const { year, month: monthNumber } = parseYearMonth(month);
+  const total = year * 12 + (monthNumber - 1) + change;
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = total - nextYear * 12 + 1;
+
+  return `${pad4(nextYear)}-${pad2(nextMonth)}`;
 }
 
 export function eventDate(instant: string, timeZone: string): string {
-  return Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone).toPlainDate().toString();
+  const epochMs = Date.parse(instant);
+
+  if (!Number.isFinite(epochMs)) throw new RangeError(`Invalid instant: ${instant}`);
+  const parts = zonedDateTimeParts(epochMs, resolveTimeZone(timeZone));
+
+  return `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}`;
 }
 
 export function calendarRuns(events: readonly GuildEvent[], timeZone: string) {
@@ -298,10 +653,10 @@ export function calendarRuns(events: readonly GuildEvent[], timeZone: string) {
 }
 
 export function eventDayWord(instant: string, now: string, timeZone: string): "Today" | "Tomorrow" | null {
-  const day = Temporal.PlainDate.from(eventDate(instant, timeZone));
-  const today = Temporal.PlainDate.from(eventDate(now, timeZone));
+  const day = eventDate(instant, timeZone);
+  const today = eventDate(now, timeZone);
 
-  return day.equals(today) ? "Today" : day.equals(today.add({ days: 1 })) ? "Tomorrow" : null;
+  return day === today ? "Today" : day === addCalendarDays(today, 1) ? "Tomorrow" : null;
 }
 
 export function eventAccessWasLost(path: string, status: number): boolean {
@@ -309,7 +664,9 @@ export function eventAccessWasLost(path: string, status: number): boolean {
 }
 
 export function eventMonthLabel(month: string, locale?: string): string {
-  return Temporal.PlainYearMonth.from(month).toPlainDate({ day: 1 }).toLocaleString(locale, { month: "long", year: "numeric" });
+  const { year, month: monthNumber } = parseYearMonth(month);
+
+  return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(utcMillis(year, monthNumber, 1)));
 }
 
 export function rosterAccessRecovery(status: number, surface: "activity" | "website") {

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare, Response as MiniflareResponse } from "miniflare";
+import BotStack from "../alchemy.run.ts";
 import { applicationDigest } from "../src/application-security.ts";
+import { evaluateStackOffline, extractWorkerSnapshot } from "../../../tools/infra-contract/alchemy-extract.ts";
 
 test("authenticated event pages use the canonical asset route without a redirect loop", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "tiger-events-assets-"));
@@ -140,5 +142,116 @@ test("Activity assets use the canonical shell, narrow frame parents and a closed
   } finally {
     await runtime.dispose();
     await rm(directory, { recursive: true });
+  }
+});
+
+test("Bot runWorkerFirst bypasses the Worker for static assets with site security headers while keeping dynamic routes worker-first", async (t) => {
+  const prodBot = extractWorkerSnapshot(await evaluateStackOffline(BotStack, { stage: "prod" }), "Bot", "bot");
+
+  assert.ok(Array.isArray(prodBot.runWorkerFirst));
+
+  const directory = await mkdtemp(join(tmpdir(), "tiger-static-bypass-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const siteHeaders = await readFile(fileURLToPath(new URL("../../site/public/_headers", import.meta.url)), "utf8");
+  await writeFile(join(directory, "_headers"), siteHeaders);
+  await writeFile(join(directory, "index.html"), "<!doctype html><title>Home</title>");
+  await writeFile(join(directory, "events.html"), "<!doctype html><title>Events</title>");
+  await writeFile(join(directory, "favicon.svg"), "<svg></svg>");
+  await writeFile(join(directory, "robots.txt"), "User-agent: *\nAllow: /\n");
+
+  for (const [folder, file, body] of [
+    ["_astro", "app.hash.js", "console.log('ok');"],
+    ["fonts", "font.woff2", "font-bytes"],
+    ["images", "crest.webp", "webp-bytes"],
+    ["styles", "site.hash.css", "body{}"],
+  ] as const) {
+    await mkdir(join(directory, folder), { recursive: true });
+    await writeFile(join(directory, folder, file), body);
+  }
+
+  const workerScript = `
+    let invocations = 0;
+    export default {
+      async fetch(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/__invocations") return Response.json({ invocations });
+        invocations += 1;
+        return new Response("worker:" + url.pathname, { headers: { "X-Handled-By": "worker" } });
+      },
+    };
+  `;
+
+  const runtime = new Miniflare({ workers: [{ config: {
+    name: "static-bypass-test",
+    compatibilityDate: "2026-09-01",
+    compatibilityFlags: ["nodejs_compat"],
+    manifest: { mainModule: "worker.js", modules: { "worker.js": { type: "esm", contents: workerScript } } },
+    assets: {
+      directory,
+      hasUserWorker: true,
+      htmlHandling: "auto-trailing-slash",
+      notFoundHandling: "404-page",
+      runWorkerFirst: [...prodBot.runWorkerFirst],
+    },
+    env: { ASSETS: { type: "assets" } },
+  } }] });
+
+  try {
+    const staticChecks = [
+      ["/_astro/app.hash.js", "public, max-age=31536000, immutable"],
+      ["/fonts/font.woff2", "public, max-age=604800, stale-while-revalidate=86400"],
+      ["/images/crest.webp", "public, max-age=86400, stale-while-revalidate=604800"],
+      ["/styles/site.hash.css", "public, max-age=31536000, immutable"],
+      ["/favicon.svg", null],
+      ["/robots.txt", null],
+    ] as const;
+
+    for (const [pathname, expectedCacheControl] of staticChecks) {
+      const response = await runtime.dispatchFetch(`https://tigerteam.gg${pathname}`);
+
+      assert.equal(response.status, 200, pathname);
+      assert.equal(response.headers.get("X-Handled-By"), null, `${pathname} must bypass Worker`);
+      assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff", pathname);
+      assert.equal(response.headers.get("X-Frame-Options"), "DENY", pathname);
+      assert.equal(response.headers.get("Referrer-Policy"), "same-origin", pathname);
+      assert.match(response.headers.get("Content-Security-Policy") ?? "", /default-src 'self'/u, pathname);
+
+      if (expectedCacheControl !== null) {
+        assert.equal(response.headers.get("Cache-Control"), expectedCacheControl, pathname);
+      }
+
+      await response.text();
+    }
+
+    const beforeDynamic = await (await runtime.dispatchFetch("https://tigerteam.gg/__invocations")).json();
+    assert.deepEqual(beforeDynamic, { invocations: 0 });
+
+    const dynamicPaths = [
+      "/",
+      "/events",
+      "/events.html",
+      "/%65vents",
+      "/events/report",
+      "/events/api/reports/900000000000000045",
+      "/activity",
+      "/activity/favicon.svg/extra",
+      "/public/roster.json",
+      "/api/addon/latest",
+      "/apply",
+    ] as const;
+
+    for (const pathname of dynamicPaths) {
+      const response = await runtime.dispatchFetch(`https://tigerteam.gg${pathname}`);
+
+      assert.equal(response.status, 200, pathname);
+      assert.equal(response.headers.get("X-Handled-By"), "worker", `${pathname} must hit Worker first`);
+      await response.text();
+    }
+
+    const afterDynamic = await (await runtime.dispatchFetch("https://tigerteam.gg/__invocations")).json();
+    assert.deepEqual(afterDynamic, { invocations: dynamicPaths.length });
+  } finally {
+    await runtime.dispose();
   }
 });

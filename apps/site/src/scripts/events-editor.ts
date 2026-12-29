@@ -1,4 +1,3 @@
-import { Temporal } from "@js-temporal/polyfill";
 import {
   DUNGEON_DURATIONS,
   DUNGEON_DURATION_MINUTES,
@@ -8,6 +7,7 @@ import {
 } from "@tiger/core/contracts";
 import { Html } from "effect/ui/html";
 import {
+  eventCurrentDate,
   eventEditorStart,
   calendarDates,
   eventTimeParts,
@@ -15,6 +15,7 @@ import {
   eventGuildTime,
   eventChannelName,
   eventMonthLabel,
+  formatCalendarDate,
   type GuildEvent,
 } from "../lib/events.ts";
 import {
@@ -38,7 +39,7 @@ function roles({ tank, healer, dps }: { tank: number; healer: number; dps: numbe
 }
 
 export function newFields(event: GuildEvent | null, kind: string): Fields {
-  const start = eventEditorStart(event, zone, Temporal.Now.instant().toString());
+  const start = eventEditorStart(event, zone, new Date().toISOString());
   const parts = eventTimeParts(start.localTime.slice(11));
   const saved = (id: string) => event?.options.find((option) => option.id === id)?.capacity ?? 0;
   const minutes = event ? (Date.parse(event.endsAt) - Date.parse(event.startsAt)) / 60000 : DUNGEON_DURATION_MINUTES;
@@ -129,7 +130,7 @@ function keyStep(key: string): number {
 function dateGrid(h: Tags, { month, selected, focus }: { month: string; selected: string; focus: string }, working: boolean) {
   const dates = calendarDates(month);
   const tabDate = dates.some((day) => day.date === focus) ? focus : `${month}-01`;
-  const today = Temporal.Now.plainDateISO(zone).toString();
+  const today = eventCurrentDate(zone);
 
   return h.div
     .class("events-date-grid")
@@ -141,7 +142,7 @@ function dateGrid(h: Tags, { month, selected, focus }: { month: string; selected
           .key(date)
           .ref(ref("date-" + date))
           .attrs({
-            "aria-label": Temporal.PlainDate.from(date).toLocaleString(undefined, { dateStyle: "full" }),
+            "aria-label": formatCalendarDate(date, { dateStyle: "full" }),
             "aria-pressed": date === selected ? "true" : "false",
             tabindex: date === tabDate ? "0" : "-1",
             "data-date": date,
@@ -208,7 +209,7 @@ function clock(h: Tags, f: Fields, m: Model) {
               .id("start-date-value")
               .children(
                 f.startDate
-                  ? Temporal.PlainDate.from(f.startDate).toLocaleString(undefined, { dateStyle: "medium" })
+                  ? formatCalendarDate(f.startDate, { dateStyle: "medium" })
                   : "Choose a date",
               ),
             h.span.class("events-chevron").attr("aria-hidden", "true"),

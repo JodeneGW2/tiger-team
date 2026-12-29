@@ -31,9 +31,9 @@ const RECRUITING_TEXT = [/open roles/iu, /\bwe need\b/iu, /still need/iu, /\d+ o
 
 const DOCUMENT_SCRIPT_LIMIT = 92_000;
 
-const EVENTS_SCRIPT_LIMIT = 494_000;
+const EVENTS_SCRIPT_LIMIT = 336_000;
 
-const ACTIVITY_SCRIPT_LIMIT = 638_000;
+const ACTIVITY_SCRIPT_LIMIT = 490_000;
 
 function relativeStaticImports(file: string, content: string): string[] {
   const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);

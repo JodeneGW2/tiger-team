@@ -156,11 +156,20 @@ const observabilitySchema = Schema.Struct({
   }),
 ));
 
+const assetsObjectSchema = looseStruct({
+  directory: Schema.optional(stringOrOutputSchema),
+  runWorkerFirst: Schema.optional(Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])),
+});
+
+const assetsConfigSchema = Schema.Union([Schema.String, assetsObjectSchema]);
+
+const decodeAssetsObject = Schema.decodeUnknownOption(assetsObjectSchema);
+
 const decodeWorkerProps = Schema.decodeUnknownSync(Schema.Struct({
   name: Schema.optional(Schema.String),
   main: Schema.optional(Schema.NullOr(Schema.String)),
   bundle: Schema.optional(Schema.Boolean),
-  assets: Schema.optional(Schema.Union([Schema.String, looseStruct({ directory: Schema.optional(stringOrOutputSchema) })])),
+  assets: Schema.optional(assetsConfigSchema),
   workersDev: Schema.optional(workersDevSchema),
   domain: Schema.optional(domainSchema),
   crons: Schema.optional(Schema.Array(Schema.String)),
@@ -592,6 +601,8 @@ export function extractWorkerSnapshot<StackOutput>(
     if (resolved !== undefined) outputs.set(key, resolved);
   }
 
+  const runWorkerFirst = Option.getOrUndefined(decodeAssetsObject(props.assets))?.runWorkerFirst;
+
   return {
     worker,
     stage: stack.stage === "prod" ? "prod" : "test",
@@ -599,6 +610,7 @@ export function extractWorkerSnapshot<StackOutput>(
     workerName: props.name ?? logicalId,
     main: props.main === null || props.main === undefined ? "" : path.resolve(props.main),
     bundle: props.bundle,
+    runWorkerFirst,
     bindings,
     duplicateBindings,
     undecodedBindings,

@@ -1525,6 +1525,72 @@ export interface GenericBotEnv {
   );
 });
 
+test("Bot static asset routing bypasses the Worker only for pure static assets and keeps dynamic routes worker-first", () => {
+  assert.ok(Array.isArray(prodBot.runWorkerFirst), "Bot assets.runWorkerFirst must use explicit path rules");
+
+  const rules = prodBot.runWorkerFirst;
+
+  assert.equal(rules[0], "/*");
+
+  const matchesGlob = (pattern: string, pathname: string): boolean => {
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/gu, "\\$&").replace(/\*/gu, ".*");
+
+    return new RegExp(`^${escaped}$`, "u").test(pathname);
+  };
+
+  const runsWorkerFirst = (pathname: string): boolean => {
+    const negative = rules.filter(rule => rule.startsWith("!/")).map(rule => rule.slice(1));
+
+    if (negative.some(pattern => matchesGlob(pattern, pathname))) return false;
+
+    return rules.filter(rule => rule.startsWith("/")).some(pattern => matchesGlob(pattern, pathname));
+  };
+
+  for (const staticPath of [
+    "/_astro/events-app.test.js",
+    "/fonts/Cinzel-Regular.woff2",
+    "/images/hero-crest-440.webp",
+    "/styles/site.test.css",
+    "/favicon.ico",
+    "/favicon.svg",
+    "/favicon-32.png",
+    "/apple-touch-icon.png",
+    "/icon-512.png",
+    "/og.png",
+    "/robots.txt",
+  ]) {
+    assert.equal(runsWorkerFirst(staticPath), false, `${staticPath} should bypass the Worker`);
+  }
+
+  for (const workerPath of [
+    "/",
+    "/team",
+    "/loot",
+    "/apply",
+    "/apply/submit",
+    "/events",
+    "/events.html",
+    "/%65vents",
+    "/events/report",
+    "/events/api/session",
+    "/events/api/reports/900000000000000045",
+    "/activity",
+    "/activity/favicon.svg/extra",
+    "/public/roster.json",
+    "/public/progress.json",
+    "/public/loot.json",
+    "/public/prized.json",
+    "/data/roster.json",
+    "/api/addon/latest",
+    "/discord/callback",
+    "/hooks/sentry",
+    "/interactions",
+    "/officers/addon",
+  ]) {
+    assert.equal(runsWorkerFirst(workerPath), true, `${workerPath} must run through the Worker first`);
+  }
+});
+
 function extractAgentOverlayContract(overlayFiles: ReadonlyMap<string, string>) {
   const program = createProgramForConfig(AGENT_TSCONFIG, AGENT_ROOT_FILES, {
     overlayFiles,

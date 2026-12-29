@@ -1,15 +1,17 @@
 import { eventAttempts, eventVersionBody, type AttemptStorage } from "../lib/event-request-state.ts";
 import { readRosterStream } from "../lib/roster-stream.ts";
 import { signupAttempts, signupResponsePolicy } from "../lib/signup-attempt.ts";
-import { Temporal } from "@js-temporal/polyfill";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import {
+  addCalendarDays,
   rosterAccessRecovery,
   calendarDates,
+  eventAddMinutes,
   eventChannelName,
+  eventCurrentDate,
   eventInstant,
   eventTimeValue,
   eventBootstrapSchema,
@@ -57,7 +59,7 @@ export function startEvents(app: HTMLElement, transport: EventTransport, mount: 
 
   if (!container) throw new Error("Missing Events root.");
   const viewerTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const currentMonth = () => Temporal.Now.plainDateISO(viewerTimeZone).toPlainYearMonth().toString();
+  const currentMonth = () => eventCurrentDate(viewerTimeZone).slice(0, 7);
   const initial = initialModel(transport.surface === "activity", currentMonth());
   const views = mount(container, initial, onEmit);
 
@@ -123,7 +125,7 @@ export function startEvents(app: HTMLElement, transport: EventTransport, mount: 
   }
 
   async function request<Result>(
-    { method, path, schema, recovery, timeoutMs }: EventOperation<Result>,
+    { method, path, decode, recovery, timeoutMs }: EventOperation<Result>,
     { body, key, signal, onText, onRefusal }: EventRequestOptions = {},
   ): Promise<Result> {
     const revision = privateRevision;
@@ -224,7 +226,7 @@ export function startEvents(app: HTMLElement, transport: EventTransport, mount: 
       throw new Error(message);
     }
 
-    const parsed = Schema.decodeUnknownOption(schema)(await response.json());
+    const parsed = decode(await response.json());
 
     signal?.throwIfAborted();
 
@@ -580,9 +582,7 @@ export function startEvents(app: HTMLElement, transport: EventTransport, mount: 
 
     if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("Choose a duration.");
 
-    const endsAt = Temporal.Instant.from(startsAt)
-      .add({ milliseconds: Math.round(minutes * 60_000) })
-      .toString();
+    const endsAt = eventAddMinutes(startsAt, minutes);
 
     const runKind = editing?.kind ?? fields.kind;
     const capacityText = runKind === "battleground" ? value("capacity") : "";
@@ -916,9 +916,9 @@ export function startEvents(app: HTMLElement, transport: EventTransport, mount: 
           focus("startHour");
         },
         MoveDate: ({ date, days }) => {
-          const next = Temporal.PlainDate.from(date).add({ days });
-          patch({ dateMonth: next.toPlainYearMonth().toString(), dateFocus: next.toString() });
-          focus("date-" + next.toString());
+          const next = addCalendarDays(date, days);
+          patch({ dateMonth: next.slice(0, 7), dateFocus: next });
+          focus("date-" + next);
         },
       },
       (forwarded) => rosters.handle(forwarded),

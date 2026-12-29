@@ -55,6 +55,7 @@ export interface WorkerDeploymentSnapshot {
   readonly workerName: string;
   readonly main: string;
   readonly bundle?: boolean | undefined;
+  readonly runWorkerFirst?: boolean | readonly string[] | undefined;
   readonly bindings: ReadonlyMap<string, DeclaredBinding>;
   readonly duplicateBindings: readonly string[];
   readonly undecodedBindings?: readonly UndecodedBinding[] | undefined;
