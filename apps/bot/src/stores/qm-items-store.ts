@@ -199,7 +199,7 @@ const PRIZED_AS_OF_SQL = `SELECT revision, ids, names FROM (
 const ITEM_COLUMNS = "id, item_id, name, quality, status, season_id, first_raid_id, first_boss, first_seen_at";
 
 function fold(name: string): string {
-  return name.trim().toLowerCase();
+  return name.trim().replace(/[A-Z]/gu, char => char.toLowerCase());
 }
 
 function sortedNames(names: readonly string[]): readonly string[] {
@@ -373,7 +373,7 @@ function planItemReviews(
       }
 
       if (rows.length === 0) {
-        const folded = ref.name?.trim().toLowerCase();
+        const folded = ref.name === undefined ? undefined : fold(ref.name);
         const pending = folded === undefined ? undefined : unseen.get(folded);
 
         if (ref.itemId === undefined && ref.name !== undefined && folded !== undefined && !missingNames.has(folded)) {
@@ -619,13 +619,17 @@ export class QmItemsStore extends Context.Service<QmItemsStore, {
             for (const row of rows.results) existingIds.add(row.item_id);
           }
 
-          const candidateNameSet = new Set<string>();
+          const candidateNamesByFold = new Map<string, string>();
 
           for (const item of first.values()) {
-            if (!existingIds.has(item.itemId)) candidateNameSet.add(item.itemName.trim());
+            if (existingIds.has(item.itemId)) continue;
+            const trimmed = item.itemName.trim();
+            const folded = fold(trimmed);
+
+            if (!candidateNamesByFold.has(folded)) candidateNamesByFold.set(folded, trimmed);
           }
 
-          const candidateNames = [...candidateNameSet];
+          const candidateNames = [...candidateNamesByFold.values()];
 
           const namedByFold = new Map<string, ItemStatus>();
 

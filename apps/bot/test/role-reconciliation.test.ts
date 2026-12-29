@@ -465,3 +465,77 @@ test("bulk member snapshot reconciles 50 members with 0 per-member GET requests 
   assert.deepEqual(memberRoles.get(missingId), new Set([raiderRole, warriorRole, tankRole, UNMANAGED]));
   assert.equal(sent.length, 1);
 });
+
+test("stale bulk snapshot confirms live Discord crew before importing so a manual Onyx-to-Amber switch is preserved", async t => {
+  const { database, env, config } = setup();
+  t.after(() => database.close());
+
+  const crewEnv = withCrews(env);
+  const trialRole = config.ranks.get("trial");
+  const foundingRole = config.ranks.get("founding");
+  const raiderRole = config.ranks.get("raider");
+  const warriorRole = CLASS_IDS.warrior;
+  const tankRole = RAID_IDS.tank;
+  assert.ok(trialRole && foundingRole && raiderRole && warriorRole && tankRole);
+
+  const steadyId = "400000000000000009";
+  database.prepare("INSERT INTO members (id, display_name, rank, founding, duties, crew, crew_set_at, joined_at) VALUES (?, 'Steady', 'raider', 0, '[]', 'onyx', '2026-09-01T00:00:00Z', ?)").run(steadyId, NOW);
+  database.prepare("INSERT INTO characters (member_id, first_name, last_name, class, spec, role, is_main) VALUES (?, 'Steady', 'Main', 'Warrior', 'protection', 'tank', 1)").run(steadyId);
+
+  const liveRoles = new Map<string, Set<string>>([
+    [MEMBER, new Set([trialRole, foundingRole, warriorRole, tankRole, CREW_ROLES.onyx, UNMANAGED])],
+    [steadyId, new Set([raiderRole, warriorRole, tankRole, CREW_ROLES.onyx, UNMANAGED])],
+  ]);
+
+  const calls: Array<{ readonly method: string; readonly path: string }> = [];
+
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    calls.push({ method, path: `${url.pathname}${url.search}` });
+
+    if (method === "GET" && url.pathname.endsWith("/members")) {
+      return Response.json([
+        { user: { id: MEMBER, username: "raider" }, roles: [...(liveRoles.get(MEMBER) ?? [])] },
+        { user: { id: steadyId, username: "steady" }, roles: [...(liveRoles.get(steadyId) ?? [])] },
+      ]);
+    }
+
+    const parts = url.pathname.split("/");
+    const memberIndex = parts.indexOf("members");
+    const memberId = memberIndex >= 0 ? (parts[memberIndex + 1] ?? "") : "";
+    const held = liveRoles.get(memberId);
+
+    if (method === "GET" && held !== undefined) {
+      return Response.json({ roles: [...held] });
+    }
+
+    const roleId = parts.at(-1) ?? "";
+
+    if (method === "PUT" && held !== undefined) held.add(roleId);
+
+    if (method === "DELETE" && held !== undefined) held.delete(roleId);
+
+    return new Response(null, { status: 204 });
+  };
+
+  const limited = withDiscordGlobalLimit(transport, createDiscordGlobalLimit());
+  const snapshot = await run(crewEnv.DB, fetchServerMemberSnapshot(crewEnv, limited));
+  assert.ok(snapshot !== null);
+
+  liveRoles.set(MEMBER, new Set([trialRole, foundingRole, warriorRole, tankRole, CREW_ROLES.amber, UNMANAGED]));
+  calls.length = 0;
+
+  await run(crewEnv.DB, runRoleReconciliation(crewEnv, NOW, limited, () => Date.parse(NOW), snapshot));
+
+  const perMemberGets = calls.filter(call => call.method === "GET" && /\/members\/\d+$/u.test(call.path));
+  assert.deepEqual(perMemberGets.map(call => call.path.split("/").at(-1)), [MEMBER], "only the crew-divergent member triggers a live GET; steady-state member incurs 0 GETs");
+  assert.equal(crewRow(database)?.["crew"], "amber");
+  assert.deepEqual(crewsHeld(liveRoles.get(MEMBER) ?? new Set()), [CREW_ROLES.amber]);
+
+  const fifteenMinutesLater = "2026-10-05T01:15:00.000Z";
+  await run(crewEnv.DB, runRoleReconciliation(crewEnv, fifteenMinutesLater, limited, () => Date.parse(fifteenMinutesLater)));
+
+  assert.equal(crewRow(database)?.["crew"], "amber");
+  assert.deepEqual(crewsHeld(liveRoles.get(MEMBER) ?? new Set()), [CREW_ROLES.amber]);
+});

@@ -398,4 +398,32 @@ layer(TestStoresLayer, { buildPerTest: true })("QmItemsStore", suite => {
       assert.deepStrictEqual(mapped.value, { outcome: "ok", changed: 15, missing: 0, raidIds: [1, 2] });
       assert.strictEqual(mapped.counts.statements, 16, "15 item lookups + 1 batched raidsWaitingFor SELECT instead of 30 statements");
     }));
+
+  suite.effect("recordSeenItems uses SQLite ASCII NOCASE folding so non-ASCII case variants like Épée and épée do not collide", () =>
+    Effect.gen(function* () {
+      const { database } = yield* TestDatabase;
+      const store = yield* QmItemsStore;
+
+      database.prepare("INSERT INTO qm_items (name, status, first_seen_at, reviewed_by, reviewed_at) VALUES ('Épée', 'prized', '2026-09-01T00:00:00Z', 'gm', '2026-09-01T00:00:00Z')").run();
+
+      const added = yield* store.recordSeenItems(1, [
+        { itemId: 100, itemName: "épée", quality: 4, boss: "One", at: AT },
+        { itemId: 101, itemName: "Épée", quality: 4, boss: "One", at: AT + 1 },
+      ], NOW);
+
+      assert.strictEqual(added, 1);
+
+      const lowerRow = database.prepare("SELECT item_id, name, status FROM qm_items WHERE item_id = 100").get();
+      assert.deepStrictEqual(lowerRow === undefined ? null : { ...lowerRow }, { item_id: 100, name: "épée", status: "unreviewed" });
+
+      const prizedRow = database.prepare("SELECT item_id, name, status FROM qm_items WHERE item_id = 101").get();
+      assert.deepStrictEqual(prizedRow === undefined ? null : { ...prizedRow }, { item_id: 101, name: "Épée", status: "prized" });
+
+      const unattached = database.prepare("SELECT COUNT(*) AS n FROM qm_items WHERE item_id IS NULL AND name = 'Épée'").get();
+      assert.strictEqual(unattached?.["n"], 0);
+
+      const prized = yield* store.prizedList();
+      assert.strictEqual(prized.ids.includes(101), true);
+      assert.strictEqual(prized.names.includes("Épée"), false);
+    }));
 });

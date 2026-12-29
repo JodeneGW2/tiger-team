@@ -366,6 +366,15 @@ export function runRoleReconciliation(
         Effect.map(checked => checked.renewed && checked.current !== null && JSON.stringify(checked.current) === JSON.stringify(seen)),
       );
 
+    const fetchLiveMember = (base: string): Effect.Effect<ReturnType<typeof decodeGuildMember> | null, D1Failed> =>
+      Effect.gen(function* () {
+        const response = yield* request(base);
+
+        if (!response.ok || response.redirected) return null;
+
+        return yield* decoded(decodeGuildMember)(response).pipe(discordFailed("role-reconciliation.decodeGuildMember"));
+      });
+
     let evidence: NicknameEvidence | undefined;
 
     const body = Effect.gen(function* () {
@@ -386,16 +395,30 @@ export function runRoleReconciliation(
         const skipped = yield* Effect.gen(function* () {
           const base = `/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/members/${encodeURIComponent(member.id)}`;
           const snapshot = bulkMembers?.get(member.id);
-          let live: ReturnType<typeof decodeGuildMember>;
+          let live: ReturnType<typeof decodeGuildMember> | null;
 
           if (snapshot?.roles !== undefined) {
-            live = { roles: snapshot.roles, nick: snapshot.nick, user: snapshot.user };
-          } else {
-            const response = yield* request(base);
+            const snapshotRoles = snapshot.roles;
+            live = { roles: snapshotRoles, nick: snapshot.nick, user: snapshot.user };
 
-            if (!response.ok || response.redirected) return true;
-            live = yield* decoded(decodeGuildMember)(response).pipe(discordFailed("role-reconciliation.decodeGuildMember"));
+            if (activeConfig.crews !== null) {
+              const crews = activeConfig.crews;
+              const snapshotCrews = CREWS.filter(slug => snapshotRoles.includes(crews[slug]));
+              const snapshotCrew = snapshotCrews[0] ?? null;
+
+              if (snapshotCrews.length <= 1 && snapshotCrew !== member.crew) {
+                const cutoff = new Date(Date.parse(now) - CREW_GRACE_MS).toISOString();
+
+                if (!(yield* withReconcile(store => store.isCrewFresh(member.id, cutoff)))) {
+                  live = yield* fetchLiveMember(base);
+                }
+              }
+            }
+          } else {
+            live = yield* fetchLiveMember(base);
           }
+
+          if (live === null) return true;
 
           const held = live.roles;
           const shown = live.nick?.trim() || live.user?.global_name || live.user?.username || null;

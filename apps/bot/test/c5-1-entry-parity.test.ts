@@ -747,6 +747,10 @@ test("L809 queue and scheduled entrypoints wire telemetry and DefectTelemetryRef
       const liveError = new Error("synthetic live pull fault");
       const origPullLayer = PullStore.layer.bind(PullStore);
 
+      fixture.database.prepare(
+        "INSERT INTO live_watch (scope, group_id, report_code, evidence_at) VALUES ('raid', '1', 'AbCdEfGh12345678', '2026-12-18T18:00:00.000Z')",
+      ).run();
+
       const patchedPull = t.mock.method(PullStore, "layer", (db: Env["DB"]) =>
         Layer.effect(PullStore, Effect.map(PullStore, base => ({
           ...base,

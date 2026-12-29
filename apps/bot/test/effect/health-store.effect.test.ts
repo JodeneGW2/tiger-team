@@ -1,6 +1,7 @@
 import { SyntheticFault, TestDatabase, TestStoresLayer, expectD1Failure, measureEffect } from "./store-fixture.ts";
 import { assert, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type { D1Database, D1Result } from "@tiger/core/d1-types";
 import { HealthStore } from "../../src/stores/health-store.ts";
 
 const NOW = "2026-12-13T15:30:00.000Z";
@@ -98,5 +99,58 @@ layer(TestStoresLayer, { buildPerTest: true })("HealthStore", suite => {
       );
 
       assert.strictEqual(expectD1Failure(exit, "health.readMissingCards").cause, fault);
+    }));
+
+  suite.effect("rejects truncated, failed, or non-array D1 batch results in readHealthCheckSnapshot and readDigestSummary", () =>
+    Effect.gen(function* () {
+      const { d1 } = yield* TestDatabase;
+      const rawBatch = d1.batch;
+      assert.ok(rawBatch);
+
+      const snapshotInput = {
+        cardBefore: "2026-12-13T15:20:00.000Z",
+        draftBefore: "2026-12-13T15:15:00.000Z",
+        draftSince: "2026-12-12T15:30:00.000Z",
+        failedSince: "2026-12-13T15:25:00.000Z",
+        stuckBefore: "2026-12-13T15:00:00.000Z",
+        missedSince: "2026-12-06T15:30:00.000Z",
+      };
+
+      const badBatchDb = (transform: (results: readonly D1Result[]) => readonly D1Result[]): D1Database => ({
+        prepare: query => d1.prepare(query),
+        batch: async statements => transform(await rawBatch.call(d1, statements)),
+      });
+
+      const snapshotCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly D1Result[]])[] = [
+        ["truncated", results => results.slice(0, 2)],
+        ["success:false", results => results.map((entry, index) => (index === 2 ? { success: false, results: [], meta: entry.meta } : entry))],
+        ["missing-results", results => results.map((entry, index) => (index === 1 ? { success: true, meta: entry.meta } : entry))],
+      ];
+
+      for (const [_label, transform] of snapshotCases) {
+        const exit = yield* Effect.exit(
+          Effect.flatMap(HealthStore, store => store.readHealthCheckSnapshot(snapshotInput)).pipe(
+            Effect.provide(HealthStore.layer(badBatchDb(transform))),
+          ),
+        );
+
+        expectD1Failure(exit, "health.readHealthCheckSnapshot");
+      }
+
+      const digestCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly D1Result[]])[] = [
+        ["truncated", results => results.slice(0, 1)],
+        ["success:false", results => results.map((entry, index) => (index === 1 ? { success: false, results: [], meta: entry.meta } : entry))],
+        ["missing-results", results => results.map((entry, index) => (index === 0 ? { success: true, meta: entry.meta } : entry))],
+      ];
+
+      for (const [_label, transform] of digestCases) {
+        const exit = yield* Effect.exit(
+          Effect.flatMap(HealthStore, store => store.readDigestSummary(NOW)).pipe(
+            Effect.provide(HealthStore.layer(badBatchDb(transform))),
+          ),
+        );
+
+        expectD1Failure(exit, "health.readDigestSummary");
+      }
     }));
 });

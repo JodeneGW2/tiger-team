@@ -53,6 +53,7 @@ export const deliverMemberRoles = (
   delivery: RoleDeliveryRow,
   token: string,
   transport: DiscordFetch,
+  onMutated?: (memberId: string) => void,
 ): Effect.Effect<string | null, D1Failed | MemberRoleDeliveryFailed, RoleStore> =>
   Effect.gen(function* () {
     const wantedClass = delivery.desired_class === null || !Object.hasOwn(config.classes, delivery.desired_class) ? undefined : config.classes[delivery.desired_class];
@@ -107,8 +108,15 @@ export const deliverMemberRoles = (
     const changes = [...managed.flatMap(role => held.has(role) && !wanted.has(role) ? [{ role, method: "DELETE" as const }] : []),
       ...[...wanted].flatMap(role => held.has(role) ? [] : [{ role, method: "PUT" as const }])];
 
+    let mutated = false;
+
     for (const change of changes) {
       if (!(yield* current(delivery, token))) return "changed";
+
+      if (!mutated) {
+        mutated = true;
+        onMutated?.(delivery.member_id);
+      }
 
       const changed = yield* request(
         `${base}/roles/${encodeURIComponent(change.role)}`,
@@ -127,6 +135,7 @@ export const runMemberRoleSync = (
   now: string,
   transport: DiscordFetch,
   memberId: string | null = null,
+  onMutated?: (memberId: string) => void,
 ): Effect.Effect<void, D1Failed, RoleStore | BotLogStore> => {
   const config = memberRoleConfig(env);
 
@@ -144,7 +153,7 @@ export const runMemberRoleSync = (
 
       if (!claimed) continue;
 
-      const error = yield* deliverMemberRoles(env, config, delivery, token, transport).pipe(
+      const error = yield* deliverMemberRoles(env, config, delivery, token, transport, onMutated).pipe(
         Effect.catchTag("MemberRoleDeliveryFailed", () => Effect.succeed<string | null>("request_failed")),
       );
 

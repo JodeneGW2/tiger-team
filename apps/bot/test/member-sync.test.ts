@@ -735,3 +735,45 @@ test("display name updates for multiple active members run in a single D1 batch"
     assert.equal(database.prepare("SELECT display_name FROM members WHERE id = ?").get(id)?.["display_name"], `Renamed ${index}`);
   }
 });
+
+test("failed second display name batch still invokes roster refresh when the first batch committed renames", async t => {
+  const { database, env } = setup();
+  t.after(() => database.close());
+
+  const page: Array<{ readonly user: { readonly id: string; readonly username: string }; readonly nick: string; readonly roles: readonly string[] }> = [
+    { user: { id: "300000000000000001", username: "m1" }, nick: "Member 1", roles: [] },
+    { user: { id: "300000000000000002", username: "m2" }, nick: "Member 2", roles: [] },
+    { user: { id: "300000000000000003", username: "m3" }, nick: "Member 3", roles: [] },
+  ];
+
+  const ids: string[] = [];
+
+  for (let index = 0; index < 101; index += 1) {
+    const id = String(300000000000001001n + BigInt(index));
+    ids.push(id);
+    database.prepare("INSERT INTO members (id, display_name, rank, duties, joined_at) VALUES (?, ?, 'raider', '[]', '2026-08-01T00:00:00.000Z')").run(id, `Old Name ${index}`);
+    page.push({ user: { id, username: `user${index}` }, nick: `Renamed ${index}`, roles: [] });
+  }
+
+  const failingId = ids.at(-1) ?? "";
+  database.exec(`CREATE TRIGGER abort_member_101 BEFORE UPDATE OF display_name ON members WHEN NEW.id = '${failingId}'
+    BEGIN SELECT RAISE(ABORT, 'Synthetic rename batch abort'); END`);
+
+  let rosterChanges = 0;
+  const fetchPage: typeof fetch = async () => Response.json(page);
+
+  await assert.rejects(
+    run(env.DB, runMemberSync(
+      env,
+      "2026-09-23T20:10:00.000Z",
+      withDiscordGlobalLimit(fetchPage, createDiscordGlobalLimit()),
+      () => { rosterChanges += 1; },
+    )),
+    /Synthetic rename batch abort/u,
+  );
+
+  assert.equal(rosterChanges, 1, "first committed chunk of 100 renames still triggers roster refresh");
+  assert.equal(database.prepare("SELECT display_name FROM members WHERE id = ?").get(ids[0] ?? "")?.["display_name"], "Renamed 0");
+  assert.equal(database.prepare("SELECT display_name FROM members WHERE id = ?").get(ids[99] ?? "")?.["display_name"], "Renamed 99");
+  assert.equal(database.prepare("SELECT display_name FROM members WHERE id = ?").get(failingId)?.["display_name"], "Old Name 100");
+});

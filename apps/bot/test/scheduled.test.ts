@@ -9,12 +9,13 @@ import { createTelemetry, type TelemetryAttributes } from "@tiger/core/telemetry
 import worker, { consumeJobs, type Env } from "../src/index.ts";
 import { routeDiscordToFake } from "../src/e2e-stage.ts";
 import { RunStore } from "../src/stores/run-store.ts";
+import { rankRoleMap } from "../src/rank-role-sync.ts";
 import { TickScheduleStore } from "../src/stores/tick-schedule-store.ts";
 import { saveRuns } from "../src/tick-schedule.ts";
 import { run } from "./run-effect.ts";
 import { trackAllStores } from "./store-runtime-tracker.ts";
 import { PROD_VARS } from "../prod-vars.ts";
-import { MEMBER_ROLE_SETTINGS } from "./member-role-fixtures.ts";
+import { CLASS_IDS, MEMBER_ROLE_SETTINGS, RAID_IDS } from "./member-role-fixtures.ts";
 import { feed, feedItem, patchbotFixture } from "./patchbot-fixture.ts";
 import { MemoryAuctionBucket } from "./auction-bucket.ts";
 import { FakePi } from "./live-pull-fixture.ts";
@@ -968,4 +969,86 @@ test("an idle extra-minute tick skips botOperationLayer construction while an ac
 
   assert.ok(tracker.totalCalls() > 0, "active live watch constructs the operation layer");
   tracker.assertOpens(1, "active live watch opens and disposes one runtime");
+});
+
+test("scheduled member role sync invalidates mutated members in the bulk snapshot before role reconciliation", async t => {
+  const at = tickFixture(t);
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "info", () => {});
+
+  const { env } = countedEnv(at);
+  const raiderRole = rankRoleMap(env)?.get("raider");
+  const warriorRole = CLASS_IDS["warrior"];
+  const tankRole = RAID_IDS["tank"];
+  const mageRole = CLASS_IDS["mage"];
+  const rangedRole = RAID_IDS["ranged"];
+  assert.ok(raiderRole && warriorRole && tankRole && mageRole && rangedRole);
+
+  const mutatedId = "400000000000000010";
+  const steadyId = "400000000000000011";
+  const joinedAt = new Date(tickTime(0)).toISOString();
+
+  at.database.prepare("INSERT INTO members (id, display_name, rank, founding, duties, joined_at) VALUES (?, 'Tanker', 'raider', 0, '[]', ?), (?, 'Steady', 'raider', 0, '[]', ?)").run(mutatedId, joinedAt, steadyId, joinedAt);
+  at.database.prepare("INSERT INTO characters (member_id, first_name, last_name, class, spec, role, is_main) VALUES (?, 'Tanker', 'Main', 'Warrior', 'protection', 'tank', 1), (?, 'Steady', 'Main', 'Warrior', 'protection', 'tank', 1)").run(mutatedId, steadyId);
+
+  const memberRoles = new Map<string, Set<string>>([
+    [mutatedId, new Set([raiderRole, mageRole, rangedRole])],
+    [steadyId, new Set([raiderRole, warriorRole, tankRole])],
+  ]);
+
+  const roleWrites: Array<{ readonly memberId: string; readonly method: string; readonly roleId: string }> = [];
+  const reconcileGets: string[] = [];
+  const lease = at.database.prepare("SELECT lease_token FROM member_reconciliation");
+
+  const transport: typeof fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const method = init?.method ?? "GET";
+
+    if (method === "GET" && url.pathname.endsWith("/members") && url.search.includes("limit=1000")) {
+      return Promise.resolve(Response.json([
+        { user: { id: mutatedId, username: "Tanker" }, nick: "Tanker", roles: [...(memberRoles.get(mutatedId) ?? [])] },
+        { user: { id: steadyId, username: "Steady" }, nick: "Steady", roles: [...(memberRoles.get(steadyId) ?? [])] },
+      ]));
+    }
+
+    const memberMatch = /\/members\/(\d+)$/u.exec(url.pathname);
+
+    if (method === "GET" && memberMatch !== null) {
+      const id = memberMatch[1] ?? "";
+
+      if (lease.get()?.["lease_token"] !== null && lease.get() !== undefined) reconcileGets.push(id);
+      const held = memberRoles.get(id);
+
+      if (held !== undefined) return Promise.resolve(Response.json({ roles: [...held] }));
+    }
+
+    const roleMatch = /\/members\/(\d+)\/roles\/(\d+)$/u.exec(url.pathname);
+
+    if ((method === "PUT" || method === "DELETE") && roleMatch !== null) {
+      const id = roleMatch[1] ?? "";
+      const roleId = roleMatch[2] ?? "";
+      roleWrites.push({ memberId: id, method, roleId });
+      const held = memberRoles.get(id);
+
+      if (held !== undefined) {
+        if (method === "PUT") held.add(roleId);
+        else held.delete(roleId);
+      }
+
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+
+    return at.transport(input, init);
+  };
+
+  routeDiscordToFake({ PUBLIC_SITE_ORIGIN: env.PUBLIC_SITE_ORIGIN, DISCORD_FAKE: { fetch: transport } });
+
+  await worker.scheduled({ scheduledTime: tickTime(0) }, env);
+
+  const mutatedWrites = roleWrites.filter(entry => entry.memberId === mutatedId);
+  assert.equal(mutatedWrites.length, 4, "exact 4 role changes from member role sync with 0 duplicate writes from role reconciliation");
+  assert.deepEqual(memberRoles.get(mutatedId), new Set([raiderRole, warriorRole, tankRole]));
+  assert.deepEqual(reconcileGets, [mutatedId], "only the mutated member does a fresh GET during role reconciliation; steady member incurs 0 reconciliation GETs");
+  assert.equal(at.database.prepare("SELECT COUNT(*) AS n FROM jobs WHERE id LIKE 'role-reconciled:%'").get()?.["n"], 0, "no false role reconciliation summary queued");
 });

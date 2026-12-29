@@ -48,7 +48,7 @@ export class GuildSyncStore extends Context.Service<GuildSyncStore, {
   readonly archiveDepartedMember: (memberId: string, now: string, logKey: string, line: string) => Effect.Effect<boolean, D1Failed>;
   readonly closeDepartedReminders: (now: string) => Effect.Effect<void, D1Failed>;
   readonly updateDisplayName: (memberId: string, shown: string) => Effect.Effect<boolean, D1Failed>;
-  readonly updateDisplayNames: (updates: readonly DisplayNameUpdate[]) => Effect.Effect<boolean, D1Failed>;
+  readonly updateDisplayNames: (updates: readonly DisplayNameUpdate[], onCommitted?: () => void) => Effect.Effect<boolean, D1Failed>;
   readonly listHeldDepartedSignups: (now: string) => Effect.Effect<readonly HeldDepartedSignupRow[], D1Failed>;
   readonly markDepartedSignupOut: (now: string, memberId: string, eventId: string, eventVersion: number) => Effect.Effect<void, D1Failed>;
   readonly isDeparted: (memberId: string) => Effect.Effect<boolean, D1Failed>;
@@ -154,7 +154,7 @@ export class GuildSyncStore extends Context.Service<GuildSyncStore, {
         return renamed.meta.changes === 1;
       }),
 
-      updateDisplayNames: updates => {
+      updateDisplayNames: (updates, onCommitted) => {
         if (updates.length === 0) return Effect.succeed(false);
 
         return Effect.gen(function* () {
@@ -172,7 +172,10 @@ export class GuildSyncStore extends Context.Service<GuildSyncStore, {
                   .bind(update.shown, update.memberId, update.shown)),
             );
 
-            if (results.some(result => result.meta.changes === 1)) changed = true;
+            if (results.some(result => result.meta.changes > 0)) {
+              changed = true;
+              onCommitted?.();
+            }
           }
 
           return changed;

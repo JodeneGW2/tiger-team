@@ -1235,7 +1235,7 @@ async function runFullScheduledTick(env: Env, now: string, transport: DiscordFet
     };
 
     let rosterRefresh: Promise<void> | undefined;
-    let memberSnapshot: ReadonlyMap<string, { readonly id: string; readonly shownName: string; readonly roles?: readonly string[]; readonly nick?: string | null; readonly user?: { readonly username?: string | null; readonly global_name?: string | null } }> | undefined;
+    let memberSnapshot: Map<string, { readonly id: string; readonly shownName: string; readonly roles?: readonly string[]; readonly nick?: string | null; readonly user?: { readonly username?: string | null; readonly global_name?: string | null } }> | undefined;
 
     try {
       await stores(runFoundingRanks(env, now));
@@ -1269,7 +1269,7 @@ async function runFullScheduledTick(env: Env, now: string, transport: DiscordFet
       ["gear messages", async () => stores((await import("./gear-commands.ts")).runGearCommandMaintenance(env, now))],
       ["daily digest", async () => stores((await import("./officer-digest.ts")).runOfficerDigest(env, now))],
       ["pipeline checks", async () => stores((await import("./health-check.ts")).runHealthCheck(now))],
-      ["member check", async () => stores((await import("./member-sync.ts")).runMemberSync(env, now, transport, () => { rosterRefresh = stores(deferLootBoardRefresh(env, transport)); }, snapshot => { memberSnapshot = snapshot; }))],
+      ["member check", async () => stores((await import("./member-sync.ts")).runMemberSync(env, now, transport, () => { rosterRefresh = stores(deferLootBoardRefresh(env, transport)); }, snapshot => { memberSnapshot = new Map(snapshot); }))],
       ["surveys", async () => stores((await import("./survey.ts")).runSurveys(env, now, transport))],
       ["bounty board", async () => stores((await import("./bounty-board.ts")).runBountyBoard(env, now, transport))],
       ["bounty results", async () => stores((await import("./survey-forum.ts")).syncBountyForum(env, transport, now))],
@@ -1382,7 +1382,7 @@ async function runFullScheduledTick(env: Env, now: string, transport: DiscordFet
     }
 
     await runTailStep("expired jobs", () => settleExpiredJobs(env, now, transport, stores, telemetry));
-    await runTailStep("member role sync", async () => stores((await import("./member-role-sync.ts")).runMemberRoleSync(env, now, transport, null)));
+    await runTailStep("member role sync", async () => stores((await import("./member-role-sync.ts")).runMemberRoleSync(env, now, transport, null, memberId => { memberSnapshot?.delete(memberId); })));
     await runTailStep("role reconciliation", async () => stores((await import("./role-reconciliation.ts")).runRoleReconciliation(env, now, transport, Date.now, memberSnapshot)));
     await runTailStep("welcome board", async () => stores((await import("./welcome-board.ts")).runWelcomeBoard(env, now, transport)));
     await runTailStep("loot standings board", async () => stores((await import("./loot-board.ts")).runLootBoard(env, now, transport, "cron")));

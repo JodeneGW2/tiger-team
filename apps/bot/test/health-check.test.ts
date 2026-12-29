@@ -157,3 +157,46 @@ test("runHealthCheck batches all 5 read queries into 1 D1 batch round-trip and b
 
   assert.deepEqual(safeWithQuote, []);
 });
+
+test("runHealthCheck falls back to per-check queries when D1 batch returns truncated or success:false results", async t => {
+  const { database, d1 } = openMigratedDatabase();
+  t.after(() => database.close());
+
+  const now = "2026-10-01T12:00:00.000Z";
+  database.prepare(`
+    INSERT INTO applications (id, discord_user_id, discord_username, answers, followup, followup_source, posting_version, status, created_at, card_id, summary)
+    VALUES (1, '500000000000000001', 'Applicant', '{}', 'Follow-up?', 'fallback', 'test', 'open', '2026-10-01T11:40:00.000Z', NULL, NULL)
+  `).run();
+  database.prepare(`
+    INSERT INTO jobs (id, job_key, kind, payload, state, attempts, created_at, updated_at)
+    VALUES ('job-stuck', 'application:1:created', 'apply_created', '{}', 'running', 1, '2026-10-01T11:00:00.000Z', '2026-10-01T11:00:00.000Z')
+  `).run();
+
+  const rawBatch = d1.batch;
+  assert.ok(rawBatch);
+
+  for (const mode of ["truncated", "failed-slot"] as const) {
+    const errors: string[] = [];
+    const mockError = t.mock.method(console, "error", (message: string) => { errors.push(message); });
+
+    const brokenBatchDb: D1Database = {
+      prepare: query => d1.prepare(query),
+      async batch(statements) {
+        const real = await rawBatch.call(d1, statements);
+
+        if (mode === "truncated") return real.slice(0, 2);
+
+        return real.map((entry, index) => (index === 3 ? { success: false, results: [], meta: entry.meta } : entry));
+      },
+    };
+
+    await run({ DB: brokenBatchDb }, runHealthCheck(now));
+    mockError.mock.restore();
+
+    assert.deepEqual(errors.toSorted(), [
+      HEALTH_MESSAGES.noCard,
+      HEALTH_MESSAGES.noDraft,
+      HEALTH_MESSAGES.stuckJob,
+    ].toSorted(), `mode=${mode} must fall back to per-check queries instead of silently hiding failures`);
+  }
+});

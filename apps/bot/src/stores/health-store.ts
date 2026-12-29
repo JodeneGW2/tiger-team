@@ -1,4 +1,4 @@
-import type { D1Database } from "@tiger/core/d1-types";
+import type { D1Database, D1Result } from "@tiger/core/d1-types";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,6 +41,24 @@ const decodeStuckJobProblems = Schema.decodeUnknownSync(Schema.Array(stuckJobPro
 const decodeNextRaidRows = Schema.decodeUnknownSync(Schema.Array(nextRaidSchema));
 
 const decodeOldestApplicationRows = Schema.decodeUnknownSync(Schema.Array(oldestApplicationSchema));
+
+function readBatchResults(
+  batch: readonly D1Result[],
+  expected: number,
+  operation: string,
+): readonly (readonly unknown[])[] {
+  if (!Array.isArray(batch) || batch.length !== expected) {
+    throw new Error(`${operation}: expected ${expected} D1 batch results, got ${Array.isArray(batch) ? batch.length : "non-array"}`);
+  }
+
+  return batch.map((entry, index) => {
+    if (entry === undefined || entry === null || entry.success === false || !Array.isArray(entry.results)) {
+      throw new Error(`${operation}: D1 batch slot ${index} failed or returned invalid results`);
+    }
+
+    return entry.results;
+  });
+}
 
 export interface ApplicationProblemRow {
   readonly application_id: number;
@@ -174,20 +192,24 @@ export class HealthStore extends Context.Service<HealthStore, {
         const missedStmt = db.prepare(MISSED_FAILED_JOBS_SQL).bind(input.missedSince, input.failedSince);
 
         if (db.batch !== undefined) {
-          const [cards, drafts, failed, stuck, missed] = await db.batch([
-            cardsStmt,
-            draftsStmt,
-            failedStmt,
-            stuckStmt,
-            missedStmt,
-          ]);
+          const [cards, drafts, failed, stuck, missed] = readBatchResults(
+            await db.batch([
+              cardsStmt,
+              draftsStmt,
+              failedStmt,
+              stuckStmt,
+              missedStmt,
+            ]),
+            5,
+            "health.readHealthCheckSnapshot",
+          );
 
           return {
-            missingCards: decodeApplicationProblems(cards?.results ?? []),
-            missingDrafts: decodeApplicationProblems(drafts?.results ?? []),
-            failedJobs: decodeFailedJobProblems(failed?.results ?? []),
-            stuckJobs: decodeStuckJobProblems(stuck?.results ?? []),
-            missedFailedJobs: decodeFailedJobProblems(missed?.results ?? []),
+            missingCards: decodeApplicationProblems(cards),
+            missingDrafts: decodeApplicationProblems(drafts),
+            failedJobs: decodeFailedJobProblems(failed),
+            stuckJobs: decodeStuckJobProblems(stuck),
+            missedFailedJobs: decodeFailedJobProblems(missed),
           };
         }
 
@@ -213,9 +235,14 @@ export class HealthStore extends Context.Service<HealthStore, {
         const nextRaidStmt = db.prepare(NEXT_RAID_SQL).bind(now);
 
         if (db.batch !== undefined) {
-          const [oldestResult, nextRaidResult] = await db.batch([oldestStmt, nextRaidStmt]);
-          const [oldest] = decodeOldestApplicationRows(oldestResult?.results ?? []);
-          const [nextRaid] = decodeNextRaidRows(nextRaidResult?.results ?? []);
+          const [oldestRows, nextRaidRows] = readBatchResults(
+            await db.batch([oldestStmt, nextRaidStmt]),
+            2,
+            "health.readDigestSummary",
+          );
+
+          const [oldest] = decodeOldestApplicationRows(oldestRows);
+          const [nextRaid] = decodeNextRaidRows(nextRaidRows);
 
           return {
             oldestApplicationAt: oldest?.created_at ?? null,

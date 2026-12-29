@@ -253,7 +253,7 @@ export function runMemberSync(
         }
       }
 
-      if (pendingRenames.length > 0 && (yield* withGuildSync(store => store.updateDisplayNames(pendingRenames)))) {
+      if (pendingRenames.length > 0 && (yield* withGuildSync(store => store.updateDisplayNames(pendingRenames, () => { changed = true; })))) {
         changed = true;
       }
     }).pipe(Effect.ensuring(Effect.sync(() => {
