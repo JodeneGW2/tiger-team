@@ -9,7 +9,8 @@
     "A member who left is off the active roster views, the next raid card, the signup and reserve counts, the absence count of the officer digest, and the next raids of guild facts. Held raids and past records keep their history.",
     "The member check also takes a member who left off the upcoming raid events that they hold a place in, so the event card frees the place. A departure before the first raid record copy still frees the seat on the next check. A confirmed departure can free an occupied event place after the signup deadline even if the roster says out. A place that cannot be freed is tried again at the next check and is never counted meanwhile.",
     "A queued Bounty Board invite or DM to a member who left is closed without a send. The invite record stays.",
-    "A DM that Discord refuses with 403 code 50007 or 50278, when the DM channel opens or when the message posts, is an unavailable DM: the job ends without a failure, uses the private fallback channel when there is one, and posts nothing public otherwise. A channel post that fails with the same code is still a failure."
+    "A DM that Discord refuses with 403 code 50007 or 50278, when the DM channel opens or when the message posts, is an unavailable DM: the job ends without a failure, uses the private fallback channel when there is one, and posts nothing public otherwise. A channel post that fails with the same code is still a failure.",
+    "Display name updates for active members run in bounded D1 batches of 100 statements. If a later batch fails after an earlier batch commits changes, the failure propagates and the roster refresh callback still runs once."
   ],
   "checks": [
     [

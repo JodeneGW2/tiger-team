@@ -11,7 +11,8 @@
     "The role check sets a member's nickname to the main's game name only when the addon proves it: the member's own addon reported the exact name without conflicting surnames for that first name, or the newest accepted roster scan of an officer's active device is fresh and has the full name once. Old scans, unaccepted scans, revoked devices, names that two sources write differently, names that another member or character could hold, and a class that does not match give no change.",
     "The proof, the member record and the lease are checked again before the nickname write. The bot checks scan age again after role updates, using the current time.",
     "A second mismatch waits one hour after success. After a Discord refusal the same name waits one day. A repeat refusal adds no duplicate notice. A rate limit uses the Discord delay. A different verified name can sync immediately.",
-    "A confirmed surname change keeps the main character ID and updates Discord once. A nickname that was set also becomes the display name, only when the record did not change meanwhile. A name without proof changes no nickname. Only a refusal by Discord writes a #bot-log line."
+    "A confirmed surname change keeps the main character ID and updates Discord once. A nickname that was set also becomes the display name, only when the record did not change meanwhile. A name without proof changes no nickname. Only a refusal by Discord writes a #bot-log line.",
+    "Bulk member snapshots reconcile steady-state members without per-member Discord GET requests, fall back to a live read when a member is missing from the snapshot, and confirm a snapshot crew difference against live Discord before writing a crew change into D1 so a stale snapshot cannot reverse a manual crew change."
   ],
   "checks": [
     ["node", "--test", "--test-name-pattern=an applicant accepted before", "apps/bot/test/application-jobs.test.ts"],

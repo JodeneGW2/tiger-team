@@ -1147,6 +1147,53 @@ export default {
   async scheduled(controller: ScheduledController, env: Env, report?: TelemetryService): Promise<void> {
     const now = new Date(controller.scheduledTime).toISOString();
     const startedMs = Date.now();
+    const isExtraMinute = new Date(controller.scheduledTime).getUTCMinutes() % FULL_TICK_MINUTES !== 0;
+
+    if (isExtraMinute) {
+      const guildId = Number(env.WCL_GUILD_ID);
+
+      const liveConfigured = env.PI_AGENT !== undefined
+        && /^\d{17,20}$/u.test(env.DISCORD_LIVE_PULLS_FORUM_ID?.trim() ?? "")
+        && (env.WCL_CLIENT_ID?.trim() ?? "") !== ""
+        && (env.WCL_CLIENT_SECRET?.trim() ?? "") !== ""
+        && Number.isSafeInteger(guildId)
+        && guildId > 0;
+
+      if (!liveConfigured) return;
+
+      let hasWatches: boolean;
+
+      try {
+        hasWatches = await (await import("./stores/pull-store.ts")).hasFreshLivePullWatches(env.DB, now);
+      } catch (cause) {
+        const [{ noopTelemetry }, { failureCode, isTransientFailure }] = await Promise.all([
+          import("@tiger/core/telemetry"),
+          import("./background-failures.ts"),
+        ]);
+
+        const telemetry = report ?? noopTelemetry;
+        const failure = failureCode(cause);
+        console.warn(JSON.stringify({ event: "background_run_failed", job: "live pulls", failure }));
+        telemetry.event("background_run_failed", { kind: "live pulls", code: failure, final: !isTransientFailure(failure) });
+        telemetry.failure("scheduled", "live pulls", failure, cause instanceof Error ? cause : undefined);
+
+        if (!isTransientFailure(failure)) {
+          const [{ BotLogStore }, { logBotEvent }] = await Promise.all([
+            import("./stores/bot-log-store.ts"),
+            import("./bot-log.ts"),
+          ]);
+
+          await Effect.runPromise(
+            logBotEvent(`background-run:live pulls:${now.slice(0, 13)}`, `Background run failed: live pulls (${failure}).`, now)
+              .pipe(Effect.provide(BotLogStore.layer(env.DB))),
+          );
+        }
+
+        return;
+      }
+
+      if (!hasWatches) return;
+    }
 
     const [transport, { botOperationLayer }] = await Promise.all([
       scopeDiscordFetch(fetch),
@@ -1155,7 +1202,7 @@ export default {
 
     const scheduledTelemetry: DefectTelemetry | undefined = report === undefined ? undefined : { area: "scheduled", service: report };
     await enterStores(() => botOperationLayer(env, scheduledTelemetry), undefined, stores => {
-      if (new Date(controller.scheduledTime).getUTCMinutes() % FULL_TICK_MINUTES !== 0) {
+      if (isExtraMinute) {
         return runLivePullTick(env, now, transport, stores, report);
       }
 
@@ -1188,6 +1235,7 @@ async function runFullScheduledTick(env: Env, now: string, transport: DiscordFet
     };
 
     let rosterRefresh: Promise<void> | undefined;
+    let memberSnapshot: Map<string, { readonly id: string; readonly shownName: string; readonly roles?: readonly string[]; readonly nick?: string | null; readonly user?: { readonly username?: string | null; readonly global_name?: string | null } }> | undefined;
 
     try {
       await stores(runFoundingRanks(env, now));
@@ -1221,7 +1269,7 @@ async function runFullScheduledTick(env: Env, now: string, transport: DiscordFet
       ["gear messages", async () => stores((await import("./gear-commands.ts")).runGearCommandMaintenance(env, now))],
       ["daily digest", async () => stores((await import("./officer-digest.ts")).runOfficerDigest(env, now))],
       ["pipeline checks", async () => stores((await import("./health-check.ts")).runHealthCheck(now))],
-      ["member check", async () => stores((await import("./member-sync.ts")).runMemberSync(env, now, transport, () => { rosterRefresh = stores(deferLootBoardRefresh(env, transport)); }))],
+      ["member check", async () => stores((await import("./member-sync.ts")).runMemberSync(env, now, transport, () => { rosterRefresh = stores(deferLootBoardRefresh(env, transport)); }, snapshot => { memberSnapshot = new Map(snapshot); }))],
       ["surveys", async () => stores((await import("./survey.ts")).runSurveys(env, now, transport))],
       ["bounty board", async () => stores((await import("./bounty-board.ts")).runBountyBoard(env, now, transport))],
       ["bounty results", async () => stores((await import("./survey-forum.ts")).syncBountyForum(env, transport, now))],
@@ -1334,8 +1382,8 @@ async function runFullScheduledTick(env: Env, now: string, transport: DiscordFet
     }
 
     await runTailStep("expired jobs", () => settleExpiredJobs(env, now, transport, stores, telemetry));
-    await runTailStep("member role sync", async () => stores((await import("./member-role-sync.ts")).runMemberRoleSync(env, now, transport, null)));
-    await runTailStep("role reconciliation", async () => stores((await import("./role-reconciliation.ts")).runRoleReconciliation(env, now, transport, Date.now)));
+    await runTailStep("member role sync", async () => stores((await import("./member-role-sync.ts")).runMemberRoleSync(env, now, transport, null, memberId => { memberSnapshot?.delete(memberId); })));
+    await runTailStep("role reconciliation", async () => stores((await import("./role-reconciliation.ts")).runRoleReconciliation(env, now, transport, Date.now, memberSnapshot)));
     await runTailStep("welcome board", async () => stores((await import("./welcome-board.ts")).runWelcomeBoard(env, now, transport)));
     await runTailStep("loot standings board", async () => stores((await import("./loot-board.ts")).runLootBoard(env, now, transport, "cron")));
     await runTailStep("auction house sync", async () => stores(Effect.flatMap((await import("./cartridges/auction-house/service.ts")).AuctionHouse, service => service.runMaintenance(env, now, transport, Date.now))));

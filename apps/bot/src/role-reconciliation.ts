@@ -17,6 +17,7 @@ import { SETTABLE_RANKS } from "./stores/rank-policy.ts";
 import { dutyLabel, rankLabel } from "./labels.ts";
 import { applyMemberRoleOverrides, migrateMemberRoleOverrides } from "./member-role-overrides.ts";
 import { memberRoleConfig, MEMBER_ROLE_NAMES, type MemberRoleSettings } from "./member-roles.ts";
+import type { BulkDiscordMember } from "./member-sync.ts";
 import { desiredRankRoles, rankRoleMap, type RankRoleEnv, type RankRoleKey } from "./rank-role-sync.ts";
 import { BotLogStore } from "./stores/bot-log-store.ts";
 import { D1Failed } from "./stores/d1.ts";
@@ -292,6 +293,7 @@ export function runRoleReconciliation(
   now: string,
   transport: DiscordFetch,
   clock: () => number = Date.now,
+  bulkMembers?: ReadonlyMap<string, BulkDiscordMember>,
 ): Effect.Effect<boolean, D1Failed, ReconcileServices> {
   let config: ManagedRoles | null;
 
@@ -364,6 +366,15 @@ export function runRoleReconciliation(
         Effect.map(checked => checked.renewed && checked.current !== null && JSON.stringify(checked.current) === JSON.stringify(seen)),
       );
 
+    const fetchLiveMember = (base: string): Effect.Effect<ReturnType<typeof decodeGuildMember> | null, D1Failed> =>
+      Effect.gen(function* () {
+        const response = yield* request(base);
+
+        if (!response.ok || response.redirected) return null;
+
+        return yield* decoded(decodeGuildMember)(response).pipe(discordFailed("role-reconciliation.decodeGuildMember"));
+      });
+
     let evidence: NicknameEvidence | undefined;
 
     const body = Effect.gen(function* () {
@@ -383,11 +394,27 @@ export function runRoleReconciliation(
 
         const skipped = yield* Effect.gen(function* () {
           const base = `/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/members/${encodeURIComponent(member.id)}`;
-          const response = yield* request(base);
+          const snapshot = bulkMembers?.get(member.id);
+          let live: ReturnType<typeof decodeGuildMember> | null;
 
-          if (!response.ok || response.redirected) return true;
+          if (snapshot?.roles !== undefined) {
+            const snapshotRoles = snapshot.roles;
+            live = { roles: snapshotRoles, nick: snapshot.nick, user: snapshot.user };
 
-          const live = yield* decoded(decodeGuildMember)(response).pipe(discordFailed("role-reconciliation.decodeGuildMember"));
+            if (activeConfig.crews !== null) {
+              const crews = activeConfig.crews;
+              const snapshotCrews = CREWS.filter(slug => snapshotRoles.includes(crews[slug]));
+              const snapshotCrew = snapshotCrews[0] ?? null;
+
+              if (snapshotCrews.length > 1 || snapshotCrew !== member.crew) {
+                live = yield* fetchLiveMember(base);
+              }
+            }
+          } else {
+            live = yield* fetchLiveMember(base);
+          }
+
+          if (live === null) return true;
 
           const held = live.roles;
           const shown = live.nick?.trim() || live.user?.global_name || live.user?.username || null;

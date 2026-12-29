@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { storedStrings } from "./stored-strings.ts";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, requireD1Batch, storeFail, tryD1, type D1Failed } from "./d1.ts";
 import type { Actor } from "./jobs-store.ts";
 import { SETTABLE_RANKS, type SettableRank, OFFICER_SETTABLE_RANKS } from "./rank-policy.ts";
 
@@ -24,12 +24,9 @@ export class MembershipStoreError extends Data.TaggedError("MembershipStoreError
   }
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new MembershipStoreError({ operation, reason }),
-  }));
-}
+const failStore = storeFail(input => new MembershipStoreError(input));
+
+const batchRequired = batchRequiredError(input => new MembershipStoreError(input), "Rank and character changes need a D1 batch");
 
 interface StoredRankTarget {
   readonly display_name: string;
@@ -347,8 +344,7 @@ export class MembershipStore extends Context.Service<MembershipStore, {
           return "missing_character" as const;
         }
 
-        if (db.batch === undefined) return yield* failStore("membership.setRank", "Rank and character changes need a D1 batch");
-        const executeBatch = db.batch.bind(db);
+        const executeBatch = yield* requireD1Batch(db, "membership.setRank", batchRequired);
         const writesCharacter = main === null || input.characterName !== undefined || input.className !== undefined || input.raidRole !== undefined;
 
         const sameMain = !writesCharacter

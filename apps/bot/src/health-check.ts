@@ -68,24 +68,71 @@ interface HealthCheckQuery {
   readonly read: Effect.Effect<readonly HealthCheckRow[], D1Failed, HealthStore>;
 }
 
+const reportCheckRows = (
+  message: string,
+  rows: readonly HealthCheckRow[],
+  now: string,
+): Effect.Effect<void, never, BotLogStore> =>
+  Effect.forEach(rows, row => {
+    console.error(message, JSON.stringify(row));
+    const problem = decodeProblem(row);
+
+    return Option.isSome(problem) ? recordProblem(message, problem.value, now) : Effect.void;
+  }, { discard: true });
+
 export const runHealthCheck = (now: string): Effect.Effect<void, never, HealthCheckStores> =>
   Effect.gen(function* () {
+    const cardBefore = addMinutes(now, -CARD_MINUTES);
+    const draftBefore = addMinutes(now, -DRAFT_MINUTES);
+    const draftSince = addMinutes(now, -24 * 60);
+    const failedSince = addMinutes(now, -CRON_MINUTES);
+    const stuckBefore = addMinutes(now, -STUCK_MINUTES);
+    const missedSince = addMinutes(now, -7 * 24 * 60);
+
+    const batched = yield* Effect.flatMap(HealthStore, store =>
+      store.readHealthCheckSnapshot({
+        cardBefore,
+        draftBefore,
+        draftSince,
+        failedSince,
+        stuckBefore,
+        missedSince,
+      }),
+    ).pipe(Effect.option);
+
+    if (Option.isSome(batched)) {
+      const snapshot = batched.value;
+
+      yield* reportCheckRows(HEALTH_MESSAGES.noCard, snapshot.missingCards, now);
+      yield* reportCheckRows(HEALTH_MESSAGES.noDraft, snapshot.missingDrafts, now);
+      yield* reportCheckRows(HEALTH_MESSAGES.failedJob, snapshot.failedJobs, now);
+      yield* reportCheckRows(HEALTH_MESSAGES.stuckJob, snapshot.stuckJobs, now);
+
+      for (const row of snapshot.missedFailedJobs) {
+        const problem = decodeProblem(row);
+
+        if (Option.isSome(problem)) yield* recordProblem(HEALTH_MESSAGES.failedJob, problem.value, now);
+      }
+
+      return;
+    }
+
     const checks: readonly HealthCheckQuery[] = [
       {
         message: HEALTH_MESSAGES.noCard,
-        read: Effect.flatMap(HealthStore, store => store.readMissingCards(addMinutes(now, -CARD_MINUTES))),
+        read: Effect.flatMap(HealthStore, store => store.readMissingCards(cardBefore)),
       },
       {
         message: HEALTH_MESSAGES.noDraft,
-        read: Effect.flatMap(HealthStore, store => store.readMissingDrafts(addMinutes(now, -DRAFT_MINUTES), addMinutes(now, -24 * 60))),
+        read: Effect.flatMap(HealthStore, store => store.readMissingDrafts(draftBefore, draftSince)),
       },
       {
         message: HEALTH_MESSAGES.failedJob,
-        read: Effect.flatMap(HealthStore, store => store.readFailedJobs(addMinutes(now, -CRON_MINUTES))),
+        read: Effect.flatMap(HealthStore, store => store.readFailedJobs(failedSince)),
       },
       {
         message: HEALTH_MESSAGES.stuckJob,
-        read: Effect.flatMap(HealthStore, store => store.readStuckJobs(addMinutes(now, -STUCK_MINUTES))),
+        read: Effect.flatMap(HealthStore, store => store.readStuckJobs(stuckBefore)),
       },
     ];
 
@@ -100,16 +147,11 @@ export const runHealthCheck = (now: string): Effect.Effect<void, never, HealthCh
         })),
       );
 
-      for (const row of rows) {
-        console.error(check.message, JSON.stringify(row));
-        const problem = decodeProblem(row);
-
-        if (Option.isSome(problem)) yield* recordProblem(check.message, problem.value, now);
-      }
+      yield* reportCheckRows(check.message, rows, now);
     }
 
     const missed = yield* Effect.flatMap(HealthStore, store =>
-      store.readMissedFailedJobs(addMinutes(now, -7 * 24 * 60), addMinutes(now, -CRON_MINUTES)),
+      store.readMissedFailedJobs(missedSince, failedSince),
     ).pipe(
       Effect.catch(() => Effect.sync((): readonly HealthCheckRow[] => {
         console.warn(JSON.stringify({ event: "bot_log_health_recovery", outcome: "failed" }));

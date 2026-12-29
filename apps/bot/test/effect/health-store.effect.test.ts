@@ -1,6 +1,7 @@
-import { SyntheticFault, TestDatabase, TestStoresLayer, expectD1Failure } from "./store-fixture.ts";
+import { SyntheticFault, TestDatabase, TestStoresLayer, expectD1Failure, measureEffect } from "./store-fixture.ts";
 import { assert, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type { D1Database, D1Result } from "@tiger/core/d1-types";
 import { HealthStore } from "../../src/stores/health-store.ts";
 
 const NOW = "2026-12-13T15:30:00.000Z";
@@ -53,6 +54,38 @@ layer(TestStoresLayer, { buildPerTest: true })("HealthStore", suite => {
         failedJobs: 2,
         stuckJobs: 1,
       });
+
+      const { counted } = yield* TestDatabase;
+
+      const snapshotRun = yield* measureEffect(counted, store.readHealthCheckSnapshot({
+        cardBefore: "2026-12-13T15:20:00.000Z",
+        draftBefore: "2026-12-13T15:15:00.000Z",
+        draftSince: "2026-12-12T15:30:00.000Z",
+        failedSince: "2026-12-13T15:25:00.000Z",
+        stuckBefore: "2026-12-13T15:00:00.000Z",
+        missedSince: "2026-12-06T15:30:00.000Z",
+      }));
+
+      assert.deepStrictEqual(snapshotRun.counts, { statements: 5, batches: 1 });
+      assert.deepStrictEqual(snapshotRun.value, {
+        missingCards: cards,
+        missingDrafts: drafts,
+        failedJobs: failed,
+        stuckJobs: stuck,
+        missedFailedJobs: missed,
+      });
+
+      const digestSummaryRun = yield* measureEffect(counted, store.readDigestSummary(NOW));
+      assert.deepStrictEqual(digestSummaryRun.counts, { statements: 2, batches: 1 });
+      assert.deepStrictEqual(digestSummaryRun.value, summary);
+
+      const raidCountsRun = yield* measureEffect(counted, store.readNextRaidCounts(1, "2026-12-13"));
+      assert.deepStrictEqual(raidCountsRun.counts, { statements: 1, batches: 0 });
+      assert.deepStrictEqual(raidCountsRun.value, raidCounts);
+
+      const digestCountsRun = yield* measureEffect(counted, store.readDigestCounts("2026-12-12T15:30:00.000Z", "2026-12-13T15:15:00.000Z"));
+      assert.deepStrictEqual(digestCountsRun.counts, { statements: 1, batches: 0 });
+      assert.deepStrictEqual(digestCountsRun.value, digestCounts);
     }));
 
   suite.effect("maps sync prepare failures to D1Failed", () =>
@@ -66,5 +99,64 @@ layer(TestStoresLayer, { buildPerTest: true })("HealthStore", suite => {
       );
 
       assert.strictEqual(expectD1Failure(exit, "health.readMissingCards").cause, fault);
+    }));
+
+  suite.effect("rejects truncated, failed, or non-array D1 batch results in readHealthCheckSnapshot and readDigestSummary", () =>
+    Effect.gen(function* () {
+      const { d1 } = yield* TestDatabase;
+      const rawBatch = d1.batch;
+      assert.ok(rawBatch);
+
+      const snapshotInput = {
+        cardBefore: "2026-12-13T15:20:00.000Z",
+        draftBefore: "2026-12-13T15:15:00.000Z",
+        draftSince: "2026-12-12T15:30:00.000Z",
+        failedSince: "2026-12-13T15:25:00.000Z",
+        stuckBefore: "2026-12-13T15:00:00.000Z",
+        missedSince: "2026-12-06T15:30:00.000Z",
+      };
+
+      const badBatchDb = (transform: (results: readonly D1Result[]) => readonly unknown[]): D1Database => ({
+        prepare: query => d1.prepare(query),
+        batch: async statements => JSON.parse(JSON.stringify(transform(await rawBatch.call(d1, statements)))),
+      });
+
+      const snapshotCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly unknown[]])[] = [
+        ["truncated", results => results.slice(0, 2)],
+        ["success:false", results => results.map((entry, index) => (index === 2 ? { success: false, results: [], meta: entry.meta } : entry))],
+        ["success:missing", results => results.map((entry, index) => (index === 2 ? { results: [], meta: entry.meta } : entry))],
+        ["success:null", results => results.map((entry, index) => (index === 2 ? { success: null, results: [], meta: entry.meta } : entry))],
+        ["success:string-false", results => results.map((entry, index) => (index === 2 ? { success: "false", results: [], meta: entry.meta } : entry))],
+        ["missing-results", results => results.map((entry, index) => (index === 1 ? { success: true, meta: entry.meta } : entry))],
+      ];
+
+      for (const [_label, transform] of snapshotCases) {
+        const exit = yield* Effect.exit(
+          Effect.flatMap(HealthStore, store => store.readHealthCheckSnapshot(snapshotInput)).pipe(
+            Effect.provide(HealthStore.layer(badBatchDb(transform))),
+          ),
+        );
+
+        expectD1Failure(exit, "health.readHealthCheckSnapshot");
+      }
+
+      const digestCases: readonly (readonly [string, (results: readonly D1Result[]) => readonly unknown[]])[] = [
+        ["truncated", results => results.slice(0, 1)],
+        ["success:false", results => results.map((entry, index) => (index === 1 ? { success: false, results: [], meta: entry.meta } : entry))],
+        ["success:missing", results => results.map((entry, index) => (index === 1 ? { results: [], meta: entry.meta } : entry))],
+        ["success:null", results => results.map((entry, index) => (index === 1 ? { success: null, results: [], meta: entry.meta } : entry))],
+        ["success:string-false", results => results.map((entry, index) => (index === 1 ? { success: "false", results: [], meta: entry.meta } : entry))],
+        ["missing-results", results => results.map((entry, index) => (index === 0 ? { success: true, meta: entry.meta } : entry))],
+      ];
+
+      for (const [_label, transform] of digestCases) {
+        const exit = yield* Effect.exit(
+          Effect.flatMap(HealthStore, store => store.readDigestSummary(NOW)).pipe(
+            Effect.provide(HealthStore.layer(badBatchDb(transform))),
+          ),
+        );
+
+        expectD1Failure(exit, "health.readDigestSummary");
+      }
     }));
 });

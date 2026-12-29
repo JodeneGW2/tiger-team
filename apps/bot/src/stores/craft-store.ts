@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { foldName, type CharacterRef } from "./addon-wire.ts";
 import type { AddonJson } from "./addon-wire.ts";
-import { D1Failed, likeLiteral, tryD1 } from "./d1.ts";
+import { likeLiteral, storeFail, tryD1, type D1Failed } from "./d1.ts";
 import { liveMemberKey, runMemberBatch, runMemberWrites, type MemberUpdateKey } from "./member-key-store.ts";
 import { RosterNameStore } from "./roster-name-store.ts";
 import {
@@ -42,12 +42,7 @@ export class CraftStoreError extends Data.TaggedError("CraftStoreError")<{
   }
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new CraftStoreError({ operation, reason }),
-  }));
-}
+const failStore = storeFail(input => new CraftStoreError(input));
 
 const activeCharacter = "c.archived_at IS NULL AND m.left_at IS NULL";
 

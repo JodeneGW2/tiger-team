@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, D1Failed, requireD1Batch, runD1BatchWith, storeFail, tryD1 } from "./d1.ts";
 import {
   prepareCompleteFoundingRanksJobStatement,
   prepareFoundingRanksPostsJobStatement,
@@ -26,12 +26,10 @@ export const mapRoleError = (error: D1Failed): D1Failed =>
     ? new D1Failed({ operation: error.operation, cause: new Error(error.cause.message) })
     : error;
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({
-    operation,
-    cause: new RoleStoreError({ operation, reason }),
-  }));
-}
+const failStore = storeFail(input => new RoleStoreError(input));
+
+const batchRequired = (reason: string) =>
+  batchRequiredError(input => new RoleStoreError(input), reason);
 
 export const ROLE_OVERRIDES_SQL = `CASE WHEN m.left_at IS NOT NULL THEN '[]' ELSE (SELECT json_group_array(json_object('role_id', role_id, 'mode', mode)) FROM
   (SELECT role_id, mode FROM member_discord_role_overrides WHERE member_id = m.id ORDER BY role_id)) END`;
@@ -108,21 +106,18 @@ export class RoleStore extends Context.Service<RoleStore, {
         return decodePendingRoleOverrideRows(rows.results);
       }),
 
-      applyMigratedRoleOverride: input => {
-        if (db.batch === undefined) {
-          return failStore("role.applyMigratedRoleOverride", "D1 batch support is required for role migration");
-        }
-
-        const batch = db.batch.bind(db);
-
-        return Effect.asVoid(tryD1("role.applyMigratedRoleOverride", () => batch([
+      applyMigratedRoleOverride: input => Effect.asVoid(runD1BatchWith(
+        db,
+        "role.applyMigratedRoleOverride",
+        batchRequired("D1 batch support is required for role migration"),
+        () => [
           db.prepare(`UPDATE characters SET class = ?, spec = ?, role = ?
         WHERE id = ? AND member_id = ? AND is_main = 1 AND archived_at IS NULL AND class = ? AND spec = ? AND role = ?
           AND EXISTS (SELECT 1 FROM members AS m WHERE m.id = ? AND m.left_at IS NULL AND ${OVERRIDE_STATE_SQL} = ?)`)
             .bind(input.nextClass, input.nextSpec, input.nextRole, input.characterId, input.memberId, input.prevClass, input.prevSpec, input.prevRole, input.memberId, input.overrides),
           db.prepare("DELETE FROM member_discord_role_overrides WHERE member_id = ? AND changes() = 1").bind(input.memberId),
-        ])));
-      },
+        ],
+      )),
 
       reconcileMemberRoles: (configKey, configIdsJson, now) => Effect.asVoid(tryD1("role.reconcileMemberRoles", () =>
         db.prepare(`
@@ -200,9 +195,7 @@ export class RoleStore extends Context.Service<RoleStore, {
 
         if (completed !== null) return;
 
-        if (db.batch === undefined) {
-          return yield* failStore("role.runFoundingRanksPass", "Founding rank changes need a D1 batch");
-        }
+        const batch = yield* requireD1Batch(db, "role.runFoundingRanksPass", batchRequired("Founding rank changes need a D1 batch"));
 
         const actors = yield* tryD1("role.runFoundingRanksPass", () =>
           db.prepare("SELECT id FROM members WHERE rank = 'gm' AND left_at IS NULL").all<{ readonly id: string }>());
@@ -212,8 +205,6 @@ export class RoleStore extends Context.Service<RoleStore, {
         if (actors.results.length !== 1 || actor === undefined) {
           return yield* failStore("role.runFoundingRanksPass", "Founding rank changes need one active GM");
         }
-
-        const batch = db.batch.bind(db);
 
         yield* tryD1("role.runFoundingRanksPass", () => batch([
           prepareStartFoundingRanksJobStatement(db, { passKey: FOUNDING_PASS, token, now }),

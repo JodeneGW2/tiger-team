@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { D1Database } from "@tiger/core/d1-types";
-import { D1Failed, tryD1, tryD1Sync } from "./d1.ts";
+import { batchRequiredError, requireD1Batch, storeFail, tryD1, tryD1Sync, type D1Failed } from "./d1.ts";
 
 const orderSchema = Schema.Struct({
   ordinary: Schema.Array(Schema.String.check(Schema.isMinLength(1))),
@@ -122,9 +122,9 @@ function selectLateEnrollees(
   return [...late.values()].toSorted(compareLateEnrollee);
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({ operation, cause: new LegendaryPositionsStoreError({ operation, reason }) }));
-}
+const failStore = storeFail(input => new LegendaryPositionsStoreError(input));
+
+const batchRequired = batchRequiredError(input => new LegendaryPositionsStoreError(input), "D1 batch is required to assign Legendary positions.");
 
 function failInvalid(operation: string, reason: string): Effect.Effect<never, InvalidLegendaryOrder> {
   return Effect.fail(new InvalidLegendaryOrder({ kind: "invalid", operation, reason }));
@@ -413,8 +413,7 @@ export class LegendaryPositionsStore extends Context.Service<LegendaryPositionsS
 
         if (pending.length === 0) return;
 
-        if (db.batch === undefined) return yield* failStore(operation, "D1 batch is required to assign Legendary positions.");
-        const batch = db.batch.bind(db);
+        const batch = yield* requireD1Batch(db, operation, batchRequired);
 
         const statements = yield* tryD1Sync(operation, () => [
           db.prepare("SELECT 1 AS matched FROM qm_seasons WHERE id = ? AND opening_order IS ?")

@@ -23,7 +23,8 @@
     "After a deferred refresh fails outside a raid window, the next scheduled board check repairs the messages.",
     "The loot lists, the season history and the officer incident lists show one line for each entry, with no table and no code block. A member name cannot start markdown. A list that does not fit ends in +N more after whole lines.",
     "A raid card and a confirmed roster give a bold heading for each group, one name for each bullet, and the boss order as a numbered list. A card that does not fit ends in +N more after whole names.",
-    "The database records officer attendance and returns invalid_target when no sign-up matches."
+    "The database records officer attendance and returns invalid_target when no sign-up matches.",
+    "Batched member display name updates still trigger the deferred roster refresh when at least one rename batch commits before a subsequent batch fails."
   ],
   "checks": [
     ["node", "--test", "apps/bot/test/loot-transparency.test.ts", "apps/bot/test/loot-season-order.test.ts", "apps/bot/test/loot-items-commands.test.ts", "apps/bot/test/raid-jobs.test.ts", "apps/bot/test/raid-roster-text.test.ts", "apps/bot/test/raid-commands.test.ts", "apps/bot/test/operations-e2e.test.ts", "apps/bot/test/member-sync.test.ts", "apps/bot/test/core/data.test.ts", "apps/bot/test/core/ledger-standings.test.ts", "apps/bot/test/core/legendary-board.test.ts"]

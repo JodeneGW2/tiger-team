@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { D1Database } from "@tiger/core/d1-types";
 import * as Effect from "effect/Effect";
 import { JobsStore } from "../src/stores/jobs-store.ts";
 import { processAddonSettlementJob } from "../src/addon-api.ts";
-import { openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
+import { countD1, openMigratedDatabase } from "../../../packages/core/test/data-test-adapter.ts";
 import { HEALTH_MESSAGES, runHealthCheck } from "../src/health-check.ts";
+import { HealthStore } from "../src/stores/health-store.ts";
 import { run } from "./run-effect.ts";
 
 test("each pipeline problem is one console.error with a fixed message, and a healthy pipeline logs nothing", async (t) => {
@@ -122,4 +124,91 @@ test("a delayed settlement is healthy until its scheduled wake and alerts if the
   assert.deepEqual(errors, []);
   await run({ DB: d1 }, runHealthCheck("2026-10-01T12:40:06.000Z"));
   assert.deepEqual(errors, [HEALTH_MESSAGES.stuckJob]);
+});
+
+test("runHealthCheck batches all 5 read queries into 1 D1 batch round-trip and binds draft since as a parameter", async t => {
+  const { database, d1 } = openMigratedDatabase();
+  t.after(() => database.close());
+  const preparedSql: string[] = [];
+
+  const rawBatch = d1.batch;
+
+  const instrumented: D1Database = {
+    prepare(query) {
+      preparedSql.push(query);
+
+      return d1.prepare(query);
+    },
+  };
+
+  if (rawBatch !== undefined) instrumented.batch = statements => rawBatch.call(d1, statements);
+
+  const observing = countD1(instrumented);
+
+  const now = "2026-10-01T12:00:00.000Z";
+  const measured = await observing.measure(() => run({ DB: observing }, runHealthCheck(now)));
+
+  assert.deepEqual(measured.counts, { statements: 5, batches: 1 }, "all 5 health check queries execute in 1 D1 batch");
+  assert.equal(preparedSql.some(sql => sql.includes("2026-09-30")), false, "timestamps are bound parameters, never SQL-interpolated");
+
+  const safeWithQuote = await run(d1, Effect.flatMap(HealthStore, store =>
+    store.readMissingDrafts("2026-10-01T11:45:00.000Z", "2026-09-30' OR 1=1 --"),
+  ));
+
+  assert.deepEqual(safeWithQuote, []);
+});
+
+test("runHealthCheck falls back to per-check queries when D1 batch returns truncated or non-true success results", async t => {
+  const { database, d1 } = openMigratedDatabase();
+  t.after(() => database.close());
+
+  const now = "2026-10-01T12:00:00.000Z";
+  database.prepare(`
+    INSERT INTO applications (id, discord_user_id, discord_username, answers, followup, followup_source, posting_version, status, created_at, card_id, summary)
+    VALUES (1, '500000000000000001', 'Applicant', '{}', 'Follow-up?', 'fallback', 'test', 'open', '2026-10-01T11:40:00.000Z', NULL, NULL)
+  `).run();
+  database.prepare(`
+    INSERT INTO jobs (id, job_key, kind, payload, state, attempts, created_at, updated_at)
+    VALUES ('job-stuck', 'application:1:created', 'apply_created', '{}', 'running', 1, '2026-10-01T11:00:00.000Z', '2026-10-01T11:00:00.000Z')
+  `).run();
+
+  const rawBatch = d1.batch;
+  assert.ok(rawBatch);
+
+  for (const mode of ["truncated", "failed-slot", "missing-success", "null-success", "string-false-success"] as const) {
+    const errors: string[] = [];
+    const mockError = t.mock.method(console, "error", (message: string) => { errors.push(message); });
+
+    const brokenBatchDb: D1Database = {
+      prepare: query => d1.prepare(query),
+      async batch(statements) {
+        const real = await rawBatch.call(d1, statements);
+
+        if (mode === "truncated") return real.slice(0, 2);
+
+        const corrupted = real.map((entry, index) => {
+          if (index !== 3) return entry;
+
+          if (mode === "failed-slot") return { success: false, results: [], meta: entry.meta };
+
+          if (mode === "missing-success") return { results: [], meta: entry.meta };
+
+          if (mode === "null-success") return { success: null, results: [], meta: entry.meta };
+
+          return { success: "false", results: [], meta: entry.meta };
+        });
+
+        return JSON.parse(JSON.stringify(corrupted));
+      },
+    };
+
+    await run({ DB: brokenBatchDb }, runHealthCheck(now));
+    mockError.mock.restore();
+
+    assert.deepEqual(errors.toSorted(), [
+      HEALTH_MESSAGES.noCard,
+      HEALTH_MESSAGES.noDraft,
+      HEALTH_MESSAGES.stuckJob,
+    ].toSorted(), `mode=${mode} must fall back to per-check queries instead of silently hiding failures`);
+  }
 });

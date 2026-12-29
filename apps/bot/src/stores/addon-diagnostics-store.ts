@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { D1Failed, tryD1 } from "./d1.ts";
+import { batchRequiredError, runD1BatchWith, tryD1, type D1Failed } from "./d1.ts";
 
 const MAX_ROWS = 5_000;
 
@@ -91,34 +91,23 @@ export interface AddonDiagnosticsService {
   readonly finishReportsBatch: (reports: readonly PendingDiagnosticReportRow[], state: "sent" | "obsolete") => Effect.Effect<void, D1Failed>;
 }
 
-function batchRequiredFailure(operation: string, reason: string): D1Failed {
-  return new D1Failed({
-    operation,
-    cause: new AddonDiagnosticsBatchRequired({ operation, reason }),
-  });
-}
+const batchRequired = (reason: string) =>
+  batchRequiredError(input => new AddonDiagnosticsBatchRequired(input), reason);
 
 export class AddonDiagnosticsStore extends Context.Service<AddonDiagnosticsStore, AddonDiagnosticsService>()("tiger/bot/AddonDiagnosticsStore") {
   static layer(db: D1Database): Layer.Layer<AddonDiagnosticsStore> {
     return Layer.succeed(AddonDiagnosticsStore, AddonDiagnosticsStore.of({
-      record: (entries, now) => {
-        const batch = db.batch;
-
-        if (batch === undefined) {
-          return Effect.fail(batchRequiredFailure("addon-diagnostics.record", "D1 batch is required for the addon diagnostics"));
-        }
-
-        return Effect.asVoid(tryD1("addon-diagnostics.record", async () => {
-          const statements = entries.map(entry => entry.kind === "plain"
-            ? db.prepare(INSERT_PLAIN).bind(entry.version, entry.code, entry.context, now, MAX_ROWS)
-            : db.prepare(INSERT_SAMPLE).bind(
-              entry.version, entry.category, entry.operation, entry.sampleKey, entry.milestone, entry.context,
-              entry.detailJson, entry.uploaderKind, entry.uploaderVersion, now, MAX_SAMPLE_ROWS, MAX_REPRODUCTION_SAMPLES, entry.milestoneKey,
-            ));
-
-          await batch.call(db, statements);
-        }));
-      },
+      record: (entries, now) => Effect.asVoid(runD1BatchWith(
+        db,
+        "addon-diagnostics.record",
+        batchRequired("D1 batch is required for the addon diagnostics"),
+        () => entries.map(entry => entry.kind === "plain"
+          ? db.prepare(INSERT_PLAIN).bind(entry.version, entry.code, entry.context, now, MAX_ROWS)
+          : db.prepare(INSERT_SAMPLE).bind(
+            entry.version, entry.category, entry.operation, entry.sampleKey, entry.milestone, entry.context,
+            entry.detailJson, entry.uploaderKind, entry.uploaderVersion, now, MAX_SAMPLE_ROWS, MAX_REPRODUCTION_SAMPLES, entry.milestoneKey,
+          )),
+      )),
 
       listPendingSamples: limit => tryD1("addon-diagnostics.listPendingSamples", async () =>
         (await db.prepare(`SELECT id, version, category, operation, sample_key, reason, context, detail, uploader_kind, uploader_version, created_at
@@ -145,17 +134,12 @@ export class AddonDiagnosticsStore extends Context.Service<AddonDiagnosticsStore
       finishReport: (report, state) => Effect.asVoid(tryD1("addon-diagnostics.finishReport", () =>
         db.prepare(FINISH_REPORT).bind(state, report.version, report.code, report.context).run())),
 
-      finishReportsBatch: (reports, state) => {
-        const batch = db.batch;
-
-        if (batch === undefined) {
-          return Effect.fail(batchRequiredFailure("addon-diagnostics.finishReportsBatch", "D1 batch is required for addon diagnostics"));
-        }
-
-        return Effect.asVoid(tryD1("addon-diagnostics.finishReportsBatch", () =>
-          batch.call(db, reports.map(report =>
-            db.prepare(FINISH_REPORT).bind(state, report.version, report.code, report.context)))));
-      },
+      finishReportsBatch: (reports, state) => Effect.asVoid(runD1BatchWith(
+        db,
+        "addon-diagnostics.finishReportsBatch",
+        batchRequired("D1 batch is required for addon diagnostics"),
+        () => reports.map(report => db.prepare(FINISH_REPORT).bind(state, report.version, report.code, report.context)),
+      )),
     }));
   }
 }

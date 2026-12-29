@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { nonNegativeInt, strictFields } from "@tiger/core/schema";
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from "@tiger/core/d1-types";
-import { D1Failed, tryD1Sync as syncD1, tryD1 } from "./d1.ts";
+import { batchRequiredError, runD1Batch, storeFail, tryD1Sync as syncD1, tryD1, type D1Failed } from "./d1.ts";
 
 const decodeNumberArray = Schema.decodeUnknownSync(Schema.Array(Schema.Finite));
 
@@ -199,7 +199,7 @@ const PRIZED_AS_OF_SQL = `SELECT revision, ids, names FROM (
 const ITEM_COLUMNS = "id, item_id, name, quality, status, season_id, first_raid_id, first_boss, first_seen_at";
 
 function fold(name: string): string {
-  return name.trim().toLowerCase();
+  return name.trim().replace(/[A-Z]/gu, char => char.toLowerCase());
 }
 
 function sortedNames(names: readonly string[]): readonly string[] {
@@ -210,9 +210,11 @@ export function prizedListOf(ids: readonly number[], names: readonly string[]): 
   return { ids: [...new Set(ids)].toSorted((left, right) => left - right), names: sortedNames(names) };
 }
 
-function failStore(operation: string, reason: string): Effect.Effect<never, D1Failed> {
-  return Effect.fail(new D1Failed({ operation, cause: new QmItemsStoreError({ operation, reason }) }));
-}
+const failStore = storeFail(input => new QmItemsStoreError(input));
+
+const batchRequired = batchRequiredError(input => new QmItemsStoreError(input), "D1 batch is required for the loot items");
+
+const JSON_EACH_CHUNK_SIZE = 500;
 
 function revisionGuard(expectedRevision: number, call?: ItemReviewCall): ReviewGuard {
   if (call === undefined) return { sql: REVISION_MATCH_SQL, values: [expectedRevision] };
@@ -274,12 +276,7 @@ function bumpRevision(db: D1Database, now: string, guard?: ReviewGuard): D1Prepa
 }
 
 function runBatch(db: D1Database, operation: string, statements: readonly D1PreparedStatement[]): Effect.Effect<readonly D1Result[], D1Failed> {
-  if (statements.length === 0) return Effect.succeed([]);
-
-  if (db.batch === undefined) return failStore(operation, "D1 batch is required for the loot items");
-  const batch = db.batch.bind(db);
-
-  return tryD1(operation, () => batch(statements));
+  return statements.length === 0 ? Effect.succeed([]) : runD1Batch(db, operation, batchRequired, statements);
 }
 
 export function readPrizedList(db: D1Database, operation: string): Effect.Effect<PrizedList, D1Failed> {
@@ -376,7 +373,7 @@ function planItemReviews(
       }
 
       if (rows.length === 0) {
-        const folded = ref.name?.trim().toLowerCase();
+        const folded = ref.name === undefined ? undefined : fold(ref.name);
         const pending = folded === undefined ? undefined : unseen.get(folded);
 
         if (ref.itemId === undefined && ref.name !== undefined && folded !== undefined && !missingNames.has(folded)) {
@@ -541,13 +538,20 @@ function planSeasonMappings(
 }
 
 function raidsWaitingFor(db: D1Database, operation: string, itemIds: readonly number[]): Effect.Effect<readonly number[], D1Failed> {
+  const uniqueIds = [...new Set(itemIds)];
+
+  if (uniqueIds.length === 0) return Effect.succeed([]);
+
   return Effect.gen(function* () {
     const raids = new Set<number>();
 
-    for (const itemId of itemIds) {
+    for (let offset = 0; offset < uniqueIds.length; offset += JSON_EACH_CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(offset, offset + JSON_EACH_CHUNK_SIZE);
+
       const rows = yield* tryD1(operation, () =>
         db.prepare(`SELECT DISTINCT e.raid_id AS raid_id FROM addon_events e JOIN addon_raid_settlements s ON s.raid_id = e.raid_id
-      WHERE s.state = 'collecting' AND e.kind = 'award' AND e.valid = 1 AND json_extract(e.payload, '$.item_id') = ?`).bind(itemId).all<{ readonly raid_id: number }>());
+      WHERE s.state = 'collecting' AND e.kind = 'award' AND e.valid = 1 AND json_extract(e.payload, '$.item_id') IN (SELECT value FROM json_each(?))`)
+          .bind(JSON.stringify(chunk)).all<{ readonly raid_id: number }>());
 
       for (const row of rows.results) raids.add(row.raid_id);
     }
@@ -591,65 +595,107 @@ export class QmItemsStore extends Context.Service<QmItemsStore, {
       readReviewReceipt: (memberId, callKey) => readReviewReceiptRow(db, "qm-items.readReviewReceipt", memberId, callKey),
       readSeasonReceipt: (memberId, callKey) => readSeasonReceiptRow(db, "qm-items.readSeasonReceipt", memberId, callKey),
       findAmbiguousItem: refs => findAmbiguousRef(db, "qm-items.findAmbiguousItem", refs),
-      recordSeenItems: (raidId, seen, now) => Effect.gen(function* () {
-        const operation = "qm-items.recordSeenItems";
-        const first = new Map<number, SeenItem>();
+      recordSeenItems: (raidId, seen, now) => {
+        if (seen.length === 0) return Effect.succeed(0);
 
-        for (const item of seen.toSorted((left, right) => left.at - right.at)) {
-          if (!first.has(item.itemId)) first.set(item.itemId, item);
-        }
+        return Effect.gen(function* () {
+          const operation = "qm-items.recordSeenItems";
+          const first = new Map<number, SeenItem>();
 
-        const statements: D1PreparedStatement[] = [];
-        let added = 0;
-        let changedList = false;
-        const attached = new Set<string>();
-
-        for (const item of first.values()) {
-          const existing = yield* tryD1(operation, () =>
-            db.prepare("SELECT 1 AS ok FROM qm_items WHERE item_id = ?").bind(item.itemId).first());
-
-          if (existing !== null) {
-            statements.push(yield* syncD1(operation, () =>
-              db.prepare("UPDATE qm_items SET quality = ? WHERE item_id = ? AND quality IS NULL").bind(item.quality, item.itemId)));
-            continue;
+          for (const item of seen.toSorted((left, right) => left.at - right.at)) {
+            if (!first.has(item.itemId)) first.set(item.itemId, item);
           }
 
-          const named = yield* tryD1(operation, () =>
-            db.prepare("SELECT status FROM qm_items WHERE item_id IS NULL AND name = ?").bind(item.itemName.trim()).first<{ readonly status: ItemStatus }>());
+          const itemIds = [...first.keys()];
+          const existingIds = new Set<number>();
 
-          if (named !== null && !attached.has(fold(item.itemName))) {
-            attached.add(fold(item.itemName));
-            statements.push(yield* syncD1(operation, () =>
-              db.prepare("UPDATE qm_items SET item_id = ?, quality = ?, season_id = COALESCE(season_id, CASE WHEN (SELECT COUNT(*) FROM qm_seasons) = 1 THEN (SELECT id FROM qm_seasons) END) WHERE item_id IS NULL AND name = ?")
-                .bind(item.itemId, item.quality, item.itemName.trim())));
-            changedList ||= named.status === "prized";
-            continue;
+          for (let offset = 0; offset < itemIds.length; offset += JSON_EACH_CHUNK_SIZE) {
+            const chunk = itemIds.slice(offset, offset + JSON_EACH_CHUNK_SIZE);
+
+            const rows = yield* tryD1(operation, () =>
+              db.prepare("SELECT item_id FROM qm_items WHERE item_id IN (SELECT value FROM json_each(?))")
+                .bind(JSON.stringify(chunk)).all<{ readonly item_id: number }>());
+
+            for (const row of rows.results) existingIds.add(row.item_id);
           }
 
-          added += 1;
-          statements.push(yield* syncD1(operation, () =>
-            db.prepare(`INSERT INTO qm_items (item_id, name, quality, status, season_id, first_raid_id, first_boss, first_seen_at)
+          const candidateNamesByFold = new Map<string, string>();
+
+          for (const item of first.values()) {
+            if (existingIds.has(item.itemId)) continue;
+            const trimmed = item.itemName.trim();
+            const folded = fold(trimmed);
+
+            if (!candidateNamesByFold.has(folded)) candidateNamesByFold.set(folded, trimmed);
+          }
+
+          const candidateNames = [...candidateNamesByFold.values()];
+
+          const namedByFold = new Map<string, ItemStatus>();
+
+          for (let offset = 0; offset < candidateNames.length; offset += JSON_EACH_CHUNK_SIZE) {
+            const chunk = candidateNames.slice(offset, offset + JSON_EACH_CHUNK_SIZE);
+
+            const rows = yield* tryD1(operation, () =>
+              db.prepare("SELECT name, status FROM qm_items WHERE item_id IS NULL AND name IN (SELECT value FROM json_each(?))")
+                .bind(JSON.stringify(chunk)).all<{ readonly name: string; readonly status: ItemStatus }>());
+
+            for (const row of rows.results) {
+              const folded = fold(row.name);
+
+              if (!namedByFold.has(folded)) namedByFold.set(folded, row.status);
+            }
+          }
+
+          const statements: D1PreparedStatement[] = [];
+          let added = 0;
+          let changedList = false;
+          const attached = new Set<string>();
+
+          for (const item of first.values()) {
+            if (existingIds.has(item.itemId)) {
+              statements.push(yield* syncD1(operation, () =>
+                db.prepare("UPDATE qm_items SET quality = ? WHERE item_id = ? AND quality IS NULL").bind(item.quality, item.itemId)));
+              continue;
+            }
+
+            const foldedName = fold(item.itemName);
+            const namedStatus = namedByFold.get(foldedName);
+
+            if (namedStatus !== undefined && !attached.has(foldedName)) {
+              attached.add(foldedName);
+              statements.push(yield* syncD1(operation, () =>
+                db.prepare("UPDATE qm_items SET item_id = ?, quality = ?, season_id = COALESCE(season_id, CASE WHEN (SELECT COUNT(*) FROM qm_seasons) = 1 THEN (SELECT id FROM qm_seasons) END) WHERE item_id IS NULL AND name = ?")
+                  .bind(item.itemId, item.quality, item.itemName.trim())));
+              changedList ||= namedStatus === "prized";
+              continue;
+            }
+
+            added += 1;
+            statements.push(yield* syncD1(operation, () =>
+              db.prepare(`INSERT INTO qm_items (item_id, name, quality, status, season_id, first_raid_id, first_boss, first_seen_at)
       SELECT ?, ?, ?, 'unreviewed', CASE WHEN (SELECT COUNT(*) FROM qm_seasons) = 1 THEN (SELECT id FROM qm_seasons) END, ?, ?, ?
       WHERE NOT EXISTS (SELECT 1 FROM qm_items WHERE item_id = ?)`).bind(
-              item.itemId,
-              item.itemName.trim(),
-              item.quality,
-              raidId,
-              item.boss,
-              DateTime.formatIso(DateTime.makeUnsafe(item.at * 1000)),
-              item.itemId,
-            )));
-        }
+                item.itemId,
+                item.itemName.trim(),
+                item.quality,
+                raidId,
+                item.boss,
+                DateTime.formatIso(DateTime.makeUnsafe(item.at * 1000)),
+                item.itemId,
+              )));
+          }
 
-        if (changedList) {
-          statements.unshift(yield* syncD1(operation, () => logStatement(db, now)));
-          statements.push(yield* syncD1(operation, () => bumpRevision(db, now)));
-        }
+          if (changedList) {
+            statements.unshift(yield* syncD1(operation, () => logStatement(db, now)));
+            statements.push(yield* syncD1(operation, () => bumpRevision(db, now)));
+          }
 
-        yield* runBatch(db, operation, statements);
+          yield* runBatch(db, operation, statements);
 
-        return added;
-      }),
+          return added;
+        });
+      },
       listItems: (filter, raidId) => tryD1("qm-items.listItems", async () => {
         const rows = await db.prepare(`SELECT ${ITEM_COLUMNS} FROM qm_items WHERE (? = 'all' OR status = ?) AND (? IS NULL OR first_raid_id = ?) ORDER BY first_seen_at, id`)
           .bind(filter, filter, raidId ?? null, raidId ?? null).all<LootItem>();
