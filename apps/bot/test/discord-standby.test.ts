@@ -45,7 +45,10 @@ async function online(f: StandbyFixture) {
 async function lease(f: StandbyFixture): Promise<number> {
   const claim = await f.standby.handle({ type: "claim" });
   const { generation } = decodeClaimed(claim.body);
-  assert.equal((await f.standby.handle({ type: "lease", generation })).status, 200);
+  const renewed = await f.standby.handle({ type: "lease", generation });
+  assert.equal(renewed.status, 200);
+  assert.deepEqual(renewed.body, { expires_in_ms: 90_000 });
+  assert.equal(LEASE_MS, 90_000);
 
   return generation;
 }

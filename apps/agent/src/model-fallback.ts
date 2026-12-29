@@ -1,3 +1,4 @@
+import * as Sse from "effect/encoding/Sse";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -148,19 +149,13 @@ const FIXED_FAILURE = "The fallback model route failed.";
 
 const FIXED_ERROR_EVENT = `data: ${JSON.stringify({ error: { message: FIXED_FAILURE } })}\n\n`;
 
-const EVENT_END = /\r\n\r\n|\n\n/u;
-
 const decodeErrorData = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.Json }));
 
-function isErrorEvent(event: string): boolean {
-  const lines = event.split(/\r?\n/u);
-
-  if (lines.some(line => /^event:\s*error\s*$/u.test(line))) return true;
-
-  const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /u, "")).join("\n");
+function isErrorEvent(event: Sse.Event): boolean {
+  if (event.event.trim() === "error") return true;
 
   try {
-    const parsed = decodeErrorData(JSON.parse(data));
+    const parsed = decodeErrorData(JSON.parse(event.data));
 
     return Option.isSome(parsed) && parsed.value.error !== null;
   } catch {
@@ -168,10 +163,18 @@ function isErrorEvent(event: string): boolean {
   }
 }
 
-function classifyStreamEvent(event: string): "stream_oversize" | "stream_error" | undefined {
-  if (event.length > MAX_EVENT_CHARS) return "stream_oversize";
+function encodeStreamEvent(event: Sse.AnyEvent) {
+  if (!Sse.Retry.is(event)) {
+    if (event.data.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
 
-  return isErrorEvent(event) ? "stream_error" : undefined;
+    if (isErrorEvent(event)) return { ok: false as const, failureCode: "stream_error" as const };
+  }
+
+  const text = Sse.encoder.write(event);
+
+  if (text.length > MAX_EVENT_CHARS) return { ok: false as const, failureCode: "stream_oversize" as const };
+
+  return { ok: true as const, text };
 }
 
 export async function awaitInitialResponse(
@@ -205,9 +208,24 @@ function guardStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const startedMs = performance.now();
-  let pending = "";
+  let out = "";
+  let failureCode: string | undefined;
   let finished = false;
   let onAbort: () => void = () => {};
+
+  const parser = Sse.makeParser(event => {
+    if (failureCode !== undefined) return;
+    const encoded = encodeStreamEvent(event);
+
+    if (!encoded.ok) {
+      failureCode = encoded.failureCode;
+      parser.reset();
+
+      return;
+    }
+
+    out += encoded.text;
+  }, { maxEventSize: MAX_EVENT_CHARS, dispatchEmptyNamedEvents: true });
 
   const finish = (controller: ReadableStreamDefaultController<Uint8Array>, how: "end" | "fixed" | "caller", code?: string) => {
     if (finished) return;
@@ -244,32 +262,13 @@ function guardStream(
 
           if (finished) return;
 
-          let out = "";
-          let failureCode: string | undefined;
+          out = "";
+          failureCode = undefined;
 
-          const pushEvent = (event: string) => {
-            failureCode = classifyStreamEvent(event);
+          const chunk = done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
+          const parseError = parser.feed(chunk);
 
-            if (failureCode === undefined) out += `${event}\n\n`;
-          };
-
-          if (done) {
-            pending += decoder.decode();
-
-            if (pending.trim() !== "") pushEvent(pending);
-
-            pending = "";
-          } else {
-            pending += decoder.decode(value, { stream: true });
-
-            for (let end = EVENT_END.exec(pending); end && failureCode === undefined; end = EVENT_END.exec(pending)) {
-              const event = pending.slice(0, end.index);
-              pending = pending.slice(end.index + end[0].length);
-              pushEvent(event);
-            }
-
-            if (failureCode === undefined && pending.length > MAX_EVENT_CHARS) failureCode = "stream_oversize";
-          }
+          if (failureCode === undefined && parseError !== undefined) failureCode = "stream_oversize";
 
           if (out !== "") controller.enqueue(encoder.encode(out));
 

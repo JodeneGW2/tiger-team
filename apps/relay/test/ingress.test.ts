@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as Schema from "effect/Schema";
 import { relayClaimSchema, relayEventSchema, relayLeaseSchema, relayReleaseSchema } from "@tiger/core/relay-ingress";
-import { ACK_FRESH_MS, IngressLease } from "../src/ingress.ts";
+import { ACK_FRESH_MS, IngressLease, LEASE_RENEW_MS } from "../src/ingress.ts";
 
 const relayRequestSchema = Schema.Union([relayEventSchema, relayClaimSchema, relayLeaseSchema, relayReleaseSchema]);
 
@@ -96,6 +96,7 @@ test("an ingress that is off, old or failing sends the file to the mention hook,
 });
 
 test("the lease is renewed only with a recent Discord answer and an accepted last event", async () => {
+  assert.equal(LEASE_RENEW_MS, 30_000);
   const f = fixture();
   assert.equal(await f.lease.renew(), "renewed");
   assert.deepEqual(f.sent.map(item => item.type), ["claim", "lease"]);

@@ -10,7 +10,7 @@ import { isParts } from "./message-content.ts";
 import { type TextInput } from "./application.ts";
 import { classifyFailure, toError } from "./error.ts";
 import { messageText, type TextModelOutput, type TextToolLoopOptions } from "./text-model.ts";
-import { botRunRequest, botRunState, botRunTextBytes, boundedToolResult } from "./pi-bot.ts";
+import { BOT_RUN_POLL_MAX_WAIT_MS, botRunRequest, botRunState, botRunTextBytes, boundedToolResult } from "./pi-bot.ts";
 import type { BotRunLimit, BotRunState, PiBotService } from "./pi-bot.ts";
 
 const decodeBotRunRequest = Schema.decodeUnknownSync(botRunRequest, strictFields);
@@ -102,7 +102,7 @@ export const runPiTools = <E = never, R = never>(service: PiBotService, requestI
 
     const deadline = Date.now() + (loop.timeoutMs ?? 30_000);
     const limited = (limit: BotRunLimit | undefined): { readonly limit?: BotRunLimit } => loop.budget === undefined || limit === undefined ? {} : { limit };
-    const pollState = rpc(() => service.pollBot({ requestId })).pipe(Effect.flatMap(polled => parse(() => decodeBotRunState(polled))));
+    const pollState = (waitMs = 0) => rpc(() => service.pollBot(waitMs > 0 ? { requestId, waitMs } : { requestId })).pipe(Effect.flatMap(polled => parse(() => decodeBotRunState(polled))));
     let active = true;
     let accepted = false;
     let pendingStart: Promise<{ readonly status: string }> | null = null;
@@ -179,9 +179,17 @@ export const runPiTools = <E = never, R = never>(service: PiBotService, requestI
 
       if (started.status !== "accepted") return yield* Effect.fail(new PiRefusedError(started.status));
 
+      let lastPartial = "";
+      let nextDelayMs = 0;
+
       const poll: Effect.Effect<Option.Option<TextModelOutput>, Error | E, R> = Effect.gen(function* () {
-        if (!active || Date.now() >= deadline) return Option.some({ response: null, ...limited("time") });
-        const state = yield* pollState;
+        nextDelayMs = 0;
+        const remaining = deadline - Date.now();
+
+        if (!active || remaining <= 0) return Option.some({ response: null, ...limited("time") });
+        const waitMs = Math.min(BOT_RUN_POLL_MAX_WAIT_MS, Math.floor(remaining));
+        const startedAt = Date.now();
+        const state = yield* pollState(waitMs);
 
         if (!active) return Option.some({ response: null, ...limited("time") });
 
@@ -198,17 +206,28 @@ export const runPiTools = <E = never, R = never>(service: PiBotService, requestI
           catch { return Option.some({ response: null, ...details }); }
         }
 
-        if (state.partial) loop.onPartial?.(state.partial);
+        let progressed = false;
 
-        if (agent?.toolApi !== undefined) return Option.none();
+        if (state.partial && state.partial !== lastPartial) {
+          lastPartial = state.partial;
+          loop.onPartial?.(state.partial);
+          progressed = true;
+        }
 
-        if (agent === undefined) yield* Effect.forEach(state.calls, serve, { discard: true });
-        else yield* Effect.forEach(state.calls, serve, { concurrency: "unbounded", discard: true });
+        if (agent?.toolApi === undefined && state.calls.length > 0) {
+          progressed = true;
+
+          if (agent === undefined) yield* Effect.forEach(state.calls, serve, { discard: true });
+          else yield* Effect.forEach(state.calls, serve, { concurrency: "unbounded", discard: true });
+        }
+
+        if (!progressed && Date.now() - startedAt < 50) nextDelayMs = Math.min(100, Math.max(0, deadline - Date.now()));
 
         return Option.none();
       });
 
-      const polled = yield* Effect.repeat(poll, { schedule: Schedule.spaced(Duration.millis(100)), until: Option.isSome });
+      const pollSchedule = Schedule.forever.pipe(Schedule.addDelay(() => Effect.sync(() => Duration.millis(nextDelayMs))));
+      const polled = yield* Effect.repeat(poll, { schedule: pollSchedule, until: Option.isSome });
 
       return Option.getOrElse(polled, (): TextModelOutput => ({ response: null, ...limited("time") }));
     });
@@ -228,7 +247,7 @@ export const runPiTools = <E = never, R = never>(service: PiBotService, requestI
 
       const receipt = Effect.gen(function* () {
         yield* requestAbort();
-        const state = yield* pollState;
+        const state = yield* pollState(0);
 
         return state.status === "running" || state.usage === undefined ? output : { ...output, usage: { ...state.usage, outcome: "budget" as const } };
       }).pipe(Effect.catch(() => Effect.succeed(output)));

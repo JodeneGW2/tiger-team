@@ -1065,3 +1065,44 @@ test("a stalled named model times out into the default route while preserving ca
     warn.mock.restore();
   }
 });
+
+test("fallback SSE parser handles CRLF frames, split boundaries, multi-line data, empty named error events, and chunk-split oversize events", async () => {
+  const warn = quiet();
+
+  try {
+    const down = { fetch: async () => new Response("down", { status: 503 }) };
+
+    const crlfStream = liveStream();
+    const crlfAnswer = await routeChat({ gateway: down, fallback: fallbackOf(fakeAi(async () => crlfStream.response).ai) }, post());
+    const crlfPayload = '{"choices":[{"delta":{"content":"crlf"}}]}';
+    crlfStream.push(`data: ${crlfPayload}\r`);
+    crlfStream.push("\n\r");
+    crlfStream.push("\ndata: [DONE]\r\n\r\n");
+    crlfStream.close();
+    assert.equal(await readAll(crlfAnswer), `data: ${crlfPayload}\n\ndata: [DONE]\n\n`);
+
+    const multiLineStream = liveStream();
+    const multiLineAnswer = await routeChat({ gateway: down, fallback: fallbackOf(fakeAi(async () => multiLineStream.response).ai) }, post());
+    multiLineStream.push('data: {"choices":[{"delta":\ndata: {"content":"multi"}}]}\n\n');
+    multiLineStream.push('data: {"error":\ndata: {"message":"SECRET-MULTILINE"}}\n\n');
+    const multiLineOut = await readAll(multiLineAnswer);
+    assert.equal(multiLineOut, 'data: {"choices":[{"delta":\ndata: {"content":"multi"}}]}\n\n' + FIXED_EVENT);
+    assert.equal(multiLineStream.state.cancelled, true);
+
+    const emptyErrorStream = liveStream();
+    const emptyErrorAnswer = await routeChat({ gateway: down, fallback: fallbackOf(fakeAi(async () => emptyErrorStream.response).ai) }, post());
+    emptyErrorStream.push("event: error\n\n");
+    assert.equal(await readAll(emptyErrorAnswer), FIXED_EVENT);
+    assert.equal(emptyErrorStream.state.cancelled, true);
+
+    const splitOversizeStream = liveStream();
+    const splitOversizeAnswer = await routeChat({ gateway: down, fallback: fallbackOf(fakeAi(async () => splitOversizeStream.response).ai) }, post());
+    splitOversizeStream.push(chunkEvent({ role: "assistant", content: "before" }));
+    splitOversizeStream.push(`data: ${"a".repeat(600_000)}`);
+    splitOversizeStream.push("b".repeat(600_000));
+    assert.equal(await readAll(splitOversizeAnswer), chunkEvent({ role: "assistant", content: "before" }) + FIXED_EVENT);
+    assert.equal(splitOversizeStream.state.cancelled, true);
+  } finally {
+    warn.mock.restore();
+  }
+});

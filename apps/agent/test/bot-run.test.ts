@@ -838,3 +838,118 @@ test("an answer at the 64,000 char limit succeeds while a 64,001 char answer ret
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("BotRun long-poll wakes immediately on tool call and completion, clamps waitMs, keeps waitMs optional, and recovers persisted calls after cold restart", { timeout: 60_000 }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "tiger-pi-long-poll-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let round = 0;
+  let stallForever = false;
+  let round1ResolvedAt = 0;
+  let round2ResolvedAt = 0;
+  const releases: (() => void)[] = [];
+
+  const options = convertV4MiniflareOptions({
+    resourcePersistencePath: directory,
+    workers: [{
+      ...agentWorker(),
+      bindings: { MODEL_ID: "claude-sonnet-5-6" },
+      serviceBindings: { MODEL_GATEWAY: async (request: Request) => {
+        if (stallForever) {
+          return new Promise<Response>((_, reject) => {
+            const drop = () => reject(new Error("aborted"));
+            releases.push(drop);
+            request.signal.addEventListener("abort", drop, { once: true });
+          });
+        }
+
+        const body = decodeRoleGateway(await request.json());
+        const hasToolResult = body.messages.some(message => message.role === "tool");
+        round += 1;
+        await new Promise(resolve => setTimeout(resolve, 150));
+
+        if (!hasToolResult) {
+          round1ResolvedAt = performance.now();
+
+          return sseReply({ role: "assistant", tool_calls: [{ index: 0, id: "lp-call-1", type: "function", function: { name: "raid_schedule", arguments: "{}" } }] }, "tool_calls");
+        }
+
+        round2ResolvedAt = performance.now();
+
+        return sseReply({ role: "assistant", content: "Long poll finished." }, "stop");
+      } },
+      outboundService: async () => { throw new Error("Public model access is closed."); },
+    }, botCaller],
+  });
+
+  let runtime = new Miniflare(options);
+  let caller = await runtime.getWorker("caller");
+  const call = async (path: string, value: Schema.Json) => decodeJson(await (await caller.fetch(`https://test/${path}`, { method: "POST", body: JSON.stringify(value) })).json());
+  const tool = { name: "raid_schedule", description: "Read raids.", parameters: { type: "object", properties: {}, additionalProperties: false } };
+
+  try {
+    const requestId = "long-poll-run";
+
+    assert.equal(decodeReceipt(await call("start", {
+      requestId,
+      actorId: "member-1",
+      system: "Use the raid tool.",
+      prompt: "When is raid?",
+      budget: { modelRounds: 4, toolCalls: 4, elapsedMs: 60_000 },
+      tools: [tool],
+    })).status, "accepted");
+
+    const immediateStart = performance.now();
+    const immediate = decodeBotRunState(await call("poll", { requestId }));
+    assert.ok(performance.now() - immediateStart < 100, "omitting waitMs returns immediately");
+    assert.deepEqual(immediate, { status: "running", calls: [] });
+
+    const waitedTool = decodeBotRunState(await call("poll", { requestId, waitMs: 5_000 }));
+    const toolWakeDelay = performance.now() - round1ResolvedAt;
+    assert.equal(waitedTool.status, "running");
+
+    if (waitedTool.status !== "running") throw new Error("Expected pending tool call.");
+    assert.equal(waitedTool.calls.length, 1);
+    assert.ok(toolWakeDelay < 150, `tool call wake took ${toolWakeDelay}ms`);
+    const pendingCall = waitedTool.calls[0];
+    assert.ok(pendingCall);
+
+    await runtime.dispose();
+    runtime = new Miniflare(options);
+    caller = await runtime.getWorker("caller");
+
+    const recoveredStart = performance.now();
+    const recovered = decodeBotRunState(await call("poll", { requestId, waitMs: 5_000 }));
+    assert.ok(performance.now() - recoveredStart < 250, "cold restart returns persisted pending call immediately");
+    assert.deepEqual(recovered, waitedTool);
+
+    assert.equal(decodeReceipt(await call("complete", { requestId, callId: pendingCall.callId, text: "Tuesday 8pm", isError: false })).status, "accepted");
+
+    const waitedDone = decodeBotRunState(await call("poll", { requestId, waitMs: 5_000 }));
+    const doneWakeDelay = performance.now() - round2ResolvedAt;
+    assert.deepEqual(waitedDone, { status: "done", text: "Long poll finished." });
+    assert.ok(doneWakeDelay < 150, `terminal wake took ${doneWakeDelay}ms`);
+    assert.equal(round, 2);
+
+    stallForever = true;
+    const deadlineId = "long-poll-deadline";
+    assert.equal(decodeReceipt(await call("start", {
+      requestId: deadlineId,
+      actorId: "member-1",
+      system: "Use the raid tool.",
+      prompt: "When is raid?",
+      budget: { modelRounds: 4, toolCalls: 4, elapsedMs: 1_000 },
+      tools: [tool],
+    })).status, "accepted");
+
+    await new Promise(resolve => setTimeout(resolve, 750));
+    const clampStart = performance.now();
+    const expired = decodeBotRunState(await call("poll", { requestId: deadlineId, waitMs: 60_000 }));
+    const clampElapsed = performance.now() - clampStart;
+    assert.deepEqual(expired, { status: "unanswered", limit: "time" });
+    assert.ok(clampElapsed < 1_000, `clamped poll took ${clampElapsed}ms instead of waiting 5000ms`);
+  } finally {
+    for (const drop of releases) drop();
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

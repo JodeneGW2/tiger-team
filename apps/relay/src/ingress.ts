@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { positiveInt } from "@tiger/core/schema";
 import { RELAY_STATUS, relayMessageSchema, type relayClaimSchema, type relayEventSchema, type relayLeaseSchema, type relayReleaseSchema } from "@tiger/core/relay-ingress";
 
-export const LEASE_RENEW_MS = 10_000;
+export const LEASE_RENEW_MS = 30_000;
 
 export const ACK_FRESH_MS = 60_000;
 

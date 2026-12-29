@@ -8,7 +8,7 @@ import { readRequestHook } from "@tiger/core/request-hooks";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { IngressLease } from "../src/ingress.ts";
-import { drainSpool, signedPost, waitForRelay } from "../src/main.ts";
+import { createSpoolWake, drainSpool, IDLE_DELAY_MS, runSpoolLoop, signedPost, spoolMention, waitForRelay } from "../src/main.ts";
 
 const HOOK_URL = "https://relay-test.invalid/hooks/discord-mention";
 
@@ -458,4 +458,119 @@ test("HTTP 429 honors Retry-After delta seconds, falls back on invalid or missin
     assert.equal(sleeps[0], item.expectedExactMs, item.label);
     assert.deepEqual((await readdir(state)).sort(), [FILE_A, FILE_B], `${item.label}: keeps both files`);
   }
+});
+
+test("spoolMention wakes an idle runSpoolLoop immediately without waiting for the 30s idle interval and shutdown cancels cleanly", async t => {
+  mockHooks(t);
+  assert.equal(IDLE_DELAY_MS, 30_000);
+  const state = makeState(t);
+  const stop = new AbortController();
+  const wake = createSpoolWake();
+  const posted: string[] = [];
+  let delivered: () => void = () => undefined;
+  const firstDelivery = new Promise<void>(resolve => { delivered = resolve; });
+
+  const loop = runSpoolLoop({
+    state,
+    signal: stop.signal,
+    wake,
+    warn: () => undefined,
+    sleep: waitForRelay,
+    postHook: async (body, signal) => {
+      posted.push(body);
+      const response = await signedPost(SECRET, HOOK_URL, body, signal);
+      delivered();
+
+      return response;
+    },
+  });
+
+  try {
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    const mention = {
+      id: "500000000000000001",
+      guild_id: "200000000000000001",
+      channel_id: "300000000000000001",
+      author: { id: "400000000000000001", username: "SyntheticMember" },
+      content: "wake immediately",
+      mentions: [{ id: "100000000000000001" }],
+    };
+
+    const spooledAt = performance.now();
+    await spoolMention(state, mention, wake);
+    await firstDelivery;
+    const wakeLatencyMs = performance.now() - spooledAt;
+
+    assert.equal(posted.length, 1);
+    assert.deepEqual(JSON.parse(posted[0] ?? ""), mention);
+    assert.ok(wakeLatencyMs < 200, `expected immediate wakeup (< 200ms), got ${wakeLatencyMs}ms`);
+
+    const stopAt = performance.now();
+    stop.abort();
+    await loop;
+    assert.ok(performance.now() - stopAt < 200, "abort cancels idle wait cleanly");
+    assert.deepEqual(await readdir(state), []);
+  } finally {
+    stop.abort();
+    await loop;
+  }
+});
+
+test("runSpoolLoop preserves wake notifications arriving during drain and respects retry backoff without adding idle sleep", async t => {
+  const state = makeState(t);
+  const stop = new AbortController();
+  const wake = createSpoolWake();
+  const delivered: string[] = [];
+  const backoffs: number[] = [];
+  let failOnce = true;
+
+  const mentionA = {
+    id: "500000000000000001",
+    guild_id: "200000000000000001",
+    channel_id: "300000000000000001",
+    author: { id: "400000000000000001", username: "SyntheticMember" },
+    content: "first",
+    mentions: [{ id: "100000000000000001" }],
+  };
+
+  const mentionB = {
+    ...mentionA,
+    id: "500000000000000002",
+    content: "second while draining",
+  };
+
+  await spoolMention(state, mentionA, wake);
+
+  const startedAt = performance.now();
+
+  const loop = runSpoolLoop({
+    state,
+    signal: stop.signal,
+    wake,
+    warn: () => undefined,
+    sleep: async ms => { backoffs.push(ms); },
+    postHook: async body => {
+      if (failOnce) {
+        failOnce = false;
+
+        return new Response("retry", { status: 503 });
+      }
+
+      const parsed = JSON.parse(body);
+      delivered.push(parsed.id);
+
+      if (parsed.id === mentionA.id) await spoolMention(state, mentionB, wake);
+      else stop.abort();
+
+      return Response.json({ accepted: true });
+    },
+  });
+
+  await loop;
+  const elapsedMs = performance.now() - startedAt;
+
+  assert.deepEqual(backoffs, [2_000]);
+  assert.deepEqual(delivered, [mentionA.id, mentionB.id]);
+  assert.ok(elapsedMs < 500, `retry and mid-drain wake should not wait for 30s idle delay (got ${elapsedMs}ms)`);
 });
