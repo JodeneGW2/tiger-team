@@ -14,6 +14,7 @@ interface RecordedFetch {
   readonly url: string;
   readonly method: string | undefined;
   readonly redirect: string | undefined;
+  readonly hasSignal: boolean;
   readonly authorization: string | undefined;
   readonly contentType: string | undefined;
   readonly body: string;
@@ -48,6 +49,7 @@ globalThis.fetch = async (input, init) => {
       url: String(input),
       method: init?.method,
       redirect: init?.redirect,
+      hasSignal: init?.signal instanceof AbortSignal,
       authorization: headers.get("authorization") ?? undefined,
       contentType: headers.get("content-type") ?? undefined,
       body: typeof init?.body === "string" ? init.body : "",
@@ -118,7 +120,11 @@ test("the funnel script posts SQL directly to Cloudflare Analytics Engine and fo
   assert.equal(recorded.url, `https://api.cloudflare.com/client/v4/accounts/${SYNTHETIC_ACCOUNT_ID}/analytics_engine/sql`);
   assert.equal(recorded.method, "POST");
   assert.equal(recorded.redirect, "error");
+  assert.equal(recorded.hasSignal, true);
   assert.equal(recorded.authorization, `Bearer ${SYNTHETIC_TOKEN}`);
+  assert.equal(recorded.contentType, "text/plain; charset=utf-8");
+  assert.match(recorded.body, /COUNT\(DISTINCT blob3\) AS drafts/u);
+  assert.match(recorded.body, /FROM tiger_team_apply_funnel/u);
   assert.match(recorded.body, /INTERVAL '7' DAY/u);
   assert.match(recorded.body, /FORMAT JSON/u);
 });
@@ -150,6 +156,8 @@ test("the funnel script rejects malformed responses before printing any row", ()
     JSON.stringify({ data: [{ step: "start", question: "", number: 0, drafts: -1 }] }),
     JSON.stringify({ data: [{ step: "start", question: "", number: 0, drafts: "01" }] }),
     JSON.stringify({ data: [{ step: "start", question: "", number: 0, drafts: "1.5" }] }),
+    JSON.stringify({ data: [{ step: "answer", question: "role\n\u001b[31mforged", number: 1, drafts: 1 }] }),
+    `{"data":[{"step":"start","question":"${"a".repeat(1_100_000)}","number":0,"drafts":1}]}`,
     JSON.stringify({
       data: [
         { step: "start", question: "", number: 0, drafts: 2 },
@@ -201,8 +209,23 @@ test("the funnel script refuses missing credentials, invalid account IDs, and in
       stderr: /CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required/u,
     },
     {
-      label: "invalid account ID",
+      label: "invalid account ID with path traversal",
       options: { env: { CLOUDFLARE_ACCOUNT_ID: "../other" } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "short account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: "a" } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "uppercase account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: "0123456789ABCDEF0123456789ABCDEF" } },
+      stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
+    },
+    {
+      label: "oversized account ID",
+      options: { env: { CLOUDFLARE_ACCOUNT_ID: `${SYNTHETIC_ACCOUNT_ID}0` } },
       stderr: /Invalid CLOUDFLARE_ACCOUNT_ID/u,
     },
     {

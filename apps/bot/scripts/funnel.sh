@@ -16,7 +16,7 @@ if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" || -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
   exit 1
 fi
 
-if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[A-Za-z0-9_-]+$ ]]; then
+if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]]; then
   echo "Invalid CLOUDFLARE_ACCOUNT_ID." >&2
   exit 1
 fi
@@ -57,9 +57,42 @@ node --input-type=module -e '
     fail("Analytics Engine query failed (HTTP " + response.status + ").");
   }
 
+  const MAX_RESPONSE_BYTES = 1_048_576;
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && (!/^[0-9]+$/u.test(contentLength.trim()) || Number(contentLength.trim()) > MAX_RESPONSE_BYTES)) {
+    fail("Invalid Analytics Engine funnel response.");
+  }
+
+  let bodyText = "";
+  try {
+    if (response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let totalBytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => {});
+          fail("Invalid Analytics Engine funnel response.");
+        }
+        bodyText += decoder.decode(value, { stream: true });
+      }
+      bodyText += decoder.decode();
+    } else {
+      bodyText = await response.text();
+      if (Buffer.byteLength(bodyText, "utf8") > MAX_RESPONSE_BYTES) {
+        fail("Invalid Analytics Engine funnel response.");
+      }
+    }
+  } catch {
+    fail("Invalid Analytics Engine funnel response.");
+  }
+
   let parsed;
   try {
-    parsed = JSON.parse(await response.text());
+    parsed = JSON.parse(bodyText);
   } catch {
     fail("Invalid Analytics Engine funnel response.");
   }
@@ -75,7 +108,7 @@ node --input-type=module -e '
   for (const row of parsed.data) {
     if (row === null || typeof row !== "object" || Array.isArray(row)) fail("Invalid Analytics Engine funnel response.");
     if (typeof row.step !== "string" || !order.includes(row.step)) fail("Invalid Analytics Engine funnel response.");
-    if (typeof row.question !== "string") fail("Invalid Analytics Engine funnel response.");
+    if (typeof row.question !== "string" || !/^[A-Za-z0-9_-]*$/u.test(row.question)) fail("Invalid Analytics Engine funnel response.");
     if (typeof row.number !== "number" || !Number.isSafeInteger(row.number) || row.number < 0) fail("Invalid Analytics Engine funnel response.");
     if (needsQuestion.has(row.step) && (row.question === "" || row.number <= 0)) fail("Invalid Analytics Engine funnel response.");
     const validDrafts = (typeof row.drafts === "number" && Number.isSafeInteger(row.drafts) && row.drafts >= 0)
