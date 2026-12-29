@@ -198,15 +198,11 @@
       "apps/bot/test/batch-z-runtime-scope.test.ts",
       "apps/bot/test/officer-capabilities.test.ts",
       "apps/bot/test/effect/officer-capabilities.effect.test.ts",
-      "apps/bot/test/officer-draft-capabilities.test.ts"
+      "apps/bot/test/officer-draft-capabilities.test.ts",
+      "apps/bot/test/channel-posts.test.ts",
+      "apps/bot/test/effect/channel-posts.effect.test.ts"
     ],
-    [
-      "node",
-      "node_modules/typescript-compiler/bin/tsc",
-      "--noEmit",
-      "--project",
-      "verify/tsconfig.chat-parity.json"
-    ],
+    ["npm", "run", "typecheck"],
     [
       "node",
       "--test",

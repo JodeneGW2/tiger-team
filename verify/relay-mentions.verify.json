@@ -21,19 +21,14 @@
       "lint",
       "--",
       "packages/core/src/discord-gateway.ts",
+      "apps/relay/src/ingress.ts",
       "apps/relay/src/main.ts",
       "apps/relay/test/gateway.test.ts",
       "apps/relay/test/spool.test.ts",
       "apps/relay/test/ingress.test.ts",
       "apps/bot/test/bot-requests.test.ts"
     ],
-    [
-      "node",
-      "node_modules/typescript-compiler/bin/tsc",
-      "--noEmit",
-      "--project",
-      "verify/tsconfig.relay-mentions.json"
-    ],
+    ["npm", "run", "typecheck"],
     [
       "node",
       "--test",
