@@ -438,7 +438,8 @@ test("all public feeds set cache headers and omit private keys and values", asyn
     );
 
     assert.equal(response.status, 200, path);
-    assert.equal(response.headers.get("Cache-Control"), "public, max-age=300", path);
+    assert.equal(response.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=600", path);
+    assert.match(response.headers.get("ETag") ?? "", /^W\/"[a-f0-9]{64}"$/u, path);
     const body = await response.text();
     assert.equal(body.includes(visibleValue), true, path);
 
@@ -524,7 +525,7 @@ test("unknown paths return 404 and wrong methods return 405 with Allow", async (
   tracked.database.close();
 });
 
-test("www redirects to the apex before site assets or application routes run", async () => {
+test("www redirects to the apex before Worker-first routes run", async () => {
   const tracked = trackedDatabase();
   const { context } = contextForTests();
 
@@ -877,7 +878,7 @@ test("public roster cache bypass needs a bound E2E key and a matching header", a
         async put(request: Request, response: Response) {
           puts += 1;
           assert.equal(request.url, "https://bot.example/public/roster.json?release=local");
-          assert.equal(response.headers.get("Cache-Control"), "public, max-age=300");
+          assert.equal(response.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=600");
         },
       };
 
@@ -971,6 +972,204 @@ test("a cached public feed answer carries this Worker's release ID even if the s
     assert.equal(response.headers.get("X-Release-Id"), "release-9");
     assert.deepEqual(await response.json(), { cached: true });
   } finally { tracked.database.close(); }
+});
+
+test("public feed cache hits return 200 or 304 without initializing bot stores or querying D1", async () => {
+  const tracked = trackedDatabase();
+  seedPublicData(tracked.database);
+  const { context, tasks } = contextForTests();
+  const stored = new Map<string, Response>();
+
+  const cache = {
+    async match(request: Request) { return stored.get(request.url)?.clone(); },
+    async put(request: Request, response: Response) { stored.set(request.url, response.clone()); },
+  };
+
+  try {
+    const baseEnv = { ...envFor(tracked.db, "00".repeat(32)), RELEASE_ID: "release-etag" };
+    const first = await handleRequest(new Request("https://bot.example/public/roster.json"), baseEnv, context, cache);
+    await Promise.all(tasks);
+
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=600");
+    const etag = first.headers.get("ETag");
+    assert.ok(etag !== null && /^W\/"[a-f0-9]{64}"$/u.test(etag));
+    const firstBody = await first.text();
+
+    let dbReads = 0;
+
+    const noStoreEnv: Env = {
+      ...baseEnv,
+      get DB(): Env["DB"] {
+        dbReads += 1;
+        throw new Error("DB binding must not be accessed on a public feed cache hit");
+      },
+    };
+
+    const hit200 = await handleRequest(new Request("https://bot.example/public/roster.json"), noStoreEnv, context, cache);
+
+    assert.equal(hit200.status, 200);
+    assert.equal(hit200.headers.get("ETag"), etag);
+    assert.equal(await hit200.text(), firstBody);
+    assert.equal(dbReads, 0);
+
+    const hit304 = await handleRequest(
+      new Request("https://bot.example/public/roster.json", { headers: { "If-None-Match": etag } }),
+      noStoreEnv,
+      context,
+      cache,
+    );
+
+    assert.equal(hit304.status, 304);
+    assert.equal(hit304.headers.get("ETag"), etag);
+    assert.equal(hit304.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=600");
+    assert.equal(hit304.headers.get("X-Release-Id"), "release-etag");
+    assert.equal(await hit304.text(), "");
+    assert.equal(dbReads, 0);
+
+    const agedCache = {
+      async match(request: Request) {
+        const entry = stored.get(request.url)?.clone();
+
+        if (entry === undefined) return undefined;
+        const headers = new Headers(entry.headers);
+
+        headers.set("Age", "120");
+
+        return new Response(entry.body, { status: entry.status, headers });
+      },
+      async put() {},
+    };
+
+    const aged304 = await handleRequest(
+      new Request("https://bot.example/public/roster.json", { headers: { "If-None-Match": etag } }),
+      noStoreEnv,
+      context,
+      agedCache,
+    );
+
+    assert.equal(aged304.status, 304);
+    assert.equal(aged304.headers.get("Age"), "120");
+    assert.equal(aged304.headers.get("ETag"), etag);
+    assert.equal(aged304.headers.get("Cache-Control"), "public, max-age=300, stale-while-revalidate=600");
+    assert.equal(aged304.headers.get("X-Release-Id"), "release-etag");
+    assert.equal(await aged304.text(), "");
+    assert.equal(dbReads, 0);
+
+    const strongTag = etag.slice(2);
+
+    const hit304List = await handleRequest(
+      new Request("https://bot.example/public/roster.json", { headers: { "If-None-Match": `W/"old", ${strongTag}` } }),
+      noStoreEnv,
+      context,
+      cache,
+    );
+
+    assert.equal(hit304List.status, 304);
+    assert.equal(await hit304List.text(), "");
+    assert.equal(dbReads, 0);
+
+    const mismatched = await handleRequest(
+      new Request("https://bot.example/public/roster.json", { headers: { "If-None-Match": 'W/"mismatch"' } }),
+      noStoreEnv,
+      context,
+      cache,
+    );
+
+    assert.equal(mismatched.status, 200);
+    assert.equal(mismatched.headers.get("ETag"), etag);
+    assert.equal(await mismatched.text(), firstBody);
+    assert.equal(dbReads, 0);
+
+    const miss304 = await handleRequest(
+      new Request("https://bot.example/public/roster.json", { headers: { "If-None-Match": etag } }),
+      baseEnv,
+      context,
+      { async match() { return undefined; }, async put() {} },
+    );
+
+    assert.equal(miss304.status, 304);
+    assert.equal(miss304.headers.get("ETag"), etag);
+    assert.equal(await miss304.text(), "");
+  } finally { tracked.database.close(); }
+});
+
+test("private event report and API endpoints stay private no-store and never touch the public cache", async () => {
+  const { database, d1 } = openMigratedDatabase();
+  const { context } = contextForTests();
+  const session = "c".repeat(32);
+  const reportId = "900000000000000045";
+  const now = "2026-11-02T18:00:00.000Z";
+  const { applicationDigest } = await import("../src/application-security.ts");
+
+  const report = {
+    source: "ah_price",
+    kind: "DataTable",
+    title: "Prices",
+    subtitle: "",
+    stats: [],
+    columns: [{ label: "Item", format: "text" }, { label: "Lowest", format: "copper" }],
+    rows: [{ cells: ["Lotus", 123] }],
+  };
+
+  let cacheMatches = 0;
+  let cachePuts = 0;
+
+  const cache = {
+    async match() {
+      cacheMatches += 1;
+
+      return undefined;
+    },
+    async put() {
+      cachePuts += 1;
+    },
+  };
+
+  const discordFetch: typeof fetch = async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+
+    if (url.includes(`/members/${MEMBER_ID}`)) {
+      return Response.json({ user: { id: MEMBER_ID, username: "Test member" }, roles: [] });
+    }
+
+    return Response.json({ owner_id: "400000000000000002" });
+  };
+
+  try {
+    database.prepare("INSERT INTO members (id, display_name, rank, duties, joined_at) VALUES (?, 'Member', 'raider', '[]', ?)").run(MEMBER_ID, now);
+    database.prepare("INSERT INTO event_sessions (token_hash, member_id, expires_at) VALUES (?, ?, ?)").run(await applicationDigest(session), MEMBER_ID, "2026-12-01T00:00:00.000Z");
+    database.prepare("INSERT INTO bot_requests (message_id, requester_id, requester_tag, channel_id, request_text, created_at, request_day, reason, reply_id, answer_card) VALUES (?, ?, 'member', '300000000000000001', 'prices', ?, ?, 'answer', ?, ?)").run(reportId, MEMBER_ID, now, now.slice(0, 10), APPLICATION_ID, JSON.stringify(report));
+
+    const env: Env = {
+      ...envFor(d1, "00".repeat(32)),
+      ASSETS: { async fetch() { return new Response("<!doctype html><title>Private Report</title>", { headers: { "Content-Type": "text/html; charset=utf-8", ETag: '"asset-etag"' } }); } },
+    };
+
+    const headers = { Cookie: `tt_event_session=${session}` };
+
+    const reportPage = await handleRequest(new Request(`https://tiger.example/events/report?id=${reportId}`, { headers }), env, context, cache, discordFetch, () => new Date(now));
+
+    assert.equal(reportPage.status, 200);
+    assert.equal(reportPage.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(reportPage.headers.get("ETag"), null);
+
+    const reportApi = await handleRequest(new Request(`https://tiger.example/events/api/reports/${reportId}`, { headers }), env, context, cache, discordFetch, () => new Date(now));
+
+    assert.equal(reportApi.status, 200);
+    assert.equal(reportApi.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(reportApi.headers.get("ETag"), null);
+    assert.deepEqual(await reportApi.json(), report);
+
+    const sessionApi = await handleRequest(new Request("https://tiger.example/events/api/session", { headers }), env, context, cache, discordFetch, () => new Date(now));
+
+    assert.equal(sessionApi.status, 200);
+    assert.equal(sessionApi.headers.get("Cache-Control"), "private, no-store");
+    assert.equal(sessionApi.headers.get("ETag"), null);
+
+    assert.equal(cacheMatches, 0);
+    assert.equal(cachePuts, 0);
+  } finally { database.close(); }
 });
 
 test("report controls defer before a member lookup and only edit private messages", async () => {

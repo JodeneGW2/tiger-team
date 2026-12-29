@@ -1,4 +1,3 @@
-import { Temporal } from "@js-temporal/polyfill";
 import { dungeonSignupAction, dungeonSignupLabel, eventRoster } from "@tiger/core/contracts";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
@@ -16,6 +15,7 @@ import {
   eventDate,
   eventHeld,
   eventSettingsText,
+  formatCalendarDate,
   memberEvents,
   scheduleEvents,
   eventDayWord,
@@ -282,7 +282,7 @@ function scheduleView(h: Tags, data: Schedule, working: boolean) {
     h.section.attrs({ "data-day-runs": "", "aria-live": "polite", "aria-label": "Runs on the selected day" }).children(
       h.h3(
         selected
-          ? Temporal.PlainDate.from(selected).toLocaleString(undefined, { weekday: "long", month: "long", day: "numeric" })
+          ? formatCalendarDate(selected, { weekday: "long", month: "long", day: "numeric" })
           : "No matching runs this month.",
       ),
       selectedRuns.map((run) => runRow(h, working, run, status.get(run.id) ?? null, now, "day-runs")),

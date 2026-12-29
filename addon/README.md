@@ -244,7 +244,7 @@ The following items are not verified on a live WoW Forever client yet:
 
 ## Rebuild the crest texture
 
-To rebuild the crest texture from `apps/site/public/images/hero-crest.png`, use ImageMagick. The second and third steps remove the small specks around the claws:
+To rebuild the crest texture from `addon/source/hero-crest.png`, use ImageMagick. The second and third steps remove the small specks around the claws:
 
 ```sh
 magick hero-crest.png -colorspace gray -level 3%,35% mask.png

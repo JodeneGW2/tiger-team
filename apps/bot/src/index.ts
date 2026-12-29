@@ -513,46 +513,79 @@ async function rankCommand(input: CommandInput, { env, context, transport }: Com
   return commandReply(`${record}${roleText}${dmText}${visibility}`);
 }
 
-async function publicFeed(request: Request, env: Env, context: WaitUntilContext, stores: BotStores, cache?: PublicCache): Promise<Response> {
-  const { RELEASE_HEADER, publicReleaseId, publicCacheKey, withReleaseId } = await import("./public-cache.ts");
+async function publicFeed(request: Request, env: Env, context: WaitUntilContext, cache?: PublicCache, telemetry?: DefectTelemetry): Promise<Response> {
+  const {
+    PUBLIC_FEED_CACHE_CONTROL,
+    RELEASE_HEADER,
+    matchesIfNoneMatch,
+    notModifiedResponse,
+    publicCacheKey,
+    publicReleaseId,
+    weakEtag,
+    withReleaseId,
+  } = await import("./public-cache.ts");
+
   const url = new URL(request.url);
   const key = publicCacheKey(url.origin, url.pathname, env.RELEASE_ID);
   const bypassCache = Boolean(env.E2E_KEY) && request.headers.get("X-E2E-Bypass") === env.E2E_KEY;
   const cached = bypassCache ? undefined : await cache?.match(key);
 
   if (cached !== undefined) {
-    return withReleaseId(cached, env.RELEASE_ID);
-  }
+    const response = withReleaseId(cached, env.RELEASE_ID);
+    const etag = response.headers.get("ETag");
 
-  const { PublicStore } = await import("./stores/public-store.ts");
-
-  const actor = { member_id: "public" };
-  const settings = { seatClassesJson: env.SEAT_CLASSES_JSON, seatPreferencesJson: env.SEAT_PREFERENCES_JSON };
-
-  type PublicFeedPayload = PublicRosterSent | PublicProgress | PublicLoot | PublicPrized;
-
-  try {
-    const payload = await stores(Effect.flatMap(PublicStore, (store): Effect.Effect<PublicFeedPayload, D1Failed> => {
-      if (url.pathname === publicFeeds.roster.path) return store.publicRoster(actor, settings);
-
-      if (url.pathname === publicFeeds.progress.path) return store.publicProgress(actor);
-
-      return url.pathname === publicFeeds.prized.path ? store.publicPrized(actor) : store.publicLoot(actor);
-    }));
-
-    const response = Response.json(payload, { headers: { "Cache-Control": bypassCache ? "no-store" : "public, max-age=300", [RELEASE_HEADER]: publicReleaseId(env.RELEASE_ID) } });
-
-    if (cache !== undefined && !bypassCache) {
-      context.waitUntil(cache.put(key, response.clone()));
+    if (etag !== null && matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)) {
+      return notModifiedResponse(response);
     }
 
     return response;
-  } catch {
-    return Response.json({ error: "The bot didn't get an answer. Try again in a minute." }, {
-      status: 503,
-      headers: { "Cache-Control": "no-store", [RELEASE_HEADER]: publicReleaseId(env.RELEASE_ID) },
-    });
   }
+
+  return withBotStores(env, context, async (stores, scopedContext) => {
+    const { PublicStore } = await import("./stores/public-store.ts");
+
+    const actor = { member_id: "public" };
+    const settings = { seatClassesJson: env.SEAT_CLASSES_JSON, seatPreferencesJson: env.SEAT_PREFERENCES_JSON };
+
+    type PublicFeedPayload = PublicRosterSent | PublicProgress | PublicLoot | PublicPrized;
+
+    try {
+      const payload = await stores(Effect.flatMap(PublicStore, (store): Effect.Effect<PublicFeedPayload, D1Failed> => {
+        if (url.pathname === publicFeeds.roster.path) return store.publicRoster(actor, settings);
+
+        if (url.pathname === publicFeeds.progress.path) return store.publicProgress(actor);
+
+        return url.pathname === publicFeeds.prized.path ? store.publicPrized(actor) : store.publicLoot(actor);
+      }));
+
+      const body = JSON.stringify(payload);
+      const etag = await weakEtag(body);
+
+      const response = new Response(body, {
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": bypassCache ? "no-store" : PUBLIC_FEED_CACHE_CONTROL,
+          ETag: etag,
+          [RELEASE_HEADER]: publicReleaseId(env.RELEASE_ID),
+        },
+      });
+
+      if (cache !== undefined && !bypassCache) {
+        scopedContext.waitUntil(cache.put(key, response.clone()));
+      }
+
+      if (matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)) {
+        return notModifiedResponse(response);
+      }
+
+      return response;
+    } catch {
+      return Response.json({ error: "The bot didn't get an answer. Try again in a minute." }, {
+        status: 503,
+        headers: { "Cache-Control": "no-store", [RELEASE_HEADER]: publicReleaseId(env.RELEASE_ID) },
+      });
+    }
+  }, telemetry);
 }
 
 async function applicationJobsEnv(env: Env): Promise<ApplicationJobEnv> {
@@ -1111,7 +1144,7 @@ export async function handleRequest(request: Request, env: Env, context: WaitUnt
 
   return path === "/interactions"
     ? interactions(request, env, context, await getDiscord(), clock().toISOString(), httpTelemetry)
-    : withBotStores(env, context, (stores, scopedContext) => publicFeed(request, env, scopedContext, stores, cache), httpTelemetry);
+    : publicFeed(request, env, context, cache, httpTelemetry);
 }
 
 const FULL_TICK_MINUTES = 5;

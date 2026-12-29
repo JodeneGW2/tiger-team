@@ -15,14 +15,15 @@
     "The check evaluates the production and test agent stacks with a synthetic release ID and needs no built bundle. Each stage keeps its Worker name and stack output, deploys the prebuilt entry module with bundling off, has no custom domain or previews, and adopts existing resources. Each stage binds the agent configuration variables, Workers AI, Durable Object classes, release and schema IDs, and Sentry settings without incident hooks, and matches the declared compatibility settings and observability. Only production has deletion protection, the fallback model, a Sentry DSN, and VPC services with the configured service IDs.",
     "Bot's PI_AGENT service binding targets the evaluated production agent Worker. The agent Worker implements every required PiBotService RPC method, and an optional RPC method may be absent.",
     "Synthetic drift fixtures for Alchemy stacks, TypeScript overlays, agent config, and compile-time contract types fail for missing required bindings, binding kind mismatches, undeclared bindings, duplicate bindings, missing class exports, stage policy violations, and RPC drift.",
-    "A clean checkout generates the agent Worker types before the tests. Hosted CI executes apps/bot/test/infra-contract.test.ts through the existing root npm test script and type checks both stacks without workflow changes."
+    "A clean checkout generates the agent Worker types before the tests. Hosted CI executes apps/bot/test/infra-contract.test.ts through the existing root npm test script and type checks both stacks without workflow changes.",
+    "Only the listed public static asset prefixes and files (/_astro/*, /fonts/*, /images/*, /styles/*, /favicon*, /apple-touch-icon.png, /icon-512.png, /og.png, /robots.txt) bypass the Bot Worker while all HTML, API, auth, event, activity, report, and public feed paths run Worker-first (including www. redirects on Worker-first routes), and bypassed static assets retain the site security and cache headers from apps/site/public/_headers."
   ],
   "checks": [
-    ["npm", "run", "lint", "--", "tools/infra-contract", "apps/bot/test/infra-contract.test.ts", "apps/bot/test/startup-imports.test.ts", "apps/bot/alchemy.run.ts", "apps/bot/src/command-context.ts", "apps/agent/alchemy.run.ts", "apps/agent/scripts/agent-config.ts", "apps/agent/scripts/agent-types.ts", "apps/agent/scripts/build-output.ts"],
+    ["npm", "run", "lint", "--", "tools/infra-contract", "apps/bot/test/infra-contract.test.ts", "apps/bot/test/startup-imports.test.ts", "apps/bot/test/events-assets.test.ts", "apps/bot/alchemy.run.ts", "apps/bot/src/command-context.ts", "apps/agent/alchemy.run.ts", "apps/agent/scripts/agent-config.ts", "apps/agent/scripts/agent-types.ts", "apps/agent/scripts/build-output.ts"],
     ["node", "node_modules/typescript-compiler/bin/tsc", "--noEmit", "--project", "tools/infra-contract/tsconfig.json"],
     ["npm", "run", "typecheck", "--workspace", "@tiger/agent"],
     ["npm", "run", "types", "--workspace", "@tiger/agent"],
     ["node", "tools/infra-contract/check.ts"],
-    ["node", "--test", "apps/bot/test/infra-contract.test.ts", "apps/bot/test/startup-imports.test.ts"]
+    ["node", "--test", "apps/bot/test/infra-contract.test.ts", "apps/bot/test/startup-imports.test.ts", "apps/bot/test/events-assets.test.ts", "apps/bot/test/index.test.ts"]
   ]
 }

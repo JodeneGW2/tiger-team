@@ -1,13 +1,14 @@
 {
   "family": "live-roster",
-  "scope": "Offline checks of the public roster and its update time.",
+  "scope": "Offline checks of the public roster, its update time, and public feed edge caching.",
   "promises": [
     "A successful refresh displays the time from the new roster. If the new roster has no valid time, the previous time disappears.",
-    "A failed refresh keeps the existing roster and its update time."
+    "A failed refresh keeps the existing roster and its update time.",
+    "Public feeds (/public/roster.json, /public/progress.json, /public/loot.json, /public/prized.json) emit a weak ETag, return conditional 304 Not Modified responses (preserving Age), send Cache-Control: public, max-age=300, stale-while-revalidate=600, and serve pre-store cache hits without opening a D1 store, while private event, report, and session routes stay strictly private, no-store without touching the public cache."
   ],
   "checks": [
-    ["npm", "run", "lint", "--", "apps/site/src/scripts/live-roster.ts", "apps/site/src/lib/live-roster.ts", "apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/updated.ts"],
+    ["npm", "run", "lint", "--", "apps/site/src/scripts/live-roster.ts", "apps/site/src/lib/live-roster.ts", "apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/updated.ts", "apps/bot/src/public-cache.ts", "apps/bot/test/index.test.ts"],
     ["npm", "run", "typecheck", "--workspace", "@tiger/site"],
-    ["node", "--test", "apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/public-data.test.ts"]
+    ["node", "--test", "apps/site/src/lib/live-roster.test.ts", "apps/site/src/lib/public-data.test.ts", "apps/bot/test/index.test.ts"]
   ]
 }

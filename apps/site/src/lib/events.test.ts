@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as Schema from "effect/Schema";
 import { dungeonSignupAction, dungeonSignupLabel, eventRoster } from "@tiger/core/event-roster";
-import { type GuildEvent, rosterAccessRecovery, calendarRuns, calendarDates, eventMonthLabel, eventDate, eventDayWord, eventInstant, eventLocalTime, eventEditorStart, eventGuildTime, eventTimeParts, eventTimeValue, eventSettingsText, eventSignupClosed, eventAccessWasLost, eventCanManage, eventChannelName, eventStateLabel, guildEventSchema, memberEvents, moveEventMonth, organizerName, scheduleEvents } from "./events.ts";
+import { type GuildEvent, addCalendarDays, rosterAccessRecovery, calendarRuns, calendarDates, eventAddMinutes, eventMonthLabel, eventDate, eventDayWord, eventInstant, eventLocalTime, eventEditorStart, eventGuildTime, eventTimeParts, eventTimeValue, eventSettingsText, eventSignupClosed, eventAccessWasLost, eventCanManage, eventChannelName, eventStateLabel, formatCalendarDate, guildEventSchema, memberEvents, moveEventMonth, organizerName, scheduleEvents } from "./events.ts";
 
 const decodeGuildEvent = Schema.decodeUnknownSync(guildEventSchema);
 
@@ -109,8 +109,21 @@ test("editor preserves a saved named-zone time across the daylight saving change
 
 test("editor refuses missing and repeated local times instead of silently moving an event", () => {
   assert.throws(() => eventInstant("2026-03-08T02:30", "America/Chicago"));
+  assert.throws(() => eventInstant("2026-03-08T02:00", "America/Chicago"));
+  assert.equal(eventInstant("2026-03-08T01:59", "America/Chicago"), "2026-03-08T07:59:00Z");
+  assert.equal(eventInstant("2026-03-08T03:00", "America/Chicago"), "2026-03-08T08:00:00Z");
+  assert.throws(() => eventInstant("2026-11-01T01:00", "America/Chicago"));
   assert.throws(() => eventInstant("2026-11-01T01:30", "America/Chicago"));
+  assert.equal(eventInstant("2026-11-01T00:59", "America/Chicago"), "2026-11-01T05:59:00Z");
+  assert.equal(eventInstant("2026-11-01T02:00", "America/Chicago"), "2026-11-01T08:00:00Z");
+  assert.throws(() => eventInstant("2026-10-04T02:15", "Australia/Lord_Howe"));
+  assert.throws(() => eventInstant("2026-04-05T01:45", "Australia/Lord_Howe"));
+  assert.throws(() => eventInstant("2026-02-30T12:00", "America/Chicago"));
   assert.throws(() => eventInstant("2026-11-04T20:00", "not-a-time-zone"));
+  assert.equal(addCalendarDays("2028-02-28", 1), "2028-02-29");
+  assert.equal(addCalendarDays("2028-02-29", 1), "2028-03-01");
+  assert.equal(eventAddMinutes("2026-10-29T01:00:00Z", 90), "2026-10-29T02:30:00Z");
+  assert.equal(formatCalendarDate("2026-11-04", { weekday: "long", month: "long", day: "numeric" }, "en-US"), "Wednesday, November 4");
 });
 
 test("new runs use the device date and zone while edits keep the saved zone", () => {
@@ -311,4 +324,82 @@ test("event settings show held publication and preserve signup rules", () => {
   assert.equal(settings({ kind: "raid", cardPosted: true }), "Reminders 30 minutes before start. Signups close at the start.");
   assert.equal(settings({ kind: "raid", status: "cancelled" }), "Reminders are off for this cancelled run.");
   assert.equal(settings({ signupClosesAt: "2026-11-03T22:00:00Z", requiredRoleIds: ["role"] }), "Reminders 30 minutes before start. Signups close 2026-11-03T22:00:00.000Z. Signup needs one of the selected guild roles.");
+});
+
+test("saved bracketed and offset time zones open and save at the exact local time", () => {
+  const start = "2027-01-04T19:00:00Z";
+  const bracketed = "2027-01-04T13:00-06:00[America/Chicago]";
+  const editor = eventEditorStart({ startsAt: start, timeZone: bracketed }, "UTC", start);
+
+  assert.deepEqual(editor, { timeZone: bracketed, localTime: "2027-01-04T13:00" });
+  assert.deepEqual(eventTimeParts(editor.localTime.slice(11)), { hour: "1", minute: "00", period: "PM" });
+  assert.equal(eventInstant(editor.localTime, bracketed), start);
+  assert.match(eventGuildTime(editor.localTime, bracketed), /Jan 4, 2027.*1:00 PM CST/u);
+
+  for (const [zone, expectedLocal] of [
+    ["-06:00", "2027-01-04T13:00"],
+    ["-0600", "2027-01-04T13:00"],
+    ["-06", "2027-01-04T13:00"],
+    ["+05:30", "2027-01-05T00:30"],
+    ["+00:00", "2027-01-04T19:00"],
+    ["-00:00", "2027-01-04T19:00"],
+    ["2027-01-04T19:00:00Z[America/Chicago]", "2027-01-04T13:00"],
+    ["2027-01-04T13:00-06:00[!America/Chicago]", "2027-01-04T13:00"],
+    ["2027-01-04T13:00-06:00[America/Chicago][u-ca=iso8601]", "2027-01-04T13:00"],
+    ["2027-01-04T13:00-06:00[u-ca=iso8601]", "2027-01-04T13:00"],
+    ["2027-01-04T13:00-06:00[+05:30]", "2027-01-05T00:30"],
+    ["2027-01-04T13:00-06:00", "2027-01-04T13:00"],
+    ["2027-01-04T19:00:00Z", "2027-01-04T19:00"],
+    ["2027-01-04[America/Chicago]", "2027-01-04T13:00"],
+  ] as const) {
+    assert.equal(eventLocalTime(start, zone), expectedLocal, zone);
+    assert.equal(eventInstant(expectedLocal, zone), start, zone);
+    assert.equal(eventDate(start, zone), expectedLocal.slice(0, 10), zone);
+  }
+
+  for (const invalid of [
+    "Z",
+    "+24:00",
+    "+05:30:00",
+    "2027-01-04",
+    "2027-01-04T13:00-06:00:30",
+    "2027-01-04T13:00Z[+06:00:00]",
+    "-000000-01-04T13:00Z",
+    "2027-01-04T13:00-06:00[u-ca=iso8601][America/Chicago]",
+    "[America/Chicago]",
+  ]) {
+    assert.throws(() => eventLocalTime(start, invalid), invalid);
+    assert.throws(() => eventInstant("2027-01-04T13:00", invalid), invalid);
+  }
+
+  assert.equal(eventLocalTime(start, "+002027-01-04T13:00-06:00[America/Chicago]"), "2027-01-04T13:00");
+  assert.equal(eventInstant("2027-01-04T13:00", "+002027-01-04T13:00-06:00[America/Chicago]"), start);
+});
+
+test("years 0000 to 0099 keep literal calendar years instead of mapping into the 1900s", () => {
+  const days = calendarDates("0099-12");
+
+  assert.equal(days.length % 7, 0);
+  assert.ok(days.every(day => !day.date.startsWith("1999-")));
+  assert.ok(days.some(day => day.date === "0099-12-01" && day.inMonth));
+  assert.ok(days.some(day => day.date === "0099-12-31" && day.inMonth));
+  assert.equal(eventInstant("0099-12-10T12:30", "UTC"), "0099-12-10T12:30:00Z");
+  assert.equal(addCalendarDays("0099-12-31", 1), "0100-01-01");
+  assert.equal(eventLocalTime("0000-06-15T18:00:00Z", "America/Chicago").slice(0, 4), "0000");
+
+  const janZero = calendarDates("0000-01");
+
+  assert.equal(janZero[0]?.date, "-000001-12-26");
+  assert.doesNotThrow(() => formatCalendarDate(janZero[0]?.date ?? "", { month: "short", day: "numeric" }));
+});
+
+test("new runs advance past skipped local calendar days across dateline jumps", () => {
+  assert.deepEqual(
+    eventEditorStart(null, "Pacific/Apia", "2011-12-29T17:30:00Z"),
+    { timeZone: "Pacific/Apia", localTime: "2011-12-31T20:00" },
+  );
+  assert.deepEqual(
+    eventEditorStart(null, "Pacific/Kwajalein", "1993-08-20T12:00:00Z"),
+    { timeZone: "Pacific/Kwajalein", localTime: "1993-08-22T20:00" },
+  );
 });
