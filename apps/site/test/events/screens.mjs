@@ -105,6 +105,10 @@ async function fixtures(page) {
 
         if (state === "loading") return;
 
+        if (state === "expired") return route.fulfill({ status: 401, json: { error: "Your Discord session ended." } });
+
+        if (state === "denied") return route.fulfill({ status: 403, json: { error: "Member required." } });
+
         if (state === "error") return route.fulfill({ status: 500, json: {} });
 
         if (state === "officer") return route.fulfill({ json: { session: officer, events: upcoming, google: linked } });
@@ -166,8 +170,16 @@ async function exercise(browser, width) {
   page.on("console", message => {
     if (message.type() !== "error") return;
 
-    if (page.url() === origin + "/events?state=error" && message.location().url === origin + "/events/api/bootstrap"
-      && message.text() === "Failed to load resource: the server responded with a status of 500 (Internal Server Error)") return;
+    const url = page.url();
+    const fromBootstrap = message.location().url === origin + "/events/api/bootstrap";
+
+    if (
+      fromBootstrap &&
+      ((url === origin + "/events?state=error" && message.text().includes("status of 500")) ||
+        (url === origin + "/events?state=expired" && message.text().includes("status of 401")) ||
+        (url === origin + "/events?state=denied" && message.text().includes("status of 403")))
+    )
+      return;
 
     failures.push(message.text());
   });
@@ -199,13 +211,39 @@ async function exercise(browser, width) {
     if (changed > 0) failures.push(file.pathname);
   }
 
-  for (const state of ["loading", "error", "empty", "list"]) {
+  async function assertNoOverflow(label) {
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      inner: window.innerWidth,
+    }));
+
+    assert.ok(overflow.scroll <= overflow.inner, `${label} overflows horizontally at ${width}px (${overflow.scroll} > ${overflow.inner})`);
+  }
+
+  for (const state of ["loading", "expired", "denied", "error", "empty", "list"]) {
     await page.goto(origin + "/events?state=" + state);
 
-    if (state === "loading") await page.getByText("Working…").waitFor();
-    else if (state === "error") await page.locator("[data-retry-access]").waitFor();
-    else if (state === "empty") await page.locator(".events-empty").waitFor();
-    else await page.locator(".events-row").first().waitFor();
+    if (state === "loading") {
+      await page.getByText("Working…").waitFor();
+      await page.locator(".events-skeleton").first().waitFor();
+    } else if (state === "expired") {
+      await page.getByText("Sign in again").waitFor();
+      assert.equal(await page.locator("[data-login]").count(), 1);
+      assert.equal(await page.locator("[data-retry-access]").count(), 0);
+    } else if (state === "denied") {
+      await page.getByText("This page is for the guild").waitFor();
+      await page.locator('.events-state-card a[href="/apply"]').waitFor();
+      await page.locator("[data-retry-access]").waitFor();
+    } else if (state === "error") {
+      await page.getByText("Your signups are safe.").waitFor();
+      await page.locator("[data-retry-access]").waitFor();
+    } else if (state === "empty") {
+      await page.locator(".events-empty").waitFor();
+      await page.getByText("See past runs").waitFor();
+    } else {
+      await page.locator(".events-row").first().waitFor();
+      await assertNoOverflow("events list");
+    }
   }
 
   const open = page.locator('[data-agenda] [data-open-event="11"]');
@@ -216,7 +254,10 @@ async function exercise(browser, width) {
 
   await tank.press("Enter");
   await page.locator("[data-withdraw]").waitFor();
+  await page.getByText("You're in as a tank").waitFor();
+  await page.getByRole("button", { name: "Switch to Healer" }).waitFor();
   assert.ok(await tank.evaluate(button => button === document.activeElement));
+  await assertNoOverflow("signup dialog");
   await capture("signup");
   await page.locator("[data-withdraw]").press("Enter");
   await page.getByText("Signup withdrawn.").waitFor();
@@ -226,6 +267,8 @@ async function exercise(browser, width) {
   assert.ok(await open.evaluate(button => button === document.activeElement));
   await page.locator('[data-agenda] [data-open-event="13"]').click();
   await page.locator("[data-signup-options] button").waitFor();
+  await page.getByText("On the waiting list.").waitFor();
+  assert.equal(await page.getByText("Waiting for Group.").count(), 0);
   await page.locator("[data-close-detail]").click();
   await page.locator('[data-view="calendar"]').click();
   await page.locator(".events-day").first().waitFor();
@@ -257,6 +300,10 @@ async function exercise(browser, width) {
   await page.locator("[data-events-app]").evaluate(app => app.setAttribute("data-layout", "pip"));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.ok(await browse.evaluate(details => details.open), "Repeating the compact layout keeps Browse open");
+  await assertNoOverflow("activity pip");
+  await page.locator("[data-events-app]").evaluate(app => app.setAttribute("data-layout", "grid"));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await assertNoOverflow("activity grid");
   await page.goto(origin + "/events?state=officer");
   await page.locator("[data-google-section] summary").click();
   const choice = page.locator("[data-google-calendar]");
@@ -268,9 +315,8 @@ async function exercise(browser, width) {
   assert.equal(await choice.inputValue(), "one");
   await page.locator("[data-google-section] summary").click();
 
-  if (width === 390) await page.locator("[data-mine-toggle]").click();
   await page.locator(".events-mine-more").click();
-  assert.equal(await page.locator(".events-mine-run:focus").getAttribute("data-open-event"), width === 390 ? "22" : "24");
+  assert.equal(await page.locator(".events-mine-run:focus").getAttribute("data-open-event"), width === 390 ? "21" : "24");
   await page.locator('[data-agenda] [data-open-event="20"]').click();
   await page.locator("[data-event-google-calendar]").selectOption("one");
   const option = page.locator('[data-signup-option="tank"]');
@@ -297,16 +343,31 @@ async function exercise(browser, width) {
     assert.equal(await time.inputValue(), "2", "Clicking the active time field selects its value");
   }
 
+  await page.keyboard.press("Escape");
+  await page.locator("[data-discard-confirm]").waitFor();
+  await page.getByText("Discard changes?").waitFor();
+  await page.locator("[data-discard-no]").click();
+  await page.locator("[data-discard-confirm]").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("[data-start-date]").inputValue(), "2030-06-14");
   await page.locator("[data-discard]").click();
+  await page.locator("[data-discard-yes]").click();
+  await page.locator("[data-editor]").waitFor({ state: "hidden" });
   await page.locator("[data-create]").click();
   assert.equal(await page.locator('[name="durationMinutes"] option[value="81"]').count(), 0);
-  await page.locator("[data-discard]").click();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-editor]").waitFor({ state: "hidden" });
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
   await page.locator("[data-open-event]").first().waitFor({ state: "detached" });
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await page.locator("[data-close-detail]").click();
   await page.locator("[data-rosters-open]").click();
   await page.locator('[data-group="1"] [data-player="1"]').waitFor();
+  await assertNoOverflow("roster board");
+  assert.equal(await page.locator('[data-roster-body] > .buff-panel button[data-state="missing"]').count(), 0);
+  await page.locator("[data-roster-body] > .buff-panel [data-buff-toggle]").click();
+  await page.locator("[data-roster-body] > .buff-panel .buff-missing-list").waitFor();
+  await page.locator("[data-roster-body] > .buff-panel [data-buff-toggle]").click();
+  await page.locator("[data-roster-body] > .buff-panel .buff-missing-list").waitFor({ state: "hidden" });
   await capture("roster", false);
   await page.locator("[data-roster-raid]").click();
   await page.locator("[data-close-raids]").click();
@@ -402,12 +463,22 @@ async function exercise(browser, width) {
   await page.locator("[data-date]:focus").waitFor();
   await page.keyboard.press("Escape");
   await page.locator("[data-date-toggle]:focus").waitFor();
-  await page.locator('[name="kind"]').selectOption("raid");
+  await page.locator('button[name="kind"][value="raid"]').click();
+  await page.locator("[data-name-input]").fill("Hyjal Summit");
+  await page.locator("[data-raid-size]").selectOption("20");
+  await page.locator('[name="raidHealer"]').fill("9");
+  await page.locator('[name="raidHealer"][aria-invalid="true"]').waitFor();
+  await page.locator(".events-inline-error").filter({ hasText: "24 places for a 20-player raid. Take away 4." }).waitFor();
+  await page.locator("[data-save]").click();
+  await page.locator('[name="raidHealer"]:focus').waitFor();
+  assert.equal(await page.getByText("24 places for a 20-player raid. Take away 4.").count(), 1, "Invalid raid place count renders once");
   await page.locator("[data-raid-size]").selectOption("10");
   await page.getByText("10 of 10 places are assigned.").waitFor();
   await page.locator("[data-repeat-weekly]").check();
   await page.locator('[name="repeatUntil"]').waitFor();
   await page.locator("[data-discard]").click();
+  await page.locator("[data-discard-yes]").click();
+  await page.locator("[data-editor]").waitFor({ state: "hidden" });
   await page.evaluate(() => {
     const replace = history.replaceState;
 
@@ -520,6 +591,26 @@ async function verifyRegressions(browser) {
     await page.close();
   }
 
+  for (const width of [1200, 1280, 1328]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 900 }, locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce",
+    });
+
+    page.setDefaultTimeout(5000);
+    await page.clock.setFixedTime(new Date("2030-06-10T12:00:00Z"));
+    await fixtures(page);
+    await page.goto(origin + "/events?state=list");
+    await page.locator(".events-row").first().waitFor();
+
+    const overflow = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      inner: window.innerWidth,
+    }));
+
+    assert.ok(overflow.scroll <= overflow.inner, `events list overflows horizontally at ${width}px (${overflow.scroll} > ${overflow.inner})`);
+    await page.close();
+  }
+
   for (const width of [390, 1440]) {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce",
@@ -547,6 +638,130 @@ async function verifyRegressions(browser) {
   }
 }
 
+async function verifyVisibleScrollbarDialogs() {
+  const visibleBrowser = await chromium.launch({
+    executablePath,
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+    args: ["--disable-gpu", "--disable-skia-runtime-opts", "--disable-lcd-text", "--font-render-hinting=none", "--force-color-profile=srgb", "--disable-partial-raster"],
+  });
+
+  try {
+    const page = await visibleBrowser.newPage({
+      viewport: { width: 1280, height: 720 }, locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce",
+    });
+
+    page.setDefaultTimeout(5000);
+    await page.clock.setFixedTime(new Date("2030-06-10T12:00:00Z"));
+    await fixtures(page);
+    await page.goto(origin + "/events?state=officer");
+    await page.locator('[data-agenda] [data-open-event="20"]').click();
+    await page.locator("[data-detail][open]").waitFor();
+
+    const detail = await page.evaluate(() => {
+      const head = document.querySelector("[data-detail] .events-dialog-head")?.getBoundingClientRect();
+      const banner = document.querySelector("[data-detail] .events-signup-status")?.getBoundingClientRect();
+      const manage = document.querySelector("[data-detail] .events-manage")?.getBoundingClientRect();
+      const closeBtn = document.querySelector("[data-detail] [data-close-detail]")?.getBoundingClientRect();
+
+      return { headRight: head?.right ?? 0, bannerRight: banner?.right ?? 0, manageRight: manage?.right ?? 0, closeRight: closeBtn?.right ?? 0 };
+    });
+
+    assert.ok(Math.abs(detail.bannerRight - detail.manageRight) <= 1, `detail banner and manage edges align with visible scrollbars (${detail.bannerRight} vs ${detail.manageRight})`);
+    assert.ok(Math.abs(detail.closeRight - detail.manageRight) <= 1, `detail close button and manage edges align with visible scrollbars (${detail.closeRight} vs ${detail.manageRight})`);
+    await page.locator("[data-close-detail]").click();
+
+    await page.locator("[data-create]").click();
+    await page.locator("[data-editor][open]").waitFor();
+    await page.locator('.events-kind-group button[value="raid"]').click();
+
+    const editor = await page.evaluate(() => {
+      const fields = document.querySelector("[data-editor] .events-form-fields");
+      const fieldRight = fields ? Math.max(...Array.from(fields.children, child => child.getBoundingClientRect().right)) : 0;
+      const footerActions = document.querySelector("[data-editor] .events-form-footer .events-actions")?.getBoundingClientRect();
+      const closeBtn = document.querySelector("[data-editor] [data-close-editor]")?.getBoundingClientRect();
+
+      return { fieldRight, footerRight: footerActions?.right ?? 0, closeRight: closeBtn?.right ?? 0 };
+    });
+
+    assert.ok(Math.abs(editor.fieldRight - editor.footerRight) <= 1, `editor fields and footer align with visible scrollbars (${editor.fieldRight} vs ${editor.footerRight})`);
+    assert.ok(Math.abs(editor.closeRight - editor.fieldRight) <= 1, `editor close button and fields align with visible scrollbars (${editor.closeRight} vs ${editor.fieldRight})`);
+
+    const ringClearance = async selector => page.evaluate(sel => {
+      const target = document.querySelector(sel);
+
+      if (!target) return null;
+      const box = target.getBoundingClientRect();
+      let minTop = Infinity;
+      let minBottom = Infinity;
+      let minLeft = Infinity;
+      let minRight = Infinity;
+
+      for (let el = target.parentElement; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
+
+        if (style.overflow !== "visible" || style.overflowX !== "visible" || style.overflowY !== "visible") {
+          const clip = el.getBoundingClientRect();
+          minTop = Math.min(minTop, box.top - clip.top);
+          minBottom = Math.min(minBottom, clip.bottom - box.bottom);
+          minLeft = Math.min(minLeft, box.left - clip.left);
+          minRight = Math.min(minRight, clip.right - box.right);
+        }
+      }
+
+      return { top: minTop, bottom: minBottom, left: minLeft, right: minRight };
+    }, selector);
+
+    for (const sel of ["[data-editor] [data-close-editor]", "[data-editor] [data-save]", "[data-editor] [data-discard]"]) {
+      const clear = await ringClearance(sel);
+
+      assert.ok(clear !== null && Math.min(clear.top, clear.bottom, clear.left, clear.right) >= 5, `focus ring unclipped on ${sel} at 1280x720 (${JSON.stringify(clear)})`);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    for (const sel of ["[data-editor] [data-close-editor]", "[data-editor] [data-save]", "[data-editor] [data-discard]"]) {
+      const clear = await ringClearance(sel);
+
+      assert.ok(clear !== null && Math.min(clear.top, clear.bottom, clear.left, clear.right) >= 5, `focus ring unclipped on ${sel} at 390x844 (${JSON.stringify(clear)})`);
+    }
+
+    await page.locator("[data-close-editor]").click();
+    await page.locator("[data-discard-yes]").click();
+    await page.locator("[data-editor]").waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await page.locator('[data-agenda] [data-open-event="20"]').click();
+    await page.locator("[data-detail][open]").waitFor();
+
+    const shortHead = await page.evaluate(() => {
+      const head = document.querySelector("[data-detail] .events-dialog-head");
+
+      return {
+        shortViewport: document.querySelector("[data-detail]")?.hasAttribute("data-short-viewport") ?? false,
+        overflow: head ? getComputedStyle(head).overflow : "",
+        beforeTop: head ? getComputedStyle(head, "::before").top : "",
+      };
+    });
+
+    assert.equal(shortHead.shortViewport, true, "1280x560 detail dialog enables data-short-viewport");
+    assert.equal(shortHead.overflow, "visible", "short-viewport sticky head keeps overflow visible for top mask");
+    assert.notEqual(shortHead.beforeTop, "0px", `short-viewport head ::before masks dialog top padding (${shortHead.beforeTop})`);
+
+    await page.setViewportSize({ width: 844, height: 400 });
+    await page.locator("[data-events-app]").evaluate(app => app.setAttribute("data-surface", "activity"));
+
+    const shortActivity = await page.evaluate(() => {
+      const dialog = document.querySelector("[data-detail]");
+
+      return { scroll: dialog?.scrollWidth ?? 0, client: dialog?.clientWidth ?? 0 };
+    });
+
+    assert.ok(shortActivity.scroll <= shortActivity.client, `short Activity detail dialog does not scroll sideways (${shortActivity.scroll} > ${shortActivity.client})`);
+    await page.close();
+  } finally {
+    await visibleBrowser.close();
+  }
+}
+
 const browser = await chromium.launch({
   executablePath,
   args: ["--disable-gpu", "--disable-skia-runtime-opts", "--disable-lcd-text", "--font-render-hinting=none", "--force-color-profile=srgb", "--disable-partial-raster"],
@@ -555,6 +770,7 @@ const browser = await chromium.launch({
 try {
   for (const width of [390, 1440]) await exercise(browser, width);
   await verifyRegressions(browser);
+  await verifyVisibleScrollbarDialogs();
 
   assert.deepEqual(failures, []);
 } finally {
