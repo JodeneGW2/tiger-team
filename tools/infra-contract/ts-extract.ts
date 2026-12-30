@@ -61,6 +61,30 @@ const DECLARATION_FILE_PATTERN = /\.d\.[cm]?ts$/iu;
 
 const TYPESCRIPT_SOURCE_PATTERN = /\.[cm]?tsx?$/iu;
 
+const NODE_MODULES_SEGMENT = `${path.sep}node_modules${path.sep}`;
+
+interface CachedNodeModulesSourceFile {
+  readonly text: string;
+  readonly sourceFile: ts.SourceFile;
+}
+
+const nodeModulesSourceFileCache = new Map<string, CachedNodeModulesSourceFile>();
+
+function isNodeModulesPath(resolvedPath: string): boolean {
+  return resolvedPath.includes(NODE_MODULES_SEGMENT);
+}
+
+function sourceFileOptionsKey(
+  languageVersion: ts.ScriptTarget | ts.CreateSourceFileOptions,
+  options: ts.CompilerOptions,
+): string {
+  const versionPart = Predicate.isNumber(languageVersion)
+    ? String(languageVersion)
+    : `${languageVersion.languageVersion}:${languageVersion.impliedNodeFormat ?? ""}:${languageVersion.jsDocParsingMode ?? ""}`;
+
+  return `${versionPart}:${options.module ?? ""}:${options.strict ? 1 : 0}`;
+}
+
 function normalizeOverlayFiles(
   overlayFiles?: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
@@ -171,20 +195,17 @@ function hasGlobalAugmentationOrReference(filePath: string, content: string): bo
   return !isExternalModule && hasAmbientDeclaration;
 }
 
-function collectScopedRootFiles(
+function collectAmbientRootFiles(
   parsedFileNames: readonly string[],
-  rootFiles: readonly string[],
   readFile: (filePath: string) => string | undefined,
 ): readonly string[] {
-  const rootNames = new Set(rootFiles.map(file => path.resolve(file)));
+  const ambient: string[] = [];
 
   for (const fileName of parsedFileNames) {
     const resolved = path.resolve(fileName);
 
-    if (rootNames.has(resolved)) continue;
-
     if (DECLARATION_FILE_PATTERN.test(resolved)) {
-      rootNames.add(resolved);
+      ambient.push(resolved);
       continue;
     }
 
@@ -193,8 +214,22 @@ function collectScopedRootFiles(
     const content = readFile(resolved);
 
     if (content !== undefined && hasGlobalAugmentationOrReference(resolved, content)) {
-      rootNames.add(resolved);
+      ambient.push(resolved);
     }
+  }
+
+  return ambient;
+}
+
+function collectScopedRootFiles(
+  parsedFileNames: readonly string[],
+  rootFiles: readonly string[],
+  readFile: (filePath: string) => string | undefined,
+): readonly string[] {
+  const rootNames = new Set(rootFiles.map(file => path.resolve(file)));
+
+  for (const fileName of collectAmbientRootFiles(parsedFileNames, readFile)) {
+    rootNames.add(fileName);
   }
 
   return [...rootNames];
@@ -255,27 +290,63 @@ export function createProgramForConfig(
     ? fileNames
     : collectScopedRootFiles(fileNames, rootFiles, filePath => parseHost.readFile(filePath));
 
-  if (normalizedOverlays.size === 0 && oldProgram === undefined) {
-    return ts.createProgram(rootNames, options);
-  }
-
   const host = ts.createCompilerHost(options);
   const overlayDirectories = collectOverlayDirectories(normalizedOverlays);
   const originalGetSourceFile = host.getSourceFile.bind(host);
   const originalFileExists = host.fileExists.bind(host);
   const originalReadFile = host.readFile.bind(host);
   const originalDirectoryExists = host.directoryExists?.bind(host);
+  const originalRealpath = host.realpath?.bind(host);
 
   host.fileExists = fileName => normalizedOverlays.has(path.resolve(fileName)) || originalFileExists(fileName);
+
   host.readFile = fileName => normalizedOverlays.get(path.resolve(fileName)) ?? originalReadFile(fileName);
+
   host.directoryExists = dirName =>
     overlayDirectories.has(path.resolve(dirName)) || (originalDirectoryExists?.(dirName) ?? false);
+
+  if (originalRealpath !== undefined) {
+    host.realpath = fileName => {
+      const resolved = path.resolve(fileName);
+
+      return normalizedOverlays.has(resolved) ? resolved : originalRealpath(fileName);
+    };
+  }
+
   host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
-    const content = normalizedOverlays.get(path.resolve(fileName));
+    const resolved = path.resolve(fileName);
+    const content = normalizedOverlays.get(resolved);
 
     if (content !== undefined) return ts.createSourceFile(fileName, content, languageVersion);
 
-    return oldProgram?.getSourceFile(fileName) ?? originalGetSourceFile(fileName, languageVersion, onError, shouldCreate);
+    const fromOld = oldProgram?.getSourceFile(fileName);
+
+    if (fromOld !== undefined) return fromOld;
+
+    if (shouldCreate !== true && isNodeModulesPath(resolved)) {
+      const cacheKey = `${sourceFileOptionsKey(languageVersion, options)}\0${resolved}`;
+      const currentText = originalReadFile(fileName);
+
+      if (currentText === undefined) {
+        nodeModulesSourceFileCache.delete(cacheKey);
+
+        return undefined;
+      }
+
+      const cached = nodeModulesSourceFileCache.get(cacheKey);
+
+      if (cached !== undefined && cached.text === currentText) return cached.sourceFile;
+
+      const parsed = originalGetSourceFile(fileName, languageVersion, onError, shouldCreate);
+
+      if (parsed !== undefined) {
+        nodeModulesSourceFileCache.set(cacheKey, { text: currentText, sourceFile: parsed });
+      }
+
+      return parsed;
+    }
+
+    return originalGetSourceFile(fileName, languageVersion, onError, shouldCreate);
   };
 
   return ts.createProgram(rootNames, options, host, oldProgram);

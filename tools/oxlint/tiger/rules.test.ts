@@ -34,6 +34,7 @@ import effectTestsPlugin from "./oxlint-plugin-effect-tests.ts";
 import noCommentsPlugin from "./oxlint-plugin-no-comments.ts";
 import patternsPlugin from "./oxlint-plugin-patterns.ts";
 import promiseEntryPlugin from "./promise-entry.ts";
+import { hasDynamicImportCandidate } from "./rule-helpers.ts";
 import testOutcomesPlugin from "./test-outcomes.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
@@ -549,6 +550,11 @@ test("tiger-boundaries plugin enforces all ported boundary rules", () => {
           filename: repoFile("apps/site/src/scripts/client.ts"),
           errors: [{ messageId: "webMcp" }],
         },
+        {
+          code: "export async function load() { const { Rpc } = await import // comment\n('effect/unstable/rpc'); return Rpc.make('ping'); }",
+          filename: repoFile("apps/bot/src/rpc-dynamic-comment.ts"),
+          errors: [{ messageId: "handRolled" }],
+        },
       ],
     },
   );
@@ -577,6 +583,11 @@ test("tiger-patterns plugin enforces all ported pattern rules", () => {
         {
           code: "import { Effect } from 'effect'; const handle = openHandle(); Effect.acquireRelease(Effect.succeed(handle), () => Effect.void);",
           filename: repoFile("apps/bot/src/pool.ts"),
+          errors: [{ messageId: "eagerAcquire" }],
+        },
+        {
+          code: "export async function load() { const { Effect } = await import // comment\n('effect'); const handle = openHandle(); return Effect.acquireRelease(Effect.succeed(handle), () => Effect.void); }",
+          filename: repoFile("apps/bot/src/pool-dynamic-comment.ts"),
           errors: [{ messageId: "eagerAcquire" }],
         },
       ],
@@ -626,6 +637,11 @@ test("tiger-patterns plugin enforces all ported pattern rules", () => {
         {
           code: "import { Effect } from 'effect'; Effect.try(() => 1);",
           filename: repoFile("apps/bot/src/parse.ts"),
+          errors: [{ messageId: "catch" }],
+        },
+        {
+          code: "export async function load() { const { Effect } = await import // comment\n('effect'); return Effect.try(() => 1); }",
+          filename: repoFile("apps/bot/src/parse-dynamic-comment.ts"),
           errors: [{ messageId: "catch" }],
         },
       ],
@@ -1929,6 +1945,16 @@ test("tiger-schema rejects zod imports in apps, packages, and tools and allows t
         {
           code: 'import { createRequire } from "node:module"; export function load(req = createRequire(import.meta.url)) { return req("zod"); }',
           filename: repoFile("apps/bot/src/param-default-create-require.ts"),
+          errors: [{ messageId: "zodImport" }],
+        },
+        {
+          code: 'export const z = module["\\x72equire"]("zod");',
+          filename: repoFile("apps/bot/src/hex-escape-require.ts"),
+          errors: [{ messageId: "zodImport" }],
+        },
+        {
+          code: ['export const z = module["req\\', 'uire"]("zod");'].join("\n"),
+          filename: repoFile("apps/bot/src/line-continuation-require.ts"),
           errors: [{ messageId: "zodImport" }],
         },
       ],
@@ -4265,6 +4291,11 @@ test("tiger-effect plugin enforces no-silent-effect-recovery via fixtures and ed
         {
           code: "import * as Effect from 'effect/Effect'; const empty = Effect.succeed(null); export const run = (w: Effect.Effect<string | null, Error>) => w.pipe(Effect.catch(() => empty));",
           filename: repoFile("apps/bot/src/outer-const-return.ts"),
+          errors: [{ messageId: "silentCatch" }],
+        },
+        {
+          code: "export async function load(w: unknown) { const Effect = await import // comment\n('effect/Effect'); return Effect.catchAllCause(w, () => Effect.void); }",
+          filename: repoFile("apps/bot/src/dynamic-comment-recovery.ts"),
           errors: [{ messageId: "silentCatch" }],
         },
       ],
@@ -7103,4 +7134,15 @@ test("check-suppressions detects 100% renames into go/sh/tsconfig, Go backtick e
     ),
     [],
   );
+});
+
+test("hasDynamicImportCandidate avoids exponential backtracking on spaced static imports", () => {
+  const spacedStatic = `import${" ".repeat(26)}{ Effect } from "effect";`;
+  const startedAt = performance.now();
+  const matched = hasDynamicImportCandidate(spacedStatic);
+  const elapsedMs = performance.now() - startedAt;
+
+  assert.equal(matched, false);
+  assert.ok(elapsedMs < 100, `expected linear-time precheck (<100ms), took ${elapsedMs.toFixed(1)}ms`);
+  assert.equal(hasDynamicImportCandidate('import // line comment\n/* block */ ("zod")'), true);
 });

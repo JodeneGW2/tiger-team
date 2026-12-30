@@ -183,6 +183,32 @@ function extractBypassDirectives(comments: readonly CommentRecord[]): BypassDire
   return directives;
 }
 
+const DIRECTIVE_SUBSTRINGS = [
+  "@ts-ignore",
+  "@ts-nocheck",
+  "@ts-expect-error",
+  "oxlint-disable",
+  "eslint-disable",
+] as const;
+
+function hasCommentScanCandidate(code: string, isProduction: boolean): boolean {
+  if (!code.includes("//") && !code.includes("/*")) return false;
+
+  for (const marker of DIRECTIVE_SUBSTRINGS) {
+    if (code.includes(marker)) return true;
+  }
+
+  return isProduction && code.includes("SAFETY");
+}
+
+function hasRequireScanCandidate(code: string): boolean {
+  return (
+    code.includes("require")
+    || code.includes("Require")
+    || code.includes("\\")
+  );
+}
+
 function hasSafetyCommentForLine(comments: readonly CommentRecord[], line: number): boolean {
   for (const comment of comments) {
     if (comment.endLine !== line && comment.endLine !== line - 1 && comment.line !== line) continue;
@@ -193,18 +219,6 @@ function hasSafetyCommentForLine(comments: readonly CommentRecord[], line: numbe
   }
 
   return false;
-}
-
-function isNestedInsideAsExpression(node: ts.AsExpression): boolean {
-  let child: ts.Node = node;
-  let current: ts.Node | undefined = node.parent;
-
-  while (current !== undefined && ts.isParenthesizedExpression(current)) {
-    child = current;
-    current = current.parent;
-  }
-
-  return current !== undefined && ts.isAsExpression(current) && current.expression === child;
 }
 
 function isTypeOnlyImportDeclaration(node: ts.ImportDeclaration): boolean {
@@ -802,13 +816,14 @@ function analyzeBlock(
   isProduction: boolean,
   isTest: boolean,
 ) {
+  const needsComments = hasCommentScanCandidate(block.code, isProduction);
   const virtualFileName = path.endsWith(".astro") ? `${path}${block.tsx ? ".tsx" : ".ts"}` : path;
-  const sourceFile = ts.createSourceFile(virtualFileName, block.code, ts.ScriptTarget.Latest, true);
-  const comments = scanComments(sourceFile, block.code, lineOffset);
-  const bypasses = extractBypassDirectives(comments);
+  const sourceFile = ts.createSourceFile(virtualFileName, block.code, ts.ScriptTarget.Latest, false);
+  const comments = needsComments ? scanComments(sourceFile, block.code, lineOffset) : [];
+  const bypasses = comments.length > 0 ? extractBypassDirectives(comments) : [];
 
   const { isRequireCallee, scopeOf } =
-    block.code.includes("require") || block.code.includes("createRequire") || block.code.includes("\\")
+    hasRequireScanCandidate(block.code)
       ? createRequireMatcher(sourceFile)
       : noopRequireMatcher;
 
@@ -817,6 +832,7 @@ function analyzeBlock(
   const toolLiterals: number[] = [];
   const objectSchemas: number[] = [];
   const runtimeCalls: RuntimeCall[] = [];
+  const isBotSrc = isProduction && path.startsWith("apps/bot/src/");
 
   const lineOf = (node: ts.Node): number =>
     sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1 + lineOffset;
@@ -825,7 +841,7 @@ function analyzeBlock(
     imports.push({ specifier, kind, typeOnly, names, browser: block.browser, line: lineOf(node) });
   };
 
-  const visit = (node: ts.Node): void => {
+  const visit = (node: ts.Node, inAsParent: boolean): void => {
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
 
@@ -879,18 +895,44 @@ function analyzeBlock(
       if (name !== undefined) runtimeCalls.push({ name, line: lineOf(node) });
     }
 
-    if (isProduction && path.startsWith("apps/bot/src/") && ts.isObjectLiteralExpression(node)) {
-      const keys = node.properties.map(({ name }) =>
-        name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : undefined);
+    if (isBotSrc && ts.isObjectLiteralExpression(node)) {
+      let hasDefinition = false;
+      let hasRun = false;
+      let hasProperties = false;
+      let sawType = false;
+      let hasObjectType = false;
 
-      if (keys.includes("definition") && keys.includes("run")) toolLiterals.push(lineOf(node));
+      for (const prop of node.properties) {
+        const propName = prop.name;
 
-      const type = node.properties[keys.indexOf("type")];
+        if (propName === undefined || (!ts.isIdentifier(propName) && !ts.isStringLiteralLike(propName))) {
+          continue;
+        }
 
-      if (keys.includes("properties") && type && ts.isPropertyAssignment(type)
-        && ts.isStringLiteralLike(type.initializer) && type.initializer.text === "object") {
-        objectSchemas.push(lineOf(node));
+        const key = propName.text;
+
+        if (key === "definition") {
+          hasDefinition = true;
+        } else if (key === "run") {
+          hasRun = true;
+        } else if (key === "properties") {
+          hasProperties = true;
+        } else if (key === "type" && !sawType) {
+          sawType = true;
+
+          if (
+            ts.isPropertyAssignment(prop)
+            && ts.isStringLiteralLike(prop.initializer)
+            && prop.initializer.text === "object"
+          ) {
+            hasObjectType = true;
+          }
+        }
       }
+
+      if (hasDefinition && hasRun) toolLiterals.push(lineOf(node));
+
+      if (hasProperties && hasObjectType) objectSchemas.push(lineOf(node));
     }
 
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -936,7 +978,7 @@ function analyzeBlock(
           && ts.isIdentifier(node.type.typeName)
           && node.type.typeName.text === "const";
 
-        if (!isConstAssertion && !isNestedInsideAsExpression(node)) {
+        if (!isConstAssertion && !inAsParent) {
           const line = lineOf(node);
           let inner: ts.Expression = node.expression;
 
@@ -961,10 +1003,16 @@ function analyzeBlock(
       }
     }
 
-    ts.forEachChild(node, visit);
+    if (ts.isAsExpression(node)) {
+      ts.forEachChild(node, child => visit(child, child === node.expression));
+    } else if (ts.isParenthesizedExpression(node)) {
+      ts.forEachChild(node, child => visit(child, inAsParent));
+    } else {
+      ts.forEachChild(node, child => visit(child, false));
+    }
   };
 
-  visit(sourceFile);
+  visit(sourceFile, false);
 
   return { imports, bypasses, typeEscapes, toolLiterals, objectSchemas, runtimeCalls };
 }

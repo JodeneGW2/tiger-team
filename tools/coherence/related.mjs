@@ -98,7 +98,7 @@ function buildImportIndex() {
 
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (entry.name === "node_modules" || entry.name === "dist" || entry.name.startsWith(".")) continue;
+        if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "coverage" || entry.name.startsWith(".")) continue;
 
         walk(join(dir, entry.name), rel ? rel + "/" + entry.name : entry.name);
       } else if (jsFile.test(entry.name)) {
@@ -126,6 +126,11 @@ function buildImportIndex() {
       continue;
     }
 
+    if (!text.includes("from") && !text.includes("import")) {
+      fan.set(testPath, 0);
+      continue;
+    }
+
     const seen = new Set();
     const dir = posix.dirname(testPath);
 
@@ -134,8 +139,18 @@ function buildImportIndex() {
 
       if (!base) continue;
 
-      const candidates = [base, base + ".ts", base + ".tsx", base + ".mjs", base + "/index.ts", base.replace(/\.js$/u, ".ts")];
-      const hit = candidates.find(candidate => files.has(candidate));
+      let hit;
+
+      if (files.has(base)) hit = base;
+      else if (files.has(base + ".ts")) hit = base + ".ts";
+      else if (files.has(base + ".tsx")) hit = base + ".tsx";
+      else if (files.has(base + ".mjs")) hit = base + ".mjs";
+      else if (files.has(base + "/index.ts")) hit = base + "/index.ts";
+      else if (base.endsWith(".js")) {
+        const tsCandidate = base.slice(0, -3) + ".ts";
+
+        if (files.has(tsCandidate)) hit = tsCandidate;
+      }
 
       if (hit && !jsTestFile.test(hit)) seen.add(hit);
     }
@@ -166,7 +181,18 @@ function targets(plan) {
   return [...sources, ...args, ...configs.flatMap(config => [...(config?.include ?? []), ...(config?.files ?? [])]).map(entry => posix.join("verify", entry))];
 }
 
-const pattern = target => new RegExp("^" + target.split("*").map(part => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&")).join("[^/]*") + "$", "u");
+const patternCache = new Map();
+
+const pattern = target => {
+  let compiled = patternCache.get(target);
+
+  if (compiled === undefined) {
+    compiled = new RegExp("^" + target.split("*").map(part => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&")).join("[^/]*") + "$", "u");
+    patternCache.set(target, compiled);
+  }
+
+  return compiled;
+};
 
 const matchesTarget = (target, path) => target === path || (target.includes("*") && pattern(target).test(path));
 

@@ -452,10 +452,16 @@ test("proven read-only commands keep reuse and mutating or unknown commands clea
   const readOnly = [
     ["npm", "run", "lint"],
     ["npm", "run", "check:docs"],
+    ["npm", "run", "check:public-hygiene"],
+    ["npm", "run", "check:resolved"],
     ["node", "tools/architecture/check.ts"],
     ["node", "tools/architecture/check.ts", "--json"],
     ["node", "tools/infra-contract/check.ts"],
     ["node", "scripts/build-loot-guide.ts", "--check"],
+    ["luacheck", "--no-cache", "--config", ".luacheckrc", "addon/TigerQuartermaster"],
+    ["bash", "-euo", "pipefail", "-c", "git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error"],
+    ["sh", "-c", 'test -z "$(gofmt -l tools/qm-uploader/internal tools/qm-uploader/cmd)"'],
+    ["shellcheck", "scripts/safe-worktree-cleanup.sh"],
     ["lua", "addon/test/client.test.lua"],
     ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster"],
     ["lua", "addon/test/client.test.lua", "addon/TigerQuartermaster", "filter", "status"],
@@ -972,4 +978,98 @@ test("shared counted node test runner passes on matching tests, fails on zero ma
   );
 
   assert.equal(summaryCheck.status, 0, summaryCheck.stdout + summaryCheck.stderr);
+});
+
+test("node --test pattern spellings reuse canonically and agent types invalidates only affected checks", () => {
+  const root = repo(
+    spec(
+      "alpha",
+      ["actionlint", "-config-file", ".github/actionlint.yaml", ".github/workflows/ci.yml"],
+      ["node", "tools/infra-contract/check.ts"],
+      ["node", "--test", "--test-name-pattern", "first", "first.check.mjs"],
+      ["node", "--test", "--test-name-pattern=first", "first.check.mjs"],
+      ["node", "--test", "--test_name_pattern", "first", "first.check.mjs"],
+      ["node", "--test", "--test-name-pattern", "second", "first.check.mjs"],
+      ["node", "--test", "--test-name-pattern=schema", "apps/bot/test/core/data.test.ts"],
+      ["npm", "run", "types", "--workspace", "@tiger/agent"],
+      ["node", "tools/infra-contract/check.ts"],
+      ["node", "--test", "--test-name-pattern=first", "first.check.mjs"],
+      ["actionlint", "-config-file", ".github/actionlint.yaml", ".github/workflows/ci.yml"],
+      ["node", "--test", "--test-name-pattern", "schema", "apps/bot/test/core/data.test.ts"],
+    ),
+  );
+
+  const result = run(root, "--dry-run", "alpha");
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split("\n"), [
+    "Check: actionlint -config-file .github/actionlint.yaml .github/workflows/ci.yml",
+    "Check: node tools/infra-contract/check.ts",
+    "Check: node --test --test-name-pattern first first.check.mjs",
+    "Reuse: node --test --test-name-pattern=first first.check.mjs",
+    "Reuse: node --test --test_name_pattern first first.check.mjs",
+    "Check: node --test --test-name-pattern second first.check.mjs",
+    "Check: node --test --test-name-pattern=schema apps/bot/test/core/data.test.ts",
+    "Check: npm run types --workspace @tiger/agent",
+    "Check: node tools/infra-contract/check.ts",
+    "Check: node --test --test-name-pattern=first first.check.mjs",
+    "Reuse: actionlint -config-file .github/actionlint.yaml .github/workflows/ci.yml",
+    "Reuse: node --test --test-name-pattern schema apps/bot/test/core/data.test.ts",
+  ]);
+});
+
+test("node --test pattern flags do not reuse space-separated dash-prefixed values rejected by Node", () => {
+  const root = repo();
+
+  writeFileSync(
+    join(root, "dash.check.mjs"),
+    [
+      'import { appendFileSync } from "node:fs";',
+      'import { test } from "node:test";',
+      'test("--foo", () => { appendFileSync("calls.log", "dash-foo\\n"); });',
+      'test("other", () => { appendFileSync("calls.log", "other\\n"); });',
+      "",
+    ].join("\n"),
+  );
+
+  writeSpec(
+    root,
+    spec(
+      "dash",
+      ["node", "--test", "--test-name-pattern=--foo", "dash.check.mjs"],
+      ["node", "--test", "--test-name-pattern", "--foo", "dash.check.mjs"],
+    ),
+  );
+
+  const dryRun = run(root, "--dry-run", "dash");
+
+  assert.equal(dryRun.status, 0, dryRun.stderr);
+  assert.deepEqual(dryRun.stdout.trim().split("\n"), [
+    "Check: node --test --test-name-pattern=--foo dash.check.mjs",
+    "Check: node --test --test-name-pattern --foo dash.check.mjs",
+  ]);
+
+  const executed = run(root, "dash");
+
+  assert.equal(executed.status, 1, `expected exit 1, got ${executed.status}\nstdout:\n${executed.stdout}\nstderr:\n${executed.stderr}`);
+  assert.deepEqual(executed.calls, ["dash-foo"]);
+  assert.doesNotMatch(executed.stdout, /^Reuse:/mu);
+  assert.match(executed.stderr, /check failed in family dash with exit status 9:/u);
+
+  writeSpec(
+    root,
+    spec(
+      "dashskip",
+      ["node", "--test", "--test-skip-pattern=--foo", "dash.check.mjs"],
+      ["node", "--test", "--test-skip-pattern", "--foo", "dash.check.mjs"],
+    ),
+  );
+
+  const skipDryRun = run(root, "--dry-run", "dashskip");
+
+  assert.equal(skipDryRun.status, 0, skipDryRun.stderr);
+  assert.deepEqual(skipDryRun.stdout.trim().split("\n"), [
+    "Check: node --test --test-skip-pattern=--foo dash.check.mjs",
+    "Check: node --test --test-skip-pattern --foo dash.check.mjs",
+  ]);
 });

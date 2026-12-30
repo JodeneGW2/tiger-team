@@ -75,72 +75,170 @@ export function runnerOf(file: string): Runner | null {
   return NODE_TEST.test(file) ? "node" : null;
 }
 
-function workspaceTargets(repo: Repo, specifier: string): string[] {
-  const found: string[] = [];
+interface WorkspaceExportRule {
+  readonly key: string;
+  readonly target: string;
+  readonly star: number;
+  readonly prefix: string;
+}
+
+interface WorkspacePackageEntry {
+  readonly file: string;
+  readonly dir: string;
+  readonly name: string;
+  readonly exports: readonly WorkspaceExportRule[];
+}
+
+interface KnownFilesIndex {
+  readonly known: ReadonlySet<string>;
+  readonly knownList: readonly string[];
+  readonly byDir: ReadonlyMap<string, readonly string[]>;
+  readonly workspacePackages: readonly WorkspacePackageEntry[];
+}
+
+function getWorkspacePackages(repo: Repo): readonly WorkspacePackageEntry[] {
+  const entries: WorkspacePackageEntry[] = [];
 
   for (const [file, text] of repo.text) {
     if (!/^packages\/[^/]+\/package\.json$/u.test(file)) continue;
+
     const name = /"name":\s*"([^"]+)"/u.exec(text)?.[1];
 
-    if (name === undefined || (specifier !== name && !specifier.startsWith(`${name}/`))) continue;
-    found.push(file);
-    const subpath = `.${specifier.slice(name.length)}`;
+    if (name === undefined) continue;
 
-    for (const entry of text.matchAll(/"(\.[^"]*)":\s*"(\.\/[^"]+)"/gu)) {
-      const [, key = "", target = ""] = entry;
+    const exports: WorkspaceExportRule[] = [];
+
+    for (const match of text.matchAll(/"(\.[^"]*)":\s*"(\.\/[^"]+)"/gu)) {
+      const [, key = "", target = ""] = match;
       const star = key.indexOf("*");
-      const matches = star === -1 ? key === subpath : subpath.startsWith(key.slice(0, star));
+
+      exports.push({
+        key,
+        target,
+        star,
+        prefix: star === -1 ? key : key.slice(0, star),
+      });
+    }
+
+    entries.push({ file, dir: posix.dirname(file), name, exports });
+  }
+
+  return entries;
+}
+
+function buildKnownFilesIndex(repo: Repo, changed: readonly string[]): KnownFilesIndex {
+  const known = new Set<string>([...repo.files, ...changed]);
+  const knownList = [...known];
+  const byDir = new Map<string, string[]>();
+
+  for (const file of knownList) {
+    for (let slash = file.indexOf("/"); slash !== -1; slash = file.indexOf("/", slash + 1)) {
+      const dir = file.slice(0, slash);
+      const list = byDir.get(dir);
+
+      if (list === undefined) byDir.set(dir, [file]);
+      else list.push(file);
+    }
+  }
+
+  return {
+    known,
+    knownList,
+    byDir,
+    workspacePackages: getWorkspacePackages(repo),
+  };
+}
+
+function workspaceTargets(packages: readonly WorkspacePackageEntry[], specifier: string): string[] {
+  const found: string[] = [];
+
+  for (const pkg of packages) {
+    if (specifier !== pkg.name && !specifier.startsWith(`${pkg.name}/`)) continue;
+
+    found.push(pkg.file);
+    const subpath = `.${specifier.slice(pkg.name.length)}`;
+
+    for (const rule of pkg.exports) {
+      const matches = rule.star === -1 ? rule.key === subpath : subpath.startsWith(rule.prefix);
 
       if (!matches) continue;
-      const filled = star === -1 ? target : target.replace("*", subpath.slice(star));
 
-      found.push(posix.join(posix.dirname(file), filled));
+      const filled = rule.star === -1 ? rule.target : rule.target.replace("*", subpath.slice(rule.star));
+
+      found.push(posix.join(pkg.dir, filled));
     }
   }
 
   return found;
 }
 
-function pathsAt(known: ReadonlySet<string>, base: string, from: string): string[] {
+function pathsAt(index: KnownFilesIndex, base: string, from: string): readonly string[] {
   const clean = base.replace(/\/$/u, "");
 
-  if (clean === "" || clean === ".") return ROOT_SCANNERS.has(from) ? [...known] : [];
+  if (clean === "" || clean === ".") return ROOT_SCANNERS.has(from) ? index.knownList : [];
 
   if (clean.startsWith("..")) return [];
 
-  const files = [clean, `${clean}.ts`, `${clean}/index.ts`, clean.replace(/\.js$/u, ".ts")].filter((file) => known.has(file));
+  const exact: string[] = [];
 
-  if (files.length > 0) return files;
+  if (index.known.has(clean)) exact.push(clean);
 
-  return [...known].filter((file) => file.startsWith(`${clean}/`));
-}
+  const asTs = `${clean}.ts`;
 
-function targetsOf(repo: Repo, known: ReadonlySet<string>, from: string, literal: string): string[] {
-  if (literal.startsWith("@tiger/")) return workspaceTargets(repo, literal);
+  if (index.known.has(asTs)) exact.push(asTs);
 
-  if (literal.startsWith(".")) {
-    const beside = pathsAt(known, posix.join(posix.dirname(from), literal), from);
+  const asIndex = `${clean}/index.ts`;
 
-    return literal.startsWith("./") && ROOTED.test(literal.slice(2)) ? [...beside, ...pathsAt(known, posix.normalize(literal), from)] : beside;
+  if (index.known.has(asIndex)) exact.push(asIndex);
+
+  if (clean.endsWith(".js")) {
+    const jsToTs = `${clean.slice(0, -3)}.ts`;
+
+    if (index.known.has(jsToTs)) exact.push(jsToTs);
   }
 
-  return ROOTED.test(literal) ? pathsAt(known, posix.normalize(literal), from) : [];
+  if (exact.length > 0) return exact;
+
+  return index.byDir.get(clean) ?? [];
+}
+
+function targetsOf(index: KnownFilesIndex, from: string, literal: string): readonly string[] {
+  if (literal.startsWith("@tiger/")) return workspaceTargets(index.workspacePackages, literal);
+
+  if (literal.startsWith(".")) {
+    const beside = pathsAt(index, posix.join(posix.dirname(from), literal), from);
+
+    return literal.startsWith("./") && ROOTED.test(literal.slice(2))
+      ? [...beside, ...pathsAt(index, posix.normalize(literal), from)]
+      : beside;
+  }
+
+  return ROOTED.test(literal) ? pathsAt(index, posix.normalize(literal), from) : [];
 }
 
 export function importers(repo: Repo, changed: readonly string[] = []): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>();
-  const known = new Set([...repo.files, ...changed]);
+  const index = buildKnownFilesIndex(repo, changed);
 
   for (const [file, text] of repo.text) {
     if (!SOURCE_FILE.test(file)) continue;
 
-    for (const match of text.matchAll(TEST_FILE.test(file) ? LITERAL : IMPORT)) {
-      for (const target of targetsOf(repo, known, file, match[2] ?? "")) {
+    const isTest = TEST_FILE.test(file);
+
+    if (!isTest && !text.includes("from") && !text.includes("import")) continue;
+
+    for (const match of text.matchAll(isTest ? LITERAL : IMPORT)) {
+      for (const target of targetsOf(index, file, match[2] ?? "")) {
         if (target === file) continue;
-        const dependents = result.get(target) ?? new Set<string>();
+
+        let dependents = result.get(target);
+
+        if (dependents === undefined) {
+          dependents = new Set<string>();
+          result.set(target, dependents);
+        }
 
         dependents.add(file);
-        result.set(target, dependents);
       }
     }
   }
@@ -148,7 +246,7 @@ export function importers(repo: Repo, changed: readonly string[] = []): Map<stri
   return result;
 }
 
-function reachedFiles(repo: Repo, changed: readonly string[], tests: readonly string[]): Set<string> {
+function computeReachedFiles(repo: Repo, changed: readonly string[], tests: readonly string[]): Set<string> {
   const reached = new Set(changed);
   const queue = [...changed];
   const by = importers(repo, changed);
@@ -178,15 +276,26 @@ function reachedFiles(repo: Repo, changed: readonly string[], tests: readonly st
   return reached;
 }
 
+function affectedTestsWithReached(
+  changed: readonly string[],
+  tests: readonly string[],
+  getReached: () => ReadonlySet<string>,
+): string[] {
+  if (changed.length === 0) return [];
+
+  if (changed.some((file) => EVERYTHING_PATH.test(file))) return [...tests];
+
+  const reached = getReached();
+
+  return tests.filter((file) => reached.has(file)).sort();
+}
+
 export function affectedTests(repo: Repo, changed: readonly string[]): string[] {
   if (changed.length === 0) return [];
 
   const tests = repo.files.filter((file) => runnerOf(file) !== null);
 
-  if (changed.some((file) => EVERYTHING_PATH.test(file))) return tests;
-  const reached = reachedFiles(repo, changed, tests);
-
-  return tests.filter((file) => reached.has(file)).sort();
+  return affectedTestsWithReached(changed, tests, () => computeReachedFiles(repo, changed, tests));
 }
 
 export function shouldRunWorkflowTests(
@@ -225,12 +334,13 @@ function configReferencesReached(repo: Repo, project: string, reached: ReadonlyS
   return false;
 }
 
-export function coherencePlan(
+function coherencePlanWithReached(
   repo: Repo,
   changed: readonly string[],
   projects: readonly string[],
-  full = false,
-  deleted?: ReadonlySet<string>,
+  full: boolean,
+  deleted: ReadonlySet<string> | undefined,
+  getReached: () => ReadonlySet<string>,
 ): CoherencePlan {
   if (full || changed.some((file) => COHERENCE_FULL_PATH.test(file))) {
     return { mode: "full", runHooksTest: true, runHelperTests: true };
@@ -244,8 +354,7 @@ export function coherencePlan(
 
   if (changed.length === 0) return { mode: "none", runHooksTest: false, runHelperTests: false };
 
-  const tests = repo.files.filter((file) => runnerOf(file) !== null);
-  const reached = reachedFiles(repo, changed, tests);
+  const reached = getReached();
   const selected = new Set<string>();
 
   for (const project of projects) {
@@ -266,6 +375,20 @@ export function coherencePlan(
   if (selected.size === 0) return { mode: "none", runHooksTest, runHelperTests };
 
   return { mode: "projects", projects: [...selected].sort(), runHooksTest, runHelperTests };
+}
+
+export function coherencePlan(
+  repo: Repo,
+  changed: readonly string[],
+  projects: readonly string[],
+  full = false,
+  deleted?: ReadonlySet<string>,
+): CoherencePlan {
+  return coherencePlanWithReached(repo, changed, projects, full, deleted, () => {
+    const tests = repo.files.filter((file) => runnerOf(file) !== null);
+
+    return computeReachedFiles(repo, changed, tests);
+  });
 }
 
 function readCoherenceProjects(root: string): string[] {
@@ -391,9 +514,18 @@ function main(argv: readonly string[]): number {
     ? { files: [], text: new Map() }
     : readRepo(root, file => SOURCE_FILE.test(file) || /^packages\/[^/]+\/package\.json$/u.test(file) || /(?:^|\/)coherence\.config\.json$/u.test(file));
 
-  const chosen = affectedTests(repo, changed);
+  const tests = repo.files.filter((file) => runnerOf(file) !== null);
+  let sharedReached: Set<string> | undefined;
+
+  const getSharedReached = (): ReadonlySet<string> => {
+    sharedReached ??= computeReachedFiles(repo, changed, tests);
+
+    return sharedReached;
+  };
+
+  const chosen = affectedTestsWithReached(changed, tests, getSharedReached);
   const projects = readCoherenceProjects(root);
-  const coherence = coherencePlan(repo, changed, projects, full, deleted);
+  const coherence = coherencePlanWithReached(repo, changed, projects, full, deleted, getSharedReached);
   const alreadyRunsWorkflow = shouldRunWorkflowTests(changed, full, repo, deleted);
 
   const docScanCandidates = alreadyRunsWorkflow
