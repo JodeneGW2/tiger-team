@@ -3,16 +3,23 @@ package combatlog
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
+	"math/bits"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
 
+var readerPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, lineBuffer) },
+}
+
 const (
-	// fallbackIdle is the quiet time that ends a pull when the log has no ENCOUNTER_START.
+	// fallbackIdle is the quiet time that ends a pull without ENCOUNTER_END.
 	fallbackIdle = 20 * time.Second
 	// fallbackMin is the shortest pull that the fallback keeps, and it also needs a player death.
 	fallbackMin = 30 * time.Second
@@ -33,6 +40,9 @@ const (
 	kindEncounterEnd
 	kindSwing
 	kindSpellDamage
+	kindPeriodic
+	kindSpellMissed
+	kindBroken
 	kindEnvironment
 	kindHeal
 	kindDied
@@ -45,7 +55,13 @@ const (
 
 func lookupKind(b []byte) kind {
 	switch string(b) {
-	case "SPELL_DAMAGE", "SPELL_PERIODIC_DAMAGE", "RANGE_DAMAGE":
+	case "SPELL_MISSED":
+		return kindSpellMissed
+	case "SPELL_AURA_BROKEN_SPELL":
+		return kindBroken
+	case "SPELL_PERIODIC_DAMAGE":
+		return kindPeriodic
+	case "SPELL_DAMAGE", "RANGE_DAMAGE":
 		return kindSpellDamage
 	case "SPELL_HEAL", "SPELL_PERIODIC_HEAL":
 		return kindHeal
@@ -132,18 +148,21 @@ type Parser struct {
 	sawEncounter bool
 	done         []Pull
 
-	fields [][]byte
-	names  map[string]string
-	guids  map[string]string
+	fields   [][]byte
+	fieldBuf [48][]byte
+	names    map[string]string
+	guids    map[string]string
 
-	// Cached minute start in unix milliseconds to avoid time.Date on every line.
-	stampValid  bool
-	stampYear   int
-	stampMonth  int
-	stampDay    int
-	stampHour   int
-	stampMinute int
-	stampBaseMS int64
+	// Cached minute start in unix milliseconds to avoid time.Date and date re-parsing on every line.
+	stampValid     bool
+	stampYear      int
+	stampMonth     int
+	stampDay       int
+	stampHour      int
+	stampMinute    int
+	stampBaseMS    int64
+	stampPrefix    [24]byte
+	stampPrefixLen int
 
 	// Bad counts the lines that the parser could not use.
 	Bad int
@@ -157,6 +176,7 @@ func NewParser(opts Options) *Parser {
 		names: map[string]string{},
 		guids: map[string]string{},
 	}
+	p.fields = p.fieldBuf[:0]
 
 	if p.loc == nil {
 		p.loc = time.Local
@@ -185,8 +205,12 @@ func (p *Parser) Take() []Pull {
 	return out
 }
 
-// CloseIdle ends a pull of the fallback that had no event for a while before now.
+// CloseIdle ends a pull when the log stops before ENCOUNTER_END.
 func (p *Parser) CloseIdle(now time.Time) {
+	if p.current != nil && now.UnixMilli()-p.current.last >= fallbackIdle.Milliseconds() {
+		p.finished(p.current.finish(p.current.last, ResultUnknown))
+		p.current = nil
+	}
 	if p.segment != nil && now.UnixMilli()-p.segment.last >= fallbackIdle.Milliseconds() {
 		p.closeSegment()
 	}
@@ -258,7 +282,12 @@ func (p *Parser) Feed(r *bufio.Reader, final bool) (int64, error) {
 func Parse(r io.Reader, opts Options) ([]Pull, error) {
 	p := NewParser(opts)
 
-	if _, err := p.Feed(bufio.NewReaderSize(r, lineBuffer), true); err != nil {
+	br := readerPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	_, err := p.Feed(br, true)
+	br.Reset(nil)
+	readerPool.Put(br)
+	if err != nil {
 		return nil, err
 	}
 
@@ -289,12 +318,14 @@ func capPulls(pulls []Pull) []Pull {
 
 // Line reads one line of the log.
 func (p *Parser) Line(line []byte) {
-	line = bytes.TrimRight(line, "\r\n")
+	for len(line) > 0 && (line[len(line)-1] == '\n' || line[len(line)-1] == '\r') {
+		line = line[:len(line)-1]
+	}
 	if len(line) == 0 {
 		return
 	}
 
-	gap := bytes.Index(line, []byte("  "))
+	gap := findDoubleSpace(line)
 
 	if gap <= 0 {
 		p.Bad++
@@ -303,7 +334,7 @@ func (p *Parser) Line(line []byte) {
 	}
 
 	rest := line[gap+2:]
-	comma := bytes.IndexByte(rest, ',')
+	comma := findByte(rest, ',')
 
 	if comma < 0 {
 		return
@@ -334,6 +365,25 @@ func (p *Parser) Line(line []byte) {
 	}
 }
 
+func findDoubleSpace(b []byte) int {
+	n := len(b) - 1
+	for i := 0; i < n; i++ {
+		if b[i] == ' ' && b[i+1] == ' ' {
+			return i
+		}
+	}
+	return -1
+}
+
+func findByte(b []byte, target byte) int {
+	for i := 0; i < len(b); i++ {
+		if b[i] == target {
+			return i
+		}
+	}
+	return -1
+}
+
 // event returns false when a line of a known kind is too short or has a number that is not one.
 func (p *Parser) event(k kind, f [][]byte, t int64) bool {
 	switch k {
@@ -344,14 +394,19 @@ func (p *Parser) event(k kind, f [][]byte, t int64) bool {
 	}
 
 	a := p.active(k, f, t)
+	if a != nil && !a.inferred {
+		a.last = max(a.last, t)
+	}
 
 	switch k {
 	case kindSwing:
-		return p.damage(a, f, 0, "Melee", t)
-	case kindSpellDamage:
-		return p.damage(a, f, 3, "", t)
+		return p.damage(a, f, 0, "Melee", t, false)
+	case kindSpellDamage, kindPeriodic:
+		return p.damage(a, f, 3, "", t, k == kindPeriodic)
+	case kindSpellMissed, kindBroken:
+		return p.control(a, k, f, t)
 	case kindEnvironment:
-		return p.damage(a, f, 1, "", t)
+		return p.damage(a, f, 1, "", t, false)
 	case kindHeal:
 		return p.heal(a, f, t)
 	case kindDied:
@@ -385,7 +440,7 @@ func (p *Parser) active(k kind, f [][]byte, t int64) *acc {
 		p.closeSegment()
 	}
 
-	if p.segment == nil && (k == kindSwing || k == kindSpellDamage) && len(f) >= 8 {
+	if p.segment == nil && (k == kindSwing || k == kindSpellDamage || k == kindPeriodic) && len(f) >= 8 {
 		if (isPlayer(f[0]) && isEnemy(f[4])) || (isEnemy(f[0]) && isPlayer(f[4])) {
 			p.segment = newAcc(t)
 			p.segment.inferred = true
@@ -463,7 +518,7 @@ func (p *Parser) encounterEnd(f [][]byte, t int64) bool {
 
 // damage reads SWING_DAMAGE, SPELL_DAMAGE and ENVIRONMENTAL_DAMAGE. prefix is the number of fields
 // of the prefix that follows the eight base fields.
-func (p *Parser) damage(a *acc, f [][]byte, prefix int, spell string, t int64) bool {
+func (p *Parser) damage(a *acc, f [][]byte, prefix int, spell string, t int64, periodic bool) bool {
 	if len(f) < 8+prefix {
 		return false
 	}
@@ -489,44 +544,52 @@ func (p *Parser) damage(a *acc, f [][]byte, prefix int, spell string, t int64) b
 
 	amount, over := max(number(tail[0]), 0), max(number(tail[overIndex]), 0)
 
-	switch {
-	case prefix == 3:
-		spell = p.nameBytes(unquoteBytes(f[9]))
-	case prefix == 1:
-		spell = p.name("Environment: " + string(unquoteBytes(f[8])))
-	}
-
 	srcGUIDBytes, dstGUIDBytes := f[0], f[4]
+	var hintGUID []byte
+	var hintPlayer *player
 
 	switch {
 	case isPlayer(dstGUIDBytes):
 		source := "Environment"
 
-		if prefix != 1 {
+		switch prefix {
+		case 3:
+			spell = p.nameBytes(unquoteBytes(f[9]))
+			source = p.display(srcGUIDBytes, f[1])
+		case 1:
+			spell = p.name("Environment: " + string(unquoteBytes(f[8])))
+		default:
 			source = p.display(srcGUIDBytes, f[1])
 		}
 
-		dstGUID := p.guid(dstGUIDBytes)
-		targetName := p.display(dstGUIDBytes, f[5])
-		a.damageTaken(dstGUID, targetName, source, spell, amount, over, t)
+		pl := p.playerByBytes(a, dstGUIDBytes, f[5])
+		a.damageTakenPlayer(pl, source, spell, amount, over, t)
+		hintGUID, hintPlayer = dstGUIDBytes, pl
+		if periodic && amount > 0 && isEnemy(srcGUIDBytes) {
+			a.tickPlayer(pl, p.guid(srcGUIDBytes), spell, t)
+		}
 		if prefix == 0 {
-			if isEnemy(srcGUIDBytes) {
-				a.checkParrySwing(p.guid(srcGUIDBytes), t)
+			if len(a.lastParryBy) > 0 && isEnemy(srcGUIDBytes) {
+				a.checkParrySwingBytes(srcGUIDBytes, t)
 			}
 			critIdx, crushIdx := overIndex+5, overIndex+7
 			if crushIdx < len(tail) && isFlag(tail[crushIdx]) {
-				a.addTankSpike(TankSpike{T: t, Target: targetName, Source: source, Amount: amount, Kind: "crush"})
+				a.addTankSpike(TankSpike{T: t, Target: p.display(dstGUIDBytes, f[5]), Source: source, Amount: amount, Kind: "crush"})
 			} else if critIdx < len(tail) && isFlag(tail[critIdx]) {
-				a.addTankSpike(TankSpike{T: t, Target: targetName, Source: source, Amount: amount, Kind: "crit"})
+				a.addTankSpike(TankSpike{T: t, Target: p.display(dstGUIDBytes, f[5]), Source: source, Amount: amount, Kind: "crit"})
 			}
 		}
 		a.last = max(a.last, t)
 	case isPlayer(srcGUIDBytes):
-		srcGUID := p.guid(srcGUIDBytes)
-		a.damageDone(srcGUID, p.display(srcGUIDBytes, f[1]), amount, over)
+		pl := p.playerByBytes(a, srcGUIDBytes, f[1])
+		a.damageDonePlayer(pl, amount, over)
+		hintGUID, hintPlayer = srcGUIDBytes, pl
 
 		if a.inferred && isEnemy(dstGUIDBytes) {
 			name := p.nameBytes(unquoteBytes(f[5]))
+			if a.enemies == nil {
+				a.enemies = map[string]int64{}
+			}
 			if _, known := a.enemies[name]; known || len(a.enemies) < maxPlayers {
 				a.enemies[name] += effective(amount, over)
 			}
@@ -535,6 +598,7 @@ func (p *Parser) damage(a *acc, f [][]byte, prefix int, spell string, t int64) b
 		a.last = max(a.last, t)
 	}
 
+	a.mana(f[8+prefix:len(f)-len(tail)], t, hintGUID, hintPlayer)
 	return true
 }
 
@@ -566,10 +630,20 @@ func (p *Parser) heal(a *acc, f [][]byte, t int64) bool {
 	var healer *player
 
 	if isPlayer(f[0]) {
-		healer = a.player(p.guid(f[0]), source)
+		if h, ok := a.players[string(f[0])]; ok {
+			healer = h
+		} else {
+			healer = a.player(p.guid(f[0]), source)
+		}
 	}
 
-	a.heal(healer, a.player(p.guid(f[4]), p.display(f[4], f[5])), spell, source, amount, over, t)
+	target := p.playerByBytes(a, f[4], f[5])
+	a.heal(healer, target, spell, source, amount, over, t)
+	if healer != nil {
+		a.mana(f[11:len(f)-len(tail)], t, f[0], healer)
+	} else {
+		a.mana(f[11:len(f)-len(tail)], t, f[4], target)
+	}
 
 	return true
 }
@@ -583,12 +657,49 @@ func (p *Parser) died(a *acc, f [][]byte, t int64) bool {
 		return true
 	}
 
-	dstGUID := p.guid(f[4])
-	if pl := a.player(dstGUID, p.display(f[4], f[5])); pl != nil {
-		a.died(dstGUID, pl, t)
+	if pl := p.playerByBytes(a, f[4], f[5]); pl != nil {
+		a.diedBytes(f[4], pl, t)
 		a.last = max(a.last, t)
 	}
 
+	return true
+}
+
+func (p *Parser) control(a *acc, k kind, f [][]byte, t int64) bool {
+	if len(f) < 12 || (k == kindBroken && len(f) < 14) {
+		return false
+	}
+	if a == nil || !(isPlayer(f[0]) || isPet(f[0])) || !isEnemy(f[4]) {
+		return true
+	}
+	if k == kindSpellMissed {
+		if len(a.resists) >= maxActions || !bytes.Equal(unquoteBytes(f[11]), []byte("RESIST")) {
+			return true
+		}
+		spell := p.nameBytes(unquoteBytes(f[9]))
+		var kind string
+		switch spell {
+		case "Growl", "Taunt", "Challenging Roar", "Challenging Shout", "Mocking Blow":
+			kind = "taunt_resist"
+		case "Kick", "Pummel", "Shield Bash", "Counterspell", "Earth Shock", "Rebuke":
+			kind = "interrupt_resist"
+		default:
+			return true
+		}
+		a.addResist(Cause{T: a.rel(t), Kind: kind, Source: p.display(f[0], f[1]), Target: p.display(f[4], f[5]), Spell: spell})
+	} else {
+		if len(a.breaks) >= maxActions {
+			return true
+		}
+		spell := p.nameBytes(unquoteBytes(f[9]))
+		switch spell {
+		case "Polymorph", "Sap", "Freezing Trap", "Freezing Trap Effect", "Hibernate", "Shackle Undead", "Banish", "Fear", "Seduction":
+			a.addBreak(Cause{
+				T: a.rel(t), Kind: "cc_break", Source: p.display(f[0], f[1]), Target: p.display(f[4], f[5]),
+				Spell: spell, Extra: p.nameBytes(unquoteBytes(f[12])),
+			})
+		}
+	}
 	return true
 }
 
@@ -610,6 +721,9 @@ func (p *Parser) action(a *acc, f [][]byte, t int64, interrupt bool) bool {
 	srcGUID := p.guid(f[0])
 	if interrupt {
 		if action.Extra != "" {
+			if a.interruptSet == nil {
+				a.interruptSet = map[string]bool{}
+			}
 			a.interruptSet[action.Extra] = true
 		}
 		a.interrupt.add(a, srcGUID, action)
@@ -632,6 +746,10 @@ func (p *Parser) cast(a *acc, f [][]byte, t int64) bool {
 		return true
 	}
 
+	if len(f) >= 27 && isPlayer(f[0]) && bytes.Equal(f[0], f[11]) {
+		pl := p.playerByBytes(a, f[0], f[1])
+		a.mana(f[11:], t, f[0], pl)
+	}
 	nameBytes := unquoteBytes(f[9])
 
 	if !isPlayer(f[0]) {
@@ -641,8 +759,11 @@ func (p *Parser) cast(a *acc, f [][]byte, t int64) bool {
 		return true
 	}
 
-	if bytes.Equal(nameBytes, []byte("Feign Death")) {
+	if string(nameBytes) == "Feign Death" {
 		srcGUID := p.guid(f[0])
+		if a.feign == nil {
+			a.feign = map[string]int64{}
+		}
 		if _, known := a.feign[srcGUID]; known || len(a.feign) < maxPlayers {
 			a.feign[srcGUID] = t
 		}
@@ -650,18 +771,22 @@ func (p *Parser) cast(a *acc, f [][]byte, t int64) bool {
 		return true
 	}
 
-	if label, ok := sustainSpells[string(nameBytes)]; ok {
-		a.addSustain(SustainUse{T: t, Who: p.display(f[0], f[1]), Spell: label})
+	if len(a.sustain) < maxSustain {
+		if label, ok := sustainSpells[string(nameBytes)]; ok {
+			a.addSustain(SustainUse{T: t, Who: p.display(f[0], f[1]), Spell: label})
+		}
 	}
 
-	kind, ok := raidCooldowns[string(nameBytes)]
+	if len(a.cooldowns) < maxCooldowns {
+		kind, ok := raidCooldowns[string(nameBytes)]
 
-	if !ok && bytes.HasPrefix(nameBytes, []byte("Soulstone")) {
-		kind, ok = "bres", true
-	}
+		if !ok && bytes.HasPrefix(nameBytes, []byte("Soulstone")) {
+			kind, ok = "bres", true
+		}
 
-	if ok {
-		a.cooldown(Cooldown{T: t, Who: p.display(f[0], f[1]), Spell: p.nameBytes(nameBytes), Kind: kind})
+		if ok {
+			a.cooldown(Cooldown{T: t, Who: p.display(f[0], f[1]), Spell: p.nameBytes(nameBytes), Kind: kind})
+		}
 	}
 
 	return true
@@ -676,7 +801,7 @@ func (p *Parser) swingMissed(a *acc, f [][]byte, t int64) bool {
 		return true
 	}
 
-	if bytes.Equal(unquoteBytes(f[8]), []byte("PARRY")) {
+	if string(unquoteBytes(f[8])) == "PARRY" {
 		a.addParry(p.guid(f[4]), ParryEvent{T: t, Who: p.display(f[0], f[1]), Target: p.display(f[4], f[5])})
 	}
 
@@ -692,7 +817,7 @@ func (p *Parser) auraApplied(a *acc, f [][]byte, t int64) bool {
 		return true
 	}
 
-	if bytes.Equal(unquoteBytes(f[11]), []byte("DEBUFF")) {
+	if string(unquoteBytes(f[11])) == "DEBUFF" {
 		if spell := p.nameBytes(unquoteBytes(f[9])); spell != "" {
 			a.recordDebuff(p.guid(f[4]), spell, t)
 		}
@@ -702,12 +827,19 @@ func (p *Parser) auraApplied(a *acc, f [][]byte, t int64) bool {
 }
 
 func isFlag(v []byte) bool {
-	return (len(v) == 1 && v[0] == '1') || bytes.Equal(v, []byte("true")) || bytes.Equal(v, []byte("TRUE"))
+	return (len(v) == 1 && v[0] == '1') || string(v) == "true" || string(v) == "TRUE"
 }
 
 // stamp reads the time of a line: "M/D HH:MM:SS.mmm", or "M/D/YYYY HH:MM:SS.mmm-Z" on newer clients.
 // A line that is not valid changes nothing in the parser.
 func (p *Parser) stamp(b []byte) (int64, bool) {
+	if p.stampValid && p.stampPrefixLen > 0 && len(b) > p.stampPrefixLen &&
+		bytes.Equal(b[:p.stampPrefixLen], p.stampPrefix[:p.stampPrefixLen]) {
+		if sec, ms, ok := parseSecMillis(b[p.stampPrefixLen:]); ok {
+			return p.stampBaseMS + int64(sec)*1000 + int64(ms), true
+		}
+	}
+
 	space := bytes.IndexByte(b, ' ')
 	if space <= 0 || space+1 >= len(b) {
 		return 0, false
@@ -811,7 +943,59 @@ func (p *Parser) stamp(b []byte) (int64, bool) {
 		p.stampValid = true
 	}
 
+	prefixLen := space + 1 + c2 + 1
+	if prefixLen <= len(p.stampPrefix) {
+		copy(p.stampPrefix[:prefixLen], b[:prefixLen])
+		p.stampPrefixLen = prefixLen
+	} else {
+		p.stampPrefixLen = 0
+	}
+
 	return p.stampBaseMS + int64(second)*1000 + int64(millis), true
+}
+
+func parseSecMillis(b []byte) (int, int, bool) {
+	if len(b) >= 6 && b[2] == '.' && (len(b) == 6 || b[6] == '-' || b[6] == '+') {
+		d0, d1 := b[0]-'0', b[1]-'0'
+		m0, m1, m2 := b[3]-'0', b[4]-'0', b[5]-'0'
+		if d0 <= 9 && d1 <= 9 && m0 <= 9 && m1 <= 9 && m2 <= 9 {
+			sec := int(d0)*10 + int(d1)
+			if sec <= 60 {
+				return sec, int(m0)*100 + int(m1)*10 + int(m2), true
+			}
+		}
+	}
+	for i, c := range b {
+		if c == '-' || c == '+' {
+			b = b[:i]
+			break
+		}
+	}
+	dot := findByte(b, '.')
+	secBytes := b
+	var frac []byte
+	if dot >= 0 {
+		secBytes = b[:dot]
+		frac = b[dot+1:]
+	}
+	sec, ok := parseUint(secBytes)
+	if !ok || sec < 0 || sec > 60 {
+		return 0, 0, false
+	}
+	millis := 0
+	if len(frac) > 0 {
+		for i := 0; i < 3; i++ {
+			millis *= 10
+			if i < len(frac) {
+				c := frac[i]
+				if c < '0' || c > '9' {
+					return 0, 0, false
+				}
+				millis += int(c - '0')
+			}
+		}
+	}
+	return sec, millis, true
 }
 
 func parseUint(b []byte) (int, bool) {
@@ -843,7 +1027,7 @@ func withoutAdvanced(rest [][]byte, minTail, maxTail int) ([][]byte, bool) {
 
 	// The block ends with the position, the facing and the level. The position and the facing are the only
 	// fields with a dot, because the rest of the event is whole numbers and words.
-	if last := lastWithDot(rest); last >= 0 {
+	if last := lastWithDot(rest, min(len(rest)-minTail-1, maxAdvanced)); last >= 0 {
 		if n := last + 2; len(rest)-n >= minTail && len(rest)-n <= maxTail && isNumber(rest[n]) {
 			return rest[n:], true
 		}
@@ -858,10 +1042,13 @@ func withoutAdvanced(rest [][]byte, minTail, maxTail int) ([][]byte, bool) {
 	return nil, false
 }
 
-func lastWithDot(fields [][]byte) int {
-	for i := min(len(fields), maxAdvanced) - 1; i >= 0; i-- {
-		if bytes.IndexByte(fields[i], '.') >= 0 {
-			return i
+func lastWithDot(fields [][]byte, limit int) int {
+	for i := limit - 1; i >= 0; i-- {
+		f := fields[i]
+		for j := 0; j < len(f); j++ {
+			if f[j] == '.' {
+				return i
+			}
 		}
 	}
 
@@ -869,9 +1056,19 @@ func lastWithDot(fields [][]byte) int {
 }
 
 func parseIntBytes(b []byte) (int64, bool) {
-	b = bytes.Trim(b, " \t\r\n")
 	if len(b) == 0 {
 		return 0, false
+	}
+	if b[0] <= ' ' || b[len(b)-1] <= ' ' {
+		for len(b) > 0 && (b[0] == ' ' || b[0] == '\t' || b[0] == '\r' || b[0] == '\n') {
+			b = b[1:]
+		}
+		for len(b) > 0 && (b[len(b)-1] == ' ' || b[len(b)-1] == '\t' || b[len(b)-1] == '\r' || b[len(b)-1] == '\n') {
+			b = b[:len(b)-1]
+		}
+		if len(b) == 0 {
+			return 0, false
+		}
 	}
 	neg := false
 	switch b[0] {
@@ -912,66 +1109,128 @@ func isNumber(b []byte) bool {
 	return ok
 }
 
+var fieldStop = [256]uint8{
+	',': 1,
+	'"': 2,
+	'(': 3,
+	'[': 3,
+}
+
+const (
+	swarLo    uint64 = 0x0101010101010101
+	swarHi    uint64 = 0x8080808080808080
+	swarComma uint64 = 0x2c2c2c2c2c2c2c2c
+	swarQuote uint64 = 0x2222222222222222
+	swarParen uint64 = 0x2828282828282828
+	swarBrack uint64 = 0x5b5b5b5b5b5b5b5b
+)
+
 // splitFields splits a line at the commas that are outside of quotes, brackets and parentheses. A quote
 // with a backslash before it is part of the name. A backslash before a backslash is one backslash.
 func splitFields(dst [][]byte, s []byte) [][]byte {
-	// Fast path: when the line has no brackets or parentheses (99.99% of combat log lines),
-	// jump between commas and quotes using SIMD bytes.IndexByte.
-	if bytes.IndexByte(s, '(') < 0 && bytes.IndexByte(s, '[') < 0 {
-		start := 0
-		n := len(s)
-		for start < n {
-			if s[start] == '"' {
-				i := start + 1
-				for i < n {
-					q := bytes.IndexByte(s[i:], '"')
-					if q < 0 {
-						return append(dst, s[start:])
+	n := len(s)
+	out := dst[:cap(dst)]
+	k := len(dst)
+	start := 0
+	i := 0
+	for i < n {
+		for i+8 <= n {
+			v := binary.LittleEndian.Uint64(s[i:])
+			xc := v ^ swarComma
+			xq := v ^ swarQuote
+			xp := v ^ swarParen
+			xb := v ^ swarBrack
+			mc := (xc - swarLo) &^ xc & swarHi
+			ms := (((xq - swarLo) &^ xq) | ((xp - swarLo) &^ xp) | ((xb - swarLo) &^ xb)) & swarHi
+			if (mc | ms) == 0 {
+				i += 8
+				continue
+			}
+			if ms == 0 {
+				// Common case: one or more commas in this 8-byte word and no quotes or brackets.
+				// Verify the byte in-register because a zero-byte borrow can mark a following '-' (0x2d).
+				for mc != 0 {
+					tz := bits.TrailingZeros64(mc)
+					if byte(v>>(uint(tz)-7)) == ',' {
+						pos := i + tz>>3
+						if k < len(out) {
+							out[k] = s[start:pos]
+							k++
+						} else {
+							out = append(out, s[start:pos])
+							out = out[:cap(out)]
+							k++
+						}
+						start = pos + 1
 					}
-					pos := i + q
-					if pos == start+1 || s[pos-1] != '\\' {
-						i = pos + 1
-						break
-					}
-					bs := 0
-					for k := pos - 1; k >= start+1 && s[k] == '\\'; k-- {
-						bs++
-					}
-					i = pos + 1
-					if bs%2 == 0 {
-						break
-					}
+					mc &= mc - 1
 				}
-				if i < n && s[i] == ',' {
-					dst = append(dst, s[start:i])
-					start = i + 1
+				i += 8
+				continue
+			}
+			i += bits.TrailingZeros64(mc|ms) >> 3
+			goto handleSpecial
+		}
+		for i < n && fieldStop[s[i]] == 0 {
+			i++
+		}
+		if i >= n {
+			break
+		}
+	handleSpecial:
+		switch s[i] {
+		case ',':
+			if k < len(out) {
+				out[k] = s[start:i]
+				k++
+			} else {
+				out = append(out, s[start:i])
+				out = out[:cap(out)]
+				k++
+			}
+			i++
+			start = i
+		case '"':
+			i++
+			for i+8 <= n {
+				v := binary.LittleEndian.Uint64(s[i:])
+				xq := v ^ swarQuote
+				xb := v ^ 0x5c5c5c5c5c5c5c5c
+				m := (((xq - swarLo) &^ xq) | ((xb - swarLo) &^ xb)) & swarHi
+				if m == 0 {
+					i += 8
 					continue
 				}
-				if i >= n {
-					return append(dst, s[start:])
+				i += bits.TrailingZeros64(m) >> 3
+				break
+			}
+			for i < n {
+				c := s[i]
+				if c == '"' {
+					i++
+					break
 				}
-				return splitFieldsSlow(dst, s, start)
+				if c == '\\' {
+					i += 2
+					continue
+				}
+				i++
 			}
-			c := bytes.IndexByte(s[start:], ',')
-			if c < 0 {
-				return append(dst, s[start:])
-			}
-			if bytes.IndexByte(s[start:start+c], '"') >= 0 {
-				return splitFieldsSlow(dst, s, start)
-			}
-			dst = append(dst, s[start:start+c])
-			start += c + 1
+		default:
+			return splitFieldsSlow(out[:k], s, start, i)
 		}
-		return append(dst, s[start:])
 	}
-
-	return splitFieldsSlow(dst, s, 0)
+	if k < len(out) {
+		out[k] = s[start:]
+		return out[:k+1]
+	}
+	return append(out[:k], s[start:])
 }
 
-func splitFieldsSlow(dst [][]byte, s []byte, start int) [][]byte {
+func splitFieldsSlow(dst [][]byte, s []byte, start, pos int) [][]byte {
 	depth, quoted := 0, false
 
-	for i := start; i < len(s); i++ {
+	for i := pos; i < len(s); i++ {
 		switch c := s[i]; {
 		case quoted && c == '\\' && i+1 < len(s):
 			i++
@@ -1000,7 +1259,7 @@ func unquoteBytes(s []byte) []byte {
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		s = s[1 : len(s)-1]
 
-		if bytes.IndexByte(s, '\\') >= 0 {
+		if findByte(s, '\\') >= 0 {
 			out := make([]byte, 0, len(s))
 			for i := 0; i < len(s); i++ {
 				if s[i] == '\\' && i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\\') {
@@ -1028,12 +1287,20 @@ func number(b []byte) int64 {
 	return n
 }
 
-func isPlayer(guid []byte) bool { return bytes.HasPrefix(guid, []byte("Player-")) }
+func isPlayer(guid []byte) bool { return len(guid) >= 7 && string(guid[:7]) == "Player-" }
 
-func isPet(guid []byte) bool { return bytes.HasPrefix(guid, []byte("Pet-")) }
+func isPet(guid []byte) bool { return len(guid) >= 4 && string(guid[:4]) == "Pet-" }
 
 func isEnemy(guid []byte) bool {
-	return bytes.HasPrefix(guid, []byte("Creature-")) || bytes.HasPrefix(guid, []byte("Vehicle-"))
+	return (len(guid) >= 9 && string(guid[:9]) == "Creature-") ||
+		(len(guid) >= 8 && string(guid[:8]) == "Vehicle-")
+}
+
+func (p *Parser) playerByBytes(a *acc, guidBytes, nameField []byte) *player {
+	if pl, ok := a.players[string(guidBytes)]; ok {
+		return pl
+	}
+	return a.player(p.guid(guidBytes), p.display(guidBytes, nameField))
 }
 
 // guid interns a GUID byte slice so map lookups and stored keys allocate at most once per distinct GUID.
@@ -1057,7 +1324,7 @@ func (p *Parser) display(guid, quoted []byte) string {
 	name := unquoteBytes(quoted)
 
 	if isPlayer(guid) {
-		if dash := bytes.IndexByte(name, '-'); dash >= 0 {
+		if dash := findByte(name, '-'); dash >= 0 {
 			name = name[:dash]
 		}
 	}

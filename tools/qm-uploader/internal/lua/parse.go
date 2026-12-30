@@ -7,9 +7,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -40,13 +40,147 @@ type SyntaxError struct {
 
 func (e *SyntaxError) Error() string { return fmt.Sprintf("lua: line %d: %s", e.Line, e.Msg) }
 
-var numberText = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+var (
+	boxedTrue  any = true
+	boxedFalse any = false
+
+	identStartTable = func() [256]bool {
+		var t [256]bool
+		t['_'] = true
+		for c := 'a'; c <= 'z'; c++ {
+			t[c] = true
+		}
+		for c := 'A'; c <= 'Z'; c++ {
+			t[c] = true
+		}
+		return t
+	}()
+
+	identContTable = func() [256]bool {
+		t := identStartTable
+		for c := '0'; c <= '9'; c++ {
+			t[c] = true
+		}
+		return t
+	}()
+
+	plainStrTable = func() [256]bool {
+		var t [256]bool
+		for c := 0; c < utf8.RuneSelf; c++ {
+			if c != '"' && c != '\\' && c != '\n' {
+				t[c] = true
+			}
+		}
+		return t
+	}()
+
+	smallPosKeys = func() [1025]any {
+		var out [1025]any
+		for i := 1; i < len(out); i++ {
+			out[i] = Number(strconv.Itoa(i))
+		}
+		return out
+	}()
+)
+
+func posKey(position int) any {
+	if position >= 1 && position < len(smallPosKeys) {
+		return smallPosKeys[position]
+	}
+	return Number(strconv.Itoa(position))
+}
+
+// validNumber matches ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$ without regex overhead.
+func validNumber[S ~[]byte | ~string](s S) bool {
+	i, n := 0, len(s)
+	if i >= n {
+		return false
+	}
+	if s[i] == '-' {
+		i++
+		if i >= n {
+			return false
+		}
+	}
+	if s[i] == '0' {
+		i++
+	} else if s[i] >= '1' && s[i] <= '9' {
+		i++
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	} else {
+		return false
+	}
+	if i < n && s[i] == '.' {
+		i++
+		if i >= n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if i >= n || s[i] < '0' || s[i] > '9' {
+			return false
+		}
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	return i == n
+}
 
 type parser struct {
-	src   []byte
-	pos   int
-	line  int
-	depth int
+	src       []byte
+	pos       int
+	line      int
+	depth     int
+	keys      map[string]any
+	strVals   map[string]any
+	numVals   map[string]any
+	entryBuf  []Entry
+	seenStack [maxDepth + 1]map[any]bool
+}
+
+var parserPool = sync.Pool{
+	New: func() any { return &parser{} },
+}
+
+func getParser(src []byte) *parser {
+	p := parserPool.Get().(*parser)
+	p.src = src
+	p.pos = 0
+	p.line = 1
+	p.depth = 0
+	return p
+}
+
+func putParser(p *parser) {
+	p.src = nil
+	if len(p.entryBuf) > 0 {
+		clear(p.entryBuf)
+	}
+	if cap(p.entryBuf) > 2048 {
+		p.entryBuf = nil
+	} else {
+		p.entryBuf = p.entryBuf[:0]
+	}
+	if len(p.keys) > 0 {
+		clear(p.keys)
+	}
+	if len(p.strVals) > 0 {
+		clear(p.strVals)
+	}
+	if len(p.numVals) > 0 {
+		clear(p.numVals)
+	}
+	parserPool.Put(p)
 }
 
 // Parse reads `Name = value` assignments. A `nil` value is left out of the result.
@@ -70,7 +204,8 @@ func assignments(src []byte, visit func(string, *parser) error) error {
 		return &SyntaxError{Line: 1, Msg: "file is too large"}
 	}
 	src = bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
-	p := &parser{src: src, line: 1}
+	p := getParser(src)
+	defer putParser(p)
 	seen := map[string]bool{}
 	for {
 		if err := p.skip(); err != nil {
@@ -117,58 +252,83 @@ func (p *parser) fail(format string, args ...any) error {
 func (p *parser) eat(c byte) bool {
 	if p.pos < len(p.src) && p.src[p.pos] == c {
 		p.pos++
-
 		return true
 	}
-
 	return false
 }
 
-func isIdentStart(c byte) bool {
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
+func isIdentStart(c byte) bool { return identStartTable[c] }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // skip passes spaces and `--` line comments. A block comment is refused.
 func (p *parser) skip() error {
-	for p.pos < len(p.src) {
-		c := p.src[p.pos]
+	pos := p.pos
+	src := p.src
+	if pos >= len(src) {
+		return nil
+	}
+	c := src[pos]
+	if c > ' ' && c != '-' {
+		return nil
+	}
+	return p.skipSlow()
+}
 
-		switch {
-		case c == '\n':
-			p.line++
-			p.pos++
-		case c == ' ' || c == '\t' || c == '\r':
-			p.pos++
-		case c == '-' && p.pos+1 < len(p.src) && p.src[p.pos+1] == '-':
-			if p.pos+2 < len(p.src) && p.src[p.pos+2] == '[' && p.pos+3 < len(p.src) && (p.src[p.pos+3] == '[' || p.src[p.pos+3] == '=') {
+func (p *parser) skipSlow() error {
+	src := p.src
+	n := len(src)
+	pos := p.pos
+	line := p.line
+	for pos < n {
+		c := src[pos]
+		if c == ' ' || c == '\t' || c == '\r' {
+			pos++
+			continue
+		}
+		if c == '\n' {
+			line++
+			pos++
+			continue
+		}
+		if c == '-' && pos+1 < n && src[pos+1] == '-' {
+			if pos+2 < n && src[pos+2] == '[' && pos+3 < n && (src[pos+3] == '[' || src[pos+3] == '=') {
+				p.pos, p.line = pos, line
 				return p.fail("block comments are not supported")
 			}
-
-			for p.pos < len(p.src) && p.src[p.pos] != '\n' {
-				p.pos++
+			pos += 2
+			for pos < n && src[pos] != '\n' {
+				pos++
 			}
-		default:
-			return nil
+			continue
 		}
+		break
 	}
-
+	p.pos, p.line = pos, line
 	return nil
 }
 
+func (p *parser) identBytes() ([]byte, error) {
+	src := p.src
+	pos := p.pos
+	if pos >= len(src) || !identStartTable[src[pos]] {
+		return nil, p.fail("expected a name")
+	}
+	start := pos
+	pos++
+	for pos < len(src) && identContTable[src[pos]] {
+		pos++
+	}
+	p.pos = pos
+	return src[start:pos], nil
+}
+
 func (p *parser) ident() (string, error) {
-	start := p.pos
-
-	if p.pos >= len(p.src) || !isIdentStart(p.src[p.pos]) {
-		return "", p.fail("expected a name")
+	b, err := p.identBytes()
+	if err != nil {
+		return "", err
 	}
-
-	for p.pos < len(p.src) && (isIdentStart(p.src[p.pos]) || isDigit(p.src[p.pos])) {
-		p.pos++
-	}
-
-	return string(p.src[start:p.pos]), nil
+	return string(b), nil
 }
 
 func (p *parser) value() (any, error) {
@@ -182,62 +342,196 @@ func (p *parser) value() (any, error) {
 	case c == '{':
 		return p.table()
 	case c == '"':
-		return p.str(true)
+		return p.strValue()
 	case c == '-' || isDigit(c):
-		return p.number(true)
-	case isIdentStart(c):
-		word, _ := p.ident()
-
-		switch word {
+		return p.numberValue()
+	case identStartTable[c]:
+		word, _ := p.identBytes()
+		switch string(word) {
 		case "true":
-			return true, nil
+			return boxedTrue, nil
 		case "false":
-			return false, nil
+			return boxedFalse, nil
 		case "nil":
 			return nil, nil
 		}
-
 		return nil, p.fail("unsupported word")
 	}
 
 	return nil, p.fail("unsupported character %q", c)
 }
 
-func (p *parser) number(keep bool) (Number, error) {
+func (p *parser) scanNumber() ([]byte, error) {
+	src := p.src
+	n := len(src)
 	start := p.pos
-
-	p.eat('-')
-
-	for p.pos < len(p.src) && (isDigit(p.src[p.pos]) || p.src[p.pos] == '.' || p.src[p.pos] == 'e' || p.src[p.pos] == 'E' ||
-		((p.src[p.pos] == '+' || p.src[p.pos] == '-') && (p.src[p.pos-1] == 'e' || p.src[p.pos-1] == 'E'))) {
-		p.pos++
+	pos := start
+	if pos < n && src[pos] == '-' {
+		pos++
 	}
-
-	text := p.src[start:p.pos]
-
-	if !numberText.Match(text) || (p.pos < len(p.src) && isIdentStart(p.src[p.pos])) {
-		return "", p.fail("unsupported number")
+	if pos >= n {
+		return nil, p.fail("unsupported number")
 	}
-
-	if !keep {
-		return "", nil
+	c := src[pos]
+	if c == '0' {
+		pos++
+	} else if c >= '1' && c <= '9' {
+		pos++
+		for pos < n && src[pos] >= '0' && src[pos] <= '9' {
+			pos++
+		}
+	} else {
+		return nil, p.fail("unsupported number")
 	}
-	return Number(text), nil
+	if pos >= n || (src[pos] != '.' && src[pos] != 'e' && src[pos] != 'E' && !identContTable[src[pos]]) {
+		p.pos = pos
+		return src[start:pos], nil
+	}
+	if pos < n && src[pos] == '.' {
+		pos++
+		if pos >= n || src[pos] < '0' || src[pos] > '9' {
+			p.pos = pos
+			return nil, p.fail("unsupported number")
+		}
+		for pos < n && src[pos] >= '0' && src[pos] <= '9' {
+			pos++
+		}
+	}
+	if pos < n && (src[pos] == 'e' || src[pos] == 'E') {
+		pos++
+		if pos < n && (src[pos] == '+' || src[pos] == '-') {
+			pos++
+		}
+		if pos >= n || src[pos] < '0' || src[pos] > '9' {
+			p.pos = pos
+			return nil, p.fail("unsupported number")
+		}
+		for pos < n && src[pos] >= '0' && src[pos] <= '9' {
+			pos++
+		}
+	}
+	if pos < n && (identContTable[src[pos]] || src[pos] == '.') {
+		p.pos = pos
+		return nil, p.fail("unsupported number")
+	}
+	p.pos = pos
+	return src[start:pos], nil
+}
+
+func (p *parser) numberValue() (any, error) {
+	raw, err := p.scanNumber()
+	if err != nil {
+		return nil, err
+	}
+	if k, ok := smallPosNum(raw); ok {
+		return k, nil
+	}
+	if len(raw) <= 16 {
+		if cached, ok := p.numVals[string(raw)]; ok {
+			return cached, nil
+		}
+		s := string(raw)
+		v := any(Number(s))
+		if len(p.numVals) < 256 {
+			if p.numVals == nil {
+				p.numVals = make(map[string]any, 32)
+			}
+			p.numVals[s] = v
+		}
+		return v, nil
+	}
+	return Number(raw), nil
+}
+
+func smallPosNum(raw []byte) (any, bool) {
+	if len(raw) == 0 || len(raw) > 4 || raw[0] < '1' || raw[0] > '9' {
+		return nil, false
+	}
+	n := int(raw[0] - '0')
+	for i := 1; i < len(raw); i++ {
+		c := raw[i]
+		if c < '0' || c > '9' {
+			return nil, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n < len(smallPosKeys) {
+		return smallPosKeys[n], true
+	}
+	return nil, false
+}
+
+func (p *parser) strValue() (any, error) {
+	src := p.src
+	start := p.pos + 1
+	pos := start
+	for pos < len(src) && plainStrTable[src[pos]] {
+		pos++
+	}
+	if pos < len(src) && src[pos] == '"' {
+		p.pos = pos + 1
+		raw := src[start:pos]
+		if len(raw) <= 32 {
+			if cached, ok := p.strVals[string(raw)]; ok {
+				return cached, nil
+			}
+			s := string(raw)
+			v := any(s)
+			if len(p.strVals) < 512 {
+				if p.strVals == nil {
+					p.strVals = make(map[string]any, 64)
+				}
+				p.strVals[s] = v
+			}
+			return v, nil
+		}
+		return string(raw), nil
+	}
+	s, err := p.str(true)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 func (p *parser) str(keep bool) (string, error) {
-	p.pos++
+	src := p.src
+	start := p.pos + 1
+	pos := start
+	for pos < len(src) && plainStrTable[src[pos]] {
+		pos++
+	}
+	if pos < len(src) && src[pos] == '"' {
+		p.pos = pos + 1
+		if !keep {
+			return "", nil
+		}
+		return string(src[start:pos]), nil
+	}
+	p.pos = pos
+	var stackBuf [128]byte
 	var out []byte
+	if keep {
+		if pos-start+16 <= len(stackBuf) {
+			out = append(stackBuf[:0], src[start:pos]...)
+		} else {
+			out = make([]byte, pos-start, pos-start+16)
+			copy(out, src[start:pos])
+		}
+	}
 	var pending [utf8.UTFMax]byte
 	n := 0
-	for p.pos < len(p.src) {
-		c := p.src[p.pos]
+	for p.pos < len(src) {
+		c := src[p.pos]
 		p.pos++
 		b := c
 		switch c {
 		case '"':
 			if n != 0 {
 				return "", p.fail("a string is not valid UTF-8")
+			}
+			if !keep {
+				return "", nil
 			}
 			return string(out), nil
 		case '\n':
@@ -294,7 +588,6 @@ func (p *parser) escape() (byte, error) {
 		return c, nil
 	case '\n':
 		p.line++
-
 		return '\n', nil
 	}
 
@@ -316,60 +609,384 @@ func (p *parser) escape() (byte, error) {
 	return 0, p.fail("unsupported escape \\%c", c)
 }
 
-func (p *parser) table() (*Table, error) {
-	t := &Table{}
-	err := p.walkTable(func(key any, p *parser) error {
-		value, err := p.value()
-		if value != nil {
-			t.Entries = append(t.Entries, Entry{Key: key, Value: value})
-		}
-		return err
-	})
-	return t, err
+func (p *parser) getSeen(depth int) map[any]bool {
+	seen := p.seenStack[depth]
+	if seen == nil {
+		seen = make(map[any]bool, 16)
+		p.seenStack[depth] = seen
+	}
+	return seen
 }
 
-func (p *parser) walkTable(visit func(any, *parser) error) error {
+func (p *parser) table() (*Table, error) {
 	p.pos++
 	p.depth++
-	defer func() { p.depth-- }()
 	if p.depth > maxDepth {
-		return p.fail("tables are nested too deep")
+		p.depth--
+		return nil, p.fail("tables are nested too deep")
 	}
 
-	seen := map[any]bool{}
+	base := len(p.entryBuf)
+	var seen map[any]bool
+	var smallKeys [8]string
+	smallCount := 0
 	position := 0
+	initialPos := 0
+
+	cleanup := func() {
+		if seen != nil {
+			clear(seen)
+		}
+		if len(p.entryBuf) > base {
+			clear(p.entryBuf[base:])
+			p.entryBuf = p.entryBuf[:base]
+		}
+		p.depth--
+	}
+
 	for {
 		if err := p.skip(); err != nil {
-			return err
+			cleanup()
+			return nil, err
 		}
 		if p.eat('}') {
-			return nil
+			count := len(p.entryBuf) - base
+			t := &Table{}
+			if count > 0 {
+				t.Entries = make([]Entry, count)
+				copy(t.Entries, p.entryBuf[base:])
+			}
+			cleanup()
+			return t, nil
 		}
+
 		var key any
 		if p.eat('[') {
 			var err error
 			key, err = p.tableKey()
 			if err != nil {
-				return err
+				cleanup()
+				return nil, err
+			}
+			if seen == nil {
+				if ks, isStr := key.(string); isStr && position == 0 && smallCount < len(smallKeys) {
+					for i := 0; i < smallCount; i++ {
+						if smallKeys[i] == ks {
+							cleanup()
+							return nil, p.fail("a key is set twice")
+						}
+					}
+					smallKeys[smallCount] = ks
+					smallCount++
+				} else {
+					seen = p.getSeen(p.depth)
+					for i := 0; i < smallCount; i++ {
+						seen[smallKeys[i]] = true
+					}
+					initialPos = position
+					if initialPos > 0 && isInInitialPos(key, initialPos) {
+						cleanup()
+						return nil, p.fail("a key is set twice")
+					}
+					if seen[key] {
+						cleanup()
+						return nil, p.fail("a key is set twice")
+					}
+					seen[key] = true
+				}
+			} else {
+				if initialPos > 0 && isInInitialPos(key, initialPos) {
+					cleanup()
+					return nil, p.fail("a key is set twice")
+				}
+				if seen[key] {
+					cleanup()
+					return nil, p.fail("a key is set twice")
+				}
+				seen[key] = true
 			}
 		} else {
 			position++
-			key = Number(strconv.Itoa(position))
+			key = posKey(position)
+			if seen == nil && smallCount > 0 {
+				seen = p.getSeen(p.depth)
+				for i := 0; i < smallCount; i++ {
+					seen[smallKeys[i]] = true
+				}
+			}
+			if seen != nil {
+				if seen[key] {
+					cleanup()
+					return nil, p.fail("a key is set twice")
+				}
+				seen[key] = true
+			}
 		}
-		if seen[key] {
-			return p.fail("a key is set twice")
+
+		val, err := p.value()
+		if err != nil {
+			cleanup()
+			return nil, err
 		}
-		seen[key] = true
-		if err := visit(key, p); err != nil {
-			return err
+		if val != nil {
+			p.entryBuf = append(p.entryBuf, Entry{Key: key, Value: val})
 		}
+
 		if err := p.skip(); err != nil {
-			return err
+			cleanup()
+			return nil, err
 		}
 		if !p.eat(',') && byteAt(p.src, p.pos) != '}' {
-			return p.fail("expected ',' or '}'")
+			cleanup()
+			return nil, p.fail("expected ',' or '}'")
 		}
 	}
+}
+
+// skipTable validates a table without allocating keys, values, or map entries for small string-keyed records.
+func (p *parser) skipTable() error {
+	p.pos++
+	p.depth++
+	if p.depth > maxDepth {
+		p.depth--
+		return p.fail("tables are nested too deep")
+	}
+
+	var seen map[any]bool
+	var smallKeys [8][]byte
+	smallCount := 0
+	position := 0
+	initialPos := 0
+
+	promoteSmall := func() map[any]bool {
+		s := p.getSeen(p.depth)
+		for i := 0; i < smallCount; i++ {
+			s[string(smallKeys[i])] = true
+		}
+		return s
+	}
+
+	var err error
+	for {
+		if err = p.skip(); err != nil {
+			break
+		}
+		if p.eat('}') {
+			break
+		}
+		if p.eat('[') {
+			// Fast path: plain unescaped ASCII string key inside a small string-keyed table.
+			if seen == nil && position == 0 && smallCount < len(smallKeys) {
+				if err = p.skip(); err != nil {
+					break
+				}
+				if p.pos < len(p.src) && p.src[p.pos] == '"' {
+					src := p.src
+					start := p.pos + 1
+					pos := start
+					for pos < len(src) && plainStrTable[src[pos]] {
+						pos++
+					}
+					if pos < len(src) && src[pos] == '"' {
+						rawKey := src[start:pos]
+						p.pos = pos + 1
+						if err = p.skip(); err != nil {
+							break
+						}
+						if !p.eat(']') {
+							err = p.fail("expected ']'")
+							break
+						}
+						if err = p.skip(); err != nil {
+							break
+						}
+						if !p.eat('=') {
+							err = p.fail("expected '='")
+							break
+						}
+						if err = p.skip(); err != nil {
+							break
+						}
+						dup := false
+						for i := 0; i < smallCount; i++ {
+							if bytes.Equal(smallKeys[i], rawKey) {
+								dup = true
+								break
+							}
+						}
+						if dup {
+							err = p.fail("a key is set twice")
+							break
+						}
+						smallKeys[smallCount] = rawKey
+						smallCount++
+						goto skipVal
+					}
+				}
+			}
+			var key any
+			key, err = p.tableKey()
+			if err != nil {
+				break
+			}
+			if seen == nil {
+				seen = promoteSmall()
+				initialPos = position
+			}
+			if initialPos > 0 && isInInitialPos(key, initialPos) {
+				err = p.fail("a key is set twice")
+				break
+			}
+			if seen[key] {
+				err = p.fail("a key is set twice")
+				break
+			}
+			seen[key] = true
+		} else {
+			position++
+			if seen == nil && smallCount > 0 {
+				seen = promoteSmall()
+			}
+			if seen != nil {
+				key := posKey(position)
+				if seen[key] {
+					err = p.fail("a key is set twice")
+					break
+				}
+				seen[key] = true
+			}
+		}
+	skipVal:
+		if err = p.skipValue(); err != nil {
+			break
+		}
+		if err = p.skip(); err != nil {
+			break
+		}
+		if !p.eat(',') && byteAt(p.src, p.pos) != '}' {
+			err = p.fail("expected ',' or '}'")
+			break
+		}
+	}
+	if seen != nil {
+		clear(seen)
+	}
+	p.depth--
+	return err
+}
+
+func (p *parser) walkTable(visit func(any, *parser) error) error {
+	if visit == nil {
+		return p.skipTable()
+	}
+	p.pos++
+	p.depth++
+	if p.depth > maxDepth {
+		p.depth--
+		return p.fail("tables are nested too deep")
+	}
+
+	var seen map[any]bool
+	position := 0
+	initialPos := 0
+	var err error
+	for {
+		if err = p.skip(); err != nil {
+			break
+		}
+		if p.eat('}') {
+			break
+		}
+		var key any
+		if p.eat('[') {
+			key, err = p.tableKey()
+			if err != nil {
+				break
+			}
+			if seen == nil {
+				seen = p.getSeen(p.depth)
+				initialPos = position
+			}
+			if initialPos > 0 && isInInitialPos(key, initialPos) {
+				err = p.fail("a key is set twice")
+				break
+			}
+			if seen[key] {
+				err = p.fail("a key is set twice")
+				break
+			}
+			seen[key] = true
+		} else {
+			position++
+			key = posKey(position)
+			if seen != nil {
+				if seen[key] {
+					err = p.fail("a key is set twice")
+					break
+				}
+				seen[key] = true
+			}
+		}
+		if err = visit(key, p); err != nil {
+			break
+		}
+		if err = p.skip(); err != nil {
+			break
+		}
+		if !p.eat(',') && byteAt(p.src, p.pos) != '}' {
+			err = p.fail("expected ',' or '}'")
+			break
+		}
+	}
+	if seen != nil {
+		clear(seen)
+	}
+	p.depth--
+	return err
+}
+
+func isInInitialPos(key any, initialPos int) bool {
+	n, ok := key.(Number)
+	if !ok {
+		return false
+	}
+	v, err := strconv.ParseInt(string(n), 10, 64)
+	return err == nil && v >= 1 && v <= int64(initialPos)
+}
+
+// History rows repeat the same short keys. Reuse only strings that this parser
+// already checked. An escape always goes through the string decoder.
+func (p *parser) stringKey() (any, error) {
+	const maxKey = 64
+	src := p.src
+	start := p.pos + 1
+	limit := min(len(src), start+maxKey+1)
+	pos := start
+	for pos < limit && plainStrTable[src[pos]] {
+		pos++
+	}
+	if pos < limit && src[pos] == '"' {
+		raw := src[start:pos]
+		if key, ok := p.keys[string(raw)]; ok {
+			p.pos = pos + 1
+			return key, nil
+		}
+		value := string(raw)
+		p.pos = pos + 1
+		key := any(value)
+		if len(p.keys) < 256 {
+			if p.keys == nil {
+				p.keys = make(map[string]any, 32)
+			}
+			p.keys[value] = key
+		}
+		return key, nil
+	}
+	value, err := p.str(true)
+	if err != nil {
+		return nil, err
+	}
+	return any(value), nil
 }
 
 func (p *parser) tableKey() (any, error) {
@@ -380,19 +997,23 @@ func (p *parser) tableKey() (any, error) {
 	var err error
 	switch c := byteAt(p.src, p.pos); {
 	case c == '"':
-		key, err = p.str(true)
+		key, err = p.stringKey()
 	case c == '-' || isDigit(c):
-		key, err = p.number(true)
-		if err == nil {
-			// Lua treats equivalent numeric keys as one key.
-			n, parseErr := strconv.ParseFloat(string(key.(Number)), 64)
-			if parseErr != nil {
-				return nil, p.fail("unsupported numeric key")
+		var raw []byte
+		if raw, err = p.scanNumber(); err == nil {
+			if k, ok := fastUintKey(raw); ok {
+				key = k
+			} else {
+				// Lua treats equivalent numeric keys as one key.
+				n, parseErr := strconv.ParseFloat(string(raw), 64)
+				if parseErr != nil {
+					return nil, p.fail("unsupported numeric key")
+				}
+				if n == 0 {
+					n = 0
+				}
+				key = Number(strconv.FormatFloat(n, 'f', -1, 64))
 			}
-			if n == 0 {
-				n = 0
-			}
-			key = Number(strconv.FormatFloat(n, 'f', -1, 64))
 		}
 	default:
 		return nil, p.fail("a key must be a string or a number")
@@ -415,11 +1036,27 @@ func (p *parser) tableKey() (any, error) {
 	return key, p.skip()
 }
 
+func fastUintKey(raw []byte) (any, bool) {
+	if len(raw) == 0 || len(raw) > 15 {
+		return nil, false
+	}
+	n := 0
+	for _, c := range raw {
+		if c < '0' || c > '9' {
+			return nil, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n >= 1 && n < len(smallPosKeys) {
+		return smallPosKeys[n], true
+	}
+	return Number(raw), true
+}
+
 func byteAt(b []byte, i int) byte {
 	if i < len(b) {
 		return b[i]
 	}
-
 	return 0
 }
 

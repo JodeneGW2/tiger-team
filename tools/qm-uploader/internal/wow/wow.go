@@ -3,15 +3,18 @@ package wow
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
+
+	"tigerteam.gg/qm-uploader/internal/ascii"
 )
 
 // AddonName is the folder name of the addon.
@@ -35,7 +38,7 @@ type Env struct {
 	Getenv func(string) string
 	// DriveExists reports whether a Windows drive root such as `D:\` exists.
 	DriveExists func(root string) bool
-	// Volumes is the folder of the Mac disks. Empty is /Volumes.
+	// Volumes overrides /Volumes on macOS or /run/media on Linux.
 	Volumes string
 	// ChooseFolder asks the member for the folder. Tests give a fake one.
 	ChooseFolder func() (string, error)
@@ -51,7 +54,7 @@ func DefaultRoots(env Env) []string {
 
 	glob := func(pattern string) {
 		matches, _ := filepath.Glob(pattern)
-		sort.Strings(matches)
+		slices.Sort(matches)
 		roots = append(roots, matches...)
 	}
 
@@ -99,22 +102,40 @@ func DefaultRoots(env Env) []string {
 		glob(filepath.Join(volumes, "*", "World of Warcraft"))
 		glob(filepath.Join(volumes, "*", "Games", "World of Warcraft"))
 	default:
-		pf := filepath.Join("drive_c", "Program Files (x86)", "World of Warcraft")
-		pf64 := filepath.Join("drive_c", "Program Files", "World of Warcraft")
-
 		add(filepath.Join(env.Home, "Games", "world-of-warcraft"))
 		add(filepath.Join(env.Home, "Games", "World of Warcraft"))
-		add(filepath.Join(env.Home, ".wine", pf))
-		add(filepath.Join(env.Home, ".wine", pf64))
-		glob(filepath.Join(env.Home, "Games", "*", pf))
-		glob(filepath.Join(env.Home, "Games", "*", pf64))
-		glob(filepath.Join(env.Home, ".local", "share", "lutris", "prefixes", "*", pf))
-		glob(filepath.Join(env.Home, ".local", "share", "Steam", "steamapps", "compatdata", "*", "pfx", pf))
-		glob(filepath.Join(env.Home, ".steam", "steam", "steamapps", "compatdata", "*", "pfx", pf))
-		glob(filepath.Join(env.Home, ".local", "share", "bottles", "bottles", "*", pf))
-		glob(filepath.Join(env.Home, ".var", "app", "com.usebottles.bottles", "data", "bottles", "bottles", "*", pf))
-		glob(filepath.Join(env.Home, ".local", "share", "Steam", "steamapps", "common", "World of Warcraft"))
-		glob(filepath.Join(env.Home, ".wine-*", pf))
+		prefix := func(base string) {
+			for _, dir := range []string{"Program Files (x86)", "Program Files", "Games", ""} {
+				glob(filepath.Join(base, "drive_c", dir, "World of Warcraft"))
+			}
+		}
+		for _, base := range []string{
+			".wine", ".wine-*", "Games/*", "Games/Heroic/Prefixes/*/*", "Games/Heroic/Prefixes/*",
+			".local/share/lutris/prefixes/*", ".var/app/net.lutris.Lutris/data/lutris/prefixes/*",
+			".local/share/bottles/bottles/*", ".var/app/com.usebottles.bottles/data/bottles/bottles/*",
+			".var/app/com.heroicgameslauncher.hgl/config/heroic/Prefixes/*",
+			".var/app/com.heroicgameslauncher.hgl/config/heroic/Prefixes/*/*",
+		} {
+			prefix(filepath.Join(env.Home, base))
+		}
+		steam := func(library string) {
+			glob(filepath.Join(library, "steamapps/common/World of Warcraft"))
+			prefix(filepath.Join(library, "steamapps/compatdata/*/pfx"))
+		}
+		for _, base := range []string{
+			".local/share/Steam", ".steam/steam",
+			".var/app/com.valvesoftware.Steam/.local/share/Steam",
+			".var/app/com.valvesoftware.Steam/data/Steam",
+		} {
+			steam(filepath.Join(env.Home, base))
+		}
+		for _, mount := range []string{"*", "deck/*"} {
+			base := filepath.Join(cmp.Or(env.Volumes, "/run/media"), mount)
+			glob(filepath.Join(base, "World of Warcraft"))
+			glob(filepath.Join(base, "Games/World of Warcraft"))
+			steam(base)
+			steam(filepath.Join(base, "SteamLibrary"))
+		}
 	}
 
 	return roots
@@ -196,8 +217,6 @@ func hasForeverMarker(path string) bool {
 	return err == nil && strings.Contains(string(data), "wow_classic_beta")
 }
 
-var interfaceLine = regexp.MustCompile(`(?i)^##\s*Interface\s*:\s*(.+)$`)
-
 // usesForeverInterface looks at the addon manifests of the client for Interface 16001.
 func usesForeverInterface(path string) bool {
 	tocs, _ := filepath.Glob(filepath.Join(path, "Interface", "AddOns", "*", "*.toc"))
@@ -217,9 +236,10 @@ func usesForeverInterface(path string) bool {
 		sc := bufio.NewScanner(f)
 
 		for n := 0; n < 40 && sc.Scan(); n++ {
-			if m := interfaceLine.FindStringSubmatch(strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\xef\xbb\xbf"))); m != nil {
-				for _, v := range strings.Split(m[1], ",") {
-					if strings.TrimSpace(v) == ForeverInterface {
+			line := bytes.TrimSpace(bytes.TrimPrefix(sc.Bytes(), []byte("\xef\xbb\xbf")))
+			if val, ok := ascii.TOCDirective(line, "Interface", false); ok {
+				for _, v := range bytes.Split(val, []byte(",")) {
+					if string(bytes.TrimSpace(v)) == ForeverInterface {
 						found = true
 					}
 				}
@@ -381,12 +401,8 @@ func CombatLogPaths(clientPath string) []string {
 	}
 
 	// The path decides a tie, so the choice does not change from run to run.
-	sort.Slice(all, func(i, j int) bool {
-		if all[i].at != all[j].at {
-			return all[i].at > all[j].at
-		}
-
-		return all[i].path > all[j].path
+	slices.SortFunc(all, func(x, y found) int {
+		return cmp.Or(cmp.Compare(y.at, x.at), cmp.Compare(y.path, x.path))
 	})
 
 	var paths []string

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +33,9 @@ type App struct {
 	GOARCH  string
 	Exe     string // the running program; the update replaces this file
 	Now     func() time.Time
+
+	// MemberPass runs with the installer lock held. It has its own credential.
+	MemberPass func(ctx context.Context, path string, now time.Time, officerRefused bool) error
 
 	// NewClient makes the API client. Tests replace it.
 	NewClient func(cfg config.Config) (*api.Client, error)
@@ -73,11 +76,19 @@ func (a *App) NewClientFor(cfg config.Config) (*api.Client, error) {
 	return api.New(apiBase(cfg), cfg.Token, "qm-uploader/"+a.Version)
 }
 
-func (a *App) recordError(err error) {
-	if err == nil {
+func (a *App) RecordSyncFailure(err error) {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
+	if api.IsRevoked(err) {
+		a.recordFailure(errors.New(relinkHelp), relinkHelp)
+		return
+	}
+	a.recordFailure(err, "Officer sync failed. Run qm-uploader status for details.")
+}
 
+func (a *App) recordFailure(err error, notice string) {
+	a.Store.Notice(config.OfficerNotice, notice)
 	a.Log.Printf("error: %v", err)
 
 	_ = a.Store.UpdateState(func(s *config.State) {
@@ -97,6 +108,7 @@ func (a *App) UpdateAddon(ctx context.Context, c *api.Client, cfg config.Config,
 		return false, err
 	}
 	if !update.NeedsAddon(wow.AddonDir(cfg.WoWPath), latest.Addon.Version) {
+		_ = update.EnsureRecapSlots(cfg.WoWPath)
 		return false, nil
 	}
 
@@ -111,6 +123,7 @@ func (a *App) UpdateAddon(ctx context.Context, c *api.Client, cfg config.Config,
 		return false, fmt.Errorf("addon install failed: %w", err)
 	}
 
+	_ = update.EnsureRecapSlots(cfg.WoWPath)
 	if changed {
 		a.Log.Printf("addon %s installed", latest.Addon.Version)
 	}
@@ -204,11 +217,13 @@ func (a *App) syncFiles(ctx context.Context, c *api.Client, cfg config.Config, f
 		return 0, nil, err
 	}
 
-	sort.SliceStable(files, func(i, j int) bool {
-		a, _ := os.Stat(files[i])
-		b, _ := os.Stat(files[j])
-
-		return a != nil && b != nil && a.ModTime().Before(b.ModTime())
+	slices.SortStableFunc(files, func(x, y string) int {
+		a, _ := os.Stat(x)
+		b, _ := os.Stat(y)
+		if a == nil || b == nil {
+			return 0
+		}
+		return a.ModTime().Compare(b.ModTime())
 	})
 
 	var errs []error
@@ -236,7 +251,7 @@ func (a *App) syncFiles(ctx context.Context, c *api.Client, cfg config.Config, f
 // SyncLedger writes LedgerData.lua for a manual sync, as a full pass does. The lists are optional: the caller shows the
 // error and never lets it fail the sync.
 func (a *App) SyncLedger(ctx context.Context, c *api.Client, cfg config.Config) error {
-	if cfg.WoWPath == "" {
+	if cfg.WoWPath == "" || a.memberLedger(cfg.WoWPath) {
 		return nil
 	}
 
@@ -245,6 +260,9 @@ func (a *App) SyncLedger(ctx context.Context, c *api.Client, cfg config.Config) 
 
 // MarkSynced records a good sync in the state file.
 func (a *App) MarkSynced(sent int, updateErr error) {
+	if updateErr == nil {
+		a.Store.Notice(config.OfficerNotice, "")
+	}
 	_ = a.Store.UpdateState(func(s *config.State) {
 		s.LastSync = a.now()
 		s.LastSyncEvents = sent
@@ -260,7 +278,7 @@ func (a *App) MarkSynced(sent int, updateErr error) {
 	a.Log.Printf("sync ok: %d events sent", sent)
 }
 
-const relinkHelp = "This PC is not allowed to sync any more. Link it again: run qm-uploader link, and click Link this PC in the page that opens. (Without a browser, get a code with /officer addon link and run qm-uploader link CODE.)"
+const relinkHelp = "Officer sync stopped. Run qm-uploader link and click Link this PC. Without a browser, get a code with /officer addon link and run qm-uploader link CODE. If you are no longer an officer, run qm-installer install."
 
 // Status writes the status report. It never prints the token.
 func (a *App) Status(out interface{ Write([]byte) (int, error) }, running bool) {
@@ -304,6 +322,10 @@ func (a *App) Status(out interface{ Write([]byte) (int, error) }, running bool) 
 	} else {
 		line("Running:      %s", map[bool]string{true: "yes", false: "no"}[running])
 	}
+	if !running {
+		line("Run qm-uploader install to start the uploader.")
+	}
+	line("Run qm-uploader sync to refresh now.")
 	line("Log file:     %s", filepath.Join(a.Store.Dir, "uploader.log"))
 }
 
@@ -313,4 +335,16 @@ func orNone(s string) string {
 	}
 
 	return s
+}
+
+// An officer refresh must not replace a member passport with public standings.
+func (a *App) memberLedger(path string) bool {
+	if a.Store == nil {
+		return false
+	}
+	state, err := a.Store.LoadFeeds()
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(state.Clients, func(client string) bool { return samePath(path, client) })
 }

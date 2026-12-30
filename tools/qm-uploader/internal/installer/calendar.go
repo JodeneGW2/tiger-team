@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -122,9 +122,14 @@ func (i *Installer) syncCalendar(ctx context.Context, c *api.Client, w *watcher,
 		// receipt waits for this read even when the clock went back.
 		state.RetryAt, state.SnapshotAt = time.Time{}, time.Time{}
 	}
+	fromBundle, feedErr := i.syncFeeds(ctx, c, w, orders, &state, now, full || settled)
+	if errors.Is(feedErr, errCalendarRevoked) {
+		return errors.Join(feedErr, i.dropCalendarSnapshot(&state))
+	}
+	sendErr = errors.Join(sendErr, feedErr)
 	retryDue := !state.RetryAt.IsZero() && !now.Before(state.RetryAt)
 	// A state with no written revision (a new binding, or a failed write) writes the file and the slots again.
-	if full || settled || retryDue || (len(state.Snapshot) != 0 && (changed || state.Revision == "")) {
+	if !fromBundle && (full || settled || retryDue || (len(state.Snapshot) != 0 && (changed || state.Revision == ""))) {
 		refreshed, refreshErr := i.refreshCalendar(ctx, c, w, &state, now, full || settled || retryDue)
 		changed = changed || refreshed
 		sendErr = errors.Join(sendErr, refreshErr)
@@ -140,7 +145,9 @@ func (i *Installer) syncCalendar(ctx context.Context, c *api.Client, w *watcher,
 
 // dropCalendarSnapshot forgets the snapshot after the server refused the key, so no later pass writes it again.
 func (i *Installer) dropCalendarSnapshot(state *config.CalendarState) error {
-	state.Snapshot, state.Revision, state.ReceiptsRevision, state.LastError = nil, "", "", "unauthorized"
+	cleared := config.NewCalendarState(state.KeyID)
+	cleared.Seq, cleared.LastError = state.Seq, "unauthorized"
+	*state = cleared
 	return i.Store.SaveCalendarState(*state)
 }
 
@@ -250,8 +257,7 @@ func calendarKeyRefused(err error) bool {
 
 func calendarFailure(receipt *calendar.Receipt, now time.Time, err error) {
 	receipt.Failures++
-	var refusal *api.Error
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*api.Error](err); ok {
 		switch {
 		case refusal.Status == http.StatusNotFound || refusal.Status == http.StatusMethodNotAllowed:
 			receipt.RetryAt = now.Add(time.Hour)
@@ -282,7 +288,9 @@ func calendarExports(state *config.CalendarState) []calendar.Export {
 		}
 		out = append(out, calendar.Export{CommandID: id, Receipt: receipt})
 	}
-	sort.Slice(out, func(a, b int) bool { return out[a].CommandID < out[b].CommandID })
+	slices.SortFunc(out, func(x, y calendar.Export) int {
+		return cmp.Compare(x.CommandID, y.CommandID)
+	})
 	return out
 }
 
@@ -435,15 +443,19 @@ func readCalendarData(path string) ([]byte, error) {
 // readRetry is the next time to read the snapshot after a failed read. A 429 keeps its Retry-After, and an old backend
 // without the route waits an hour. Any other wait ends at the next full pass, so a backoff never makes a full pass skip the read.
 func readRetry(w *watcher, now time.Time, failures int, err error) time.Time {
-	var refusal *api.Error
-	if errors.As(err, &refusal) && (refusal.Status == http.StatusNotFound || refusal.Status == http.StatusMethodNotAllowed) {
-		return now.Add(time.Hour)
+	if refusal, ok := errors.AsType[*api.Error](err); ok {
+		if refusal.Status == http.StatusNotFound || refusal.Status == http.StatusMethodNotAllowed {
+			return now.Add(time.Hour)
+		}
+		if refusal.Status == http.StatusTooManyRequests && refusal.RetryAfter > 0 {
+			next := now.Add(refusal.RetryAfter)
+			if !w.nextRefresh.IsZero() && next.After(w.nextRefresh) {
+				next = w.nextRefresh
+			}
+			return next
+		}
 	}
-	wait := retryDelay(failures)
-	if errors.As(err, &refusal) && refusal.Status == http.StatusTooManyRequests && refusal.RetryAfter > 0 {
-		wait = refusal.RetryAfter
-	}
-	next := now.Add(wait)
+	next := now.Add(retryDelay(failures))
 	if !w.nextRefresh.IsZero() && next.After(w.nextRefresh) {
 		next = w.nextRefresh
 	}
@@ -452,9 +464,9 @@ func readRetry(w *watcher, now time.Time, failures int, err error) time.Time {
 
 // Older installers stored the sequence only in the game files. Save it before
 // a key or folder change clears them. A state error must never prevent cleanup.
-func (i *Installer) withdrawCalendar(clients []string) error {
-	if len(clients) == 0 {
-		return nil
+func (i *Installer) withdrawCalendar(clients []string, revoked bool, inboxErr error) error {
+	if len(clients) == 0 && !revoked {
+		return inboxErr
 	}
 	state, err := i.Store.LoadCalendarState()
 	if err == nil {
@@ -463,11 +475,13 @@ func (i *Installer) withdrawCalendar(clients []string) error {
 			old, _ := readCalendarData(filepath.Join(wow.AddonDir(client), calendarDataFile))
 			state.Seq = max(state.Seq, calendarFloor(client, old))
 		}
-		if state.Seq > previous {
+		if revoked && (len(state.Snapshot) != 0 || state.Revision != "" || state.ReceiptsRevision != "" || len(state.Receipts) > 0 || len(state.Queued) > 0) {
+			err = i.dropCalendarSnapshot(&state)
+		} else if state.Seq > previous {
 			err = i.Store.SaveCalendarState(state)
 		}
 	}
-	return errors.Join(err, clearCalendarClients(clients))
+	return i.clearFeeds(clients, revoked, errors.Join(inboxErr, err, clearCalendarClients(clients)))
 }
 
 // clearCalendarFiles replaces CalendarData.lua of each known client with comments only. The file holds the signups and

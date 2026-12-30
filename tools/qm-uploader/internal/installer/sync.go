@@ -1,17 +1,17 @@
 package installer
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,13 +40,15 @@ const (
 var errSaveChanged = errors.New("the saved addon file changed during sync")
 
 type watcher struct {
-	key         string
-	wowPath     string
-	clients     []string
-	files       []string
-	previous    map[string]config.FileSignature
-	badSaves    map[string]config.FileSignature
-	nextRefresh time.Time
+	nextFeed          time.Time
+	bundle, allowBank bool
+	key               string
+	wowPath           string
+	clients           []string
+	files             []string
+	previous          map[string]config.FileSignature
+	badSaves          map[string]config.FileSignature
+	nextRefresh       time.Time
 	// identitySeen is the save that the automatic binding last checked, and
 	// identityAnswers what the server last said about each character, owned or
 	// not. Both belong to the member key in identityKey. None is saved: a
@@ -82,6 +84,7 @@ type watcher struct {
 // that is not an account of the addon. err is set when the outbox could not be
 // read as a whole; the outbox then holds what came before the part that failed.
 type installRead struct {
+	feeds  []feedCommand
 	digest [sha256.Size]byte
 	outbox orders.Outbox
 	err    error
@@ -161,31 +164,43 @@ func (w *watcher) moved() bool {
 
 // readSized reads exactly size bytes. A reader that has fewer bytes or more bytes than that is a file that changed.
 func readSized(r io.Reader, size int64) ([]byte, error) {
-	raw := make([]byte, size)
-	if _, err := io.ReadFull(r, raw); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, errSaveChanged
-		}
-		return nil, err
+	return config.ReadExact(r, size, errSaveChanged)
+}
+
+// hashSave computes the SHA-256 digest of a saved file that stayed unchanged before and after the read,
+// using a reusable scratch buffer to avoid allocating the full file size on idle passes.
+func hashSave(path string, stamp config.FileSignature, scratch *[]byte) ([sha256.Size]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return [sha256.Size]byte{}, err
 	}
-	var more [1]byte
-	n, err := r.Read(more[:])
-	if n != 0 {
-		return nil, errSaveChanged
+	defer f.Close()
+	before, err := f.Stat()
+	if err != nil || signature(before) != stamp {
+		return [sha256.Size]byte{}, errSaveChanged
 	}
-	if err == nil {
-		return nil, io.ErrNoProgress
+	if stamp.Size > lua.MaxSource {
+		return [sha256.Size]byte{}, errors.New("the saved addon file is too large")
 	}
-	if !errors.Is(err, io.EOF) {
-		return nil, err
+	digest, err := config.HashExact(f, stamp.Size, scratch, errSaveChanged)
+	if err != nil {
+		return [sha256.Size]byte{}, err
 	}
-	return raw, nil
+	after, statErr := os.Stat(path)
+	if statErr != nil || signature(after) != stamp || !os.SameFile(before, after) {
+		return [sha256.Size]byte{}, errSaveChanged
+	}
+	return digest, nil
 }
 
 // readSave reads one saved file that stayed the same before and after the read. The buffer has the size of the stamp,
 // so the read allocates once. A file that is shorter or longer than the stamp changed, and so does one that is
 // replaced during the read.
 func readSave(path string, stamp config.FileSignature) ([]byte, error) {
+	return readSaveInto(path, stamp, nil)
+}
+
+func readSaveInto(path string, stamp config.FileSignature, buf []byte) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -198,7 +213,7 @@ func readSave(path string, stamp config.FileSignature) ([]byte, error) {
 	if stamp.Size > lua.MaxSource {
 		return nil, errors.New("the saved addon file is too large")
 	}
-	raw, err := readSized(f, stamp.Size)
+	raw, err := config.ReadExactInto(f, stamp.Size, buf, errSaveChanged)
 	if err != nil {
 		return nil, err
 	}
@@ -297,18 +312,14 @@ func (w *watcher) collect(state *config.InstallerState, stable map[string]config
 			recordResult(state, item, "", time.Time{})
 		}
 	}
-	sort.Slice(filtered, func(i, j int) bool {
-		x, y := filtered[i], filtered[j]
-		if (x.Op == "remove") != (y.Op == "remove") {
-			return x.Op == "remove"
+	slices.SortFunc(filtered, func(x, y candidate) int {
+		if x.Op == "remove" && y.Op != "remove" {
+			return -1
 		}
-		if x.Key() != y.Key() {
-			return x.Key() < y.Key()
+		if y.Op == "remove" && x.Op != "remove" {
+			return 1
 		}
-		if x.At != y.At {
-			return x.At > y.At
-		}
-		return x.path < y.path
+		return cmp.Or(cmp.Compare(x.Key(), y.Key()), cmp.Compare(y.At, x.At), cmp.Compare(x.path, y.path))
 	})
 	return filtered, parsed, problem
 }
@@ -341,7 +352,8 @@ func contentID(data []byte) string {
 	if len(data) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func outputIdentity(path string, contents []byte) (config.FileIdentity, error) {
@@ -358,9 +370,9 @@ func outputIdentity(path string, contents []byte) (config.FileIdentity, error) {
 		return config.FileIdentity{}, errors.New("craft data must be a regular file")
 	}
 	if contents != nil {
-		actual, err := io.ReadAll(io.LimitReader(f, int64(len(contents)+1)))
+		matched := info.Size() == int64(len(contents)) && config.ReaderMatches(f, contents)
 		after, statErr := os.Stat(path)
-		if err != nil || !bytes.Equal(actual, contents) || statErr != nil ||
+		if !matched || statErr != nil ||
 			signature(after) != signature(info) || !os.SameFile(info, after) {
 			return config.FileIdentity{}, errors.New("craft data changed during replacement")
 		}
@@ -418,8 +430,7 @@ func retryDelay(failures int) time.Duration {
 
 func setRetry(state *config.InstallerState, now time.Time, err error) {
 	state.LastError = "sync_failed"
-	var refusal *api.Error
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*api.Error](err); ok {
 		switch refusal.Status {
 		case 401:
 			state.Suspended = true
@@ -444,7 +455,10 @@ func setRetry(state *config.InstallerState, now time.Time, err error) {
 	state.RetryAt = now.Add(retryDelay(state.Failures))
 }
 
-func keyID(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(key))) }
+func keyID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
 
 func (i *Installer) stateFor(key string) config.InstallerState {
 	state := i.Store.LoadInstallerState()
@@ -656,16 +670,16 @@ func (w *watcher) syncRows(ctx context.Context, c *api.Client, state *config.Ins
 		results, err := send(ctx, c, raw)
 		received := now.Add(time.Since(started))
 		if err != nil {
-			var refusal *api.Error
+			refusal, isRefusal := errors.AsType[*api.Error](err)
 			switch {
 			case errors.Is(err, context.Canceled):
 				// A stop is not a failure of the server. Nothing is recorded and the pass ends with the error, so the
 				// signature of the save is not kept and the rows are read and sent again on the next pass.
 				return err
-			case errors.As(err, &refusal) && refusal.Status == 401:
+			case isRefusal && refusal.Status == 401:
 				setRetry(state, received, err)
 				return err
-			case errors.As(err, &refusal) && refusal.Status == 429 && refusal.RetryAfter > 0:
+			case isRefusal && refusal.Status == 429 && refusal.RetryAfter > 0:
 				for _, item := range items {
 					recordFailure(state, item, received.Add(refusal.RetryAfter), failuresOf(state, item))
 				}

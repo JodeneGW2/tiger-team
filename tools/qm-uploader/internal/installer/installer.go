@@ -201,6 +201,7 @@ func (i *Installer) Update(ctx context.Context) (Outcome, error) {
 	outcome, err := i.apply(ctx, c, clients)
 
 	if api.IsRevoked(err) {
+		i.Store.Notice(config.MemberNotice, relinkMessage(saved))
 		// Keep the old folder in the configuration until its inbox is withdrawn.
 		if _, err := i.withdrawSelected(saved, time.Now()); err != nil {
 			return outcome, fmt.Errorf("could not withdraw the old work order inboxes: %w", err)
@@ -289,6 +290,8 @@ func (i *Installer) ensureSlots(clients []string) {
 	for _, client := range clients {
 		if _, err := os.Stat(filepath.Join(client, "Interface", "AddOns")); err == nil {
 			_ = update.EnsureSlots(client, slotSeed(client))
+			_ = update.EnsureSyncSlots(client, []byte(calendarPlaceholder))
+			_ = update.EnsureRecapSlots(client)
 		}
 	}
 }
@@ -345,12 +348,37 @@ func (i *Installer) keep(key string, clients []string) error {
 		return nil
 	}
 
+	if err := i.keepKey(key, clients, false); err != nil {
+		return err
+	}
+	stable := shortcut.StableExe(i.Shortcut)
+
+	if err := i.copyExe(stable); err != nil {
+		fmt.Fprintf(i.Out, "I could not copy the installer (%v). To update later, run this installer again.\n", err)
+
+		return nil
+	}
+
+	place, err := shortcut.Add(i.Shortcut, stable)
+
+	if err != nil {
+		fmt.Fprintf(i.Out, "I could not add the shortcut (%v). To update later, open this installer again.\n", err)
+
+		return nil
+	}
+
+	fmt.Fprintf(i.Out, "To update later, double-click %q in %s. It needs no browser and no login.\n", shortcut.Name, place)
+	return nil
+}
+
+func (i *Installer) keepKey(key string, clients []string, withUploader bool) error {
 	previous, err := i.Store.LoadInstaller()
 	if err != nil && !errors.Is(err, config.ErrNoKey) {
 		return err
 	}
 	now := time.Now()
-	if previous.UpdateKey != "" && previous.UpdateKey != key {
+	keyChanged := previous.UpdateKey != "" && previous.UpdateKey != key
+	if keyChanged {
 		prior, err := i.Store.LoadOrdersState()
 		if errors.Is(err, config.ErrOrdersState) || (err == nil && noOrderState(prior)) {
 			// This must run before the caches of the old key go, below: the
@@ -377,38 +405,23 @@ func (i *Installer) keep(key string, clients []string) error {
 	// The binding of the same key is not ended here, so it is not named.
 	withdrawal.Bound = ""
 	targets := appendUnique(slices.Clone(clients), i.knownClients(previous))
-	if err := i.clearOrderWithdrawals(targets, &state, withdrawal, true); err != nil {
-		return fmt.Errorf("could not withdraw the old work order inboxes: %w", err)
+	if keyChanged {
+		targets = i.withFeedClients(targets)
 	}
-	if previous.UpdateKey != "" && previous.UpdateKey != key {
+	clearErr := i.clearOrderWithdrawals(targets, &state, withdrawal, true)
+	if keyChanged {
 		// The calendar file and the courier slots hold signups and receipts of the old key.
-		if err := i.withdrawCalendar(targets); err != nil {
-			return fmt.Errorf("could not clear the old calendar data: %w", err)
-		}
+		clearErr = i.withdrawCalendar(targets, true, clearErr)
 	}
-	if err := i.Store.SaveInstaller(config.InstallerConfig{UpdateKey: key, InstallName: i.InstallName, WoWPath: i.WoWPath}); err != nil {
+	if clearErr != nil {
+		return fmt.Errorf("could not withdraw the old member files: %w", clearErr)
+	}
+	if err := i.Store.SaveInstaller(config.InstallerConfig{WithUploader: withUploader, UpdateKey: key, InstallName: i.InstallName, WoWPath: i.WoWPath}); err != nil {
 		return fmt.Errorf("could not save the update key: %w", err)
 	}
 	if err := i.Store.DeleteInstallerState(); err != nil {
 		return fmt.Errorf("could not reset craft sync state: %w", err)
 	}
-	stable := shortcut.StableExe(i.Shortcut)
-
-	if err := i.copyExe(stable); err != nil {
-		fmt.Fprintf(i.Out, "I could not copy the installer (%v). To update later, run this installer again.\n", err)
-
-		return nil
-	}
-
-	place, err := shortcut.Add(i.Shortcut, stable)
-
-	if err != nil {
-		fmt.Fprintf(i.Out, "I could not add the shortcut (%v). To update later, open this installer again.\n", err)
-
-		return nil
-	}
-
-	fmt.Fprintf(i.Out, "To update later, double-click %q in %s. It needs no browser and no login.\n", shortcut.Name, place)
 	return nil
 }
 
@@ -491,7 +504,8 @@ func (i *Installer) Forget(ctx context.Context) error {
 		// watcher that does not stop, or a startup entry that stays, cannot keep the
 		// export or the cache alive. The lock that the caller holds keeps the watcher
 		// from writing in the meantime.
-		ended, err = i.withdrawSelected(saved, time.Now())
+		clients := i.knownClients(saved)
+		ended, err = i.withdrawOrders(clients, time.Now())
 	}
 	err = errors.Join(err, i.Stop(ctx))
 	if i.Store != nil {

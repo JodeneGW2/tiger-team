@@ -4,19 +4,17 @@ package membercraft
 import (
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"tigerteam.gg/qm-uploader/internal/api"
+	"tigerteam.gg/qm-uploader/internal/ascii"
 	"tigerteam.gg/qm-uploader/internal/lua"
 )
 
 const guildName = "Tiger Team"
 
 var (
-	installID   = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,128}$`)
-	hashText    = regexp.MustCompile(`^[0-9a-f]{8}$`)
 	professions = map[string]bool{
 		"alchemy": true, "blacksmithing": true, "enchanting": true, "engineering": true,
 		"herbalism": true, "leatherworking": true, "mining": true, "skinning": true, "tailoring": true,
@@ -147,7 +145,40 @@ func (m guildMembership) ownerKey(key any) (owner, realm string, ok bool) {
 	return owner, realm, m[owner].IsTrue()
 }
 
-func readGuildMembership(span lua.Span) guildMembership {
+// Character resolves the saved name and optional realm. A valid name without
+// a match can identify a previous share, but cannot authorize a new upload.
+func (m guildMembership) Character(name string, realm lua.Span) (string, bool) {
+	if name == "" || strings.Contains(name, "-") || !validText(name, 48) {
+		return "", false
+	}
+	name = fold(name)
+	if !realm.IsNil() {
+		r, ok := realm.String()
+		if !ok {
+			return "", false
+		}
+		owner, _, member := m.ownerKey(name + "-" + fold(strings.ReplaceAll(r, " ", "")))
+		return owner, member
+	}
+	match := ""
+	for key := range m {
+		owner, _, member := m.ownerKey(key)
+		if !member || !strings.HasPrefix(owner, name+"-") {
+			continue
+		}
+		if match != "" {
+			return "", false
+		}
+		match = owner
+	}
+	if match == "" {
+		return name, false
+	}
+	return match, true
+}
+
+// ReadGuildMembership checks the version and guild of the saved roster.
+func ReadGuildMembership(span lua.Span) guildMembership {
 	fields := span.Fields()
 	if v, ok := fields["v"].Integer(); !ok || v != 1 {
 		return nil
@@ -170,11 +201,11 @@ func Read(src []byte) (Source, error) {
 // Decode reads the source from the fields of TigerQuartermasterDB that lua.Root indexed.
 func Decode(root map[any]lua.Span) (Source, error) {
 	id, _ := root["install_id"].String()
-	if !installID.MatchString(id) {
+	if !ascii.Token(id, 16, 128, false) {
 		return Source{}, errors.New("the saved addon data has no valid install ID")
 	}
 	out := Source{InstallID: id}
-	members := readGuildMembership(root["guild_sync"])
+	members := ReadGuildMembership(root["guild_sync"])
 	if len(members) == 0 {
 		return out, nil
 	}
@@ -264,7 +295,7 @@ func decodeObservation(owner, profession, op string, fields map[any]lua.Span, re
 	savedProfession, _ := fields["profession"].String()
 	savedOp, _ := fields["op"].String()
 	if !professions[profession] || savedProfession != profession || savedOp != op ||
-		!validText(character, 48) || fold(character) != owner || !validTime(at) || !hashText.MatchString(hash) {
+		!validText(character, 48) || fold(character) != owner || !validTime(at) || !ascii.LowerHex(hash, 8) {
 		return Observation{}, false
 	}
 

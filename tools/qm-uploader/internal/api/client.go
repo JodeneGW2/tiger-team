@@ -14,11 +14,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"tigerteam.gg/qm-uploader/internal/ascii"
 )
 
 const (
@@ -44,23 +45,20 @@ func (e *Error) Retryable() bool { return e.Status >= 500 || e.Status == 429 || 
 
 // IsRevoked reports whether err is a refusal of the token.
 func IsRevoked(err error) bool {
-	var e *Error
-
-	return errors.As(err, &e) && e.Revoked()
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.Revoked()
 }
 
 // IsTooLarge reports whether err is a 413.
 func IsTooLarge(err error) bool {
-	var e *Error
-
-	return errors.As(err, &e) && e.Status == 413
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.Status == 413
 }
 
 // IsPermanent is true for a refusal that will not change on a retry.
 func IsPermanent(err error) bool {
-	var e *Error
-
-	return errors.As(err, &e) && !e.Retryable()
+	e, ok := errors.AsType[*Error](err)
+	return ok && !e.Retryable()
 }
 
 // Client calls the Worker.
@@ -74,7 +72,8 @@ type Client struct {
 	// Backoff is the wait before the next attempt. Default 2s, 4s, ...
 	Backoff func(attempt int) time.Duration
 
-	mu sync.Mutex
+	mu           sync.Mutex
+	unauthorized bool
 	// cache holds the ETag, and for most paths the body, of the last 200 of each GET path.
 	cache             map[string]cacheEntry
 	orderListsRetryAt time.Time
@@ -170,11 +169,6 @@ func (c *Client) Link(ctx context.Context, code, installName string) (LinkReply,
 	return out, err
 }
 
-var (
-	requestIDPattern  = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	pollSecretPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
-)
-
 const (
 	linkPagePrefix    = "/officers/addon/link/"
 	installPagePrefix = "/addon/install/"
@@ -214,7 +208,7 @@ func (c *Client) LinkPoll(ctx context.Context, requestID, pollSecret string) (Li
 	case LinkPending, LinkExpired:
 		return out, nil
 	case LinkLinked:
-		if pollSecretPattern.MatchString(out.Token) && out.Member != "" {
+		if ascii.LowerHex(out.Token, 64) && out.Member != "" {
 			return out, nil
 		}
 	}
@@ -264,9 +258,9 @@ func (c *Client) InstallPoll(ctx context.Context, requestID, pollSecret string) 
 	case LinkPending, LinkExpired:
 		return out, nil
 	case InstallReady:
-		if pollSecretPattern.MatchString(out.Grant) && out.ExpiresIn > 0 {
+		if ascii.LowerHex(out.Grant, 64) && out.ExpiresIn > 0 {
 			// A key that is not 64 hex characters is not kept: the install still works, and the next update opens the browser.
-			if !pollSecretPattern.MatchString(out.UpdateKey) {
+			if !ascii.LowerHex(out.UpdateKey, 64) {
 				out.UpdateKey = ""
 			}
 
@@ -518,21 +512,106 @@ func gzipAllowed(path string) bool {
 	return path == "/api/addon/sync" || path == "/api/addon/crafts/sync" || path == "/api/addon/talents/sync" || path == "/api/addon/gear/sync"
 }
 
+var (
+	gzipWriterPool = sync.Pool{
+		New: func() any { return gzip.NewWriter(io.Discard) },
+	}
+	replyBufPool = sync.Pool{
+		New: func() any {
+			b := new(bytes.Buffer)
+			b.Grow(4096)
+			return b
+		},
+	}
+)
+
 // maybeGzip compresses the body of a sync write. The server accepts gzip on these paths only.
 func maybeGzip(path string, body []byte) ([]byte, bool) {
 	if !gzipAllowed(path) || len(body) < 1024 {
 		return body, false
 	}
 
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
+	buf := replyBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	zw := gzipWriterPool.Get().(*gzip.Writer)
+	zw.Reset(buf)
 	_, err := zw.Write(body)
+	closeErr := zw.Close()
+	zw.Reset(io.Discard)
+	gzipWriterPool.Put(zw)
 
-	if closeErr := zw.Close(); err != nil || closeErr != nil || buf.Len() >= len(body) {
+	if err != nil || closeErr != nil || buf.Len() >= len(body) {
+		if buf.Cap() <= 256*1024 {
+			buf.Reset()
+			replyBufPool.Put(buf)
+		}
 		return body, false
 	}
 
-	return buf.Bytes(), true
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	if buf.Cap() <= 256*1024 {
+		buf.Reset()
+		replyBufPool.Put(buf)
+	}
+	return out, true
+}
+
+func readReply(body io.Reader, contentLength int64, limit int64) ([]byte, error) {
+	if contentLength > 0 && contentLength <= limit {
+		raw := make([]byte, contentLength)
+		n := 0
+		for n < len(raw) {
+			k, err := body.Read(raw[n:])
+			n += k
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return raw[:n], nil
+				}
+				return raw[:n], err
+			}
+		}
+		var more [1]byte
+		for {
+			extra, err := body.Read(more[:])
+			if extra > 0 {
+				// Server sent more than Content-Length; drain remainder up to limit+1.
+				buf := bytes.NewBuffer(make([]byte, 0, contentLength+1+int64(extra)))
+				buf.Write(raw)
+				buf.Write(more[:extra])
+				if err != nil {
+					if errors.Is(err, io.EOF) {
+						return buf.Bytes(), nil
+					}
+					return buf.Bytes(), err
+				}
+				rem := limit + 1 - int64(buf.Len())
+				if rem > 0 {
+					if _, copyErr := io.Copy(buf, io.LimitReader(body, rem)); copyErr != nil {
+						return buf.Bytes(), copyErr
+					}
+				}
+				return buf.Bytes(), nil
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return raw, nil
+				}
+				return raw, err
+			}
+		}
+	}
+
+	buf := replyBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	_, err := buf.ReadFrom(io.LimitReader(body, limit+1))
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	if buf.Cap() <= 256*1024 {
+		buf.Reset()
+		replyBufPool.Put(buf)
+	}
+	return out, err
 }
 
 func (c *Client) postOnce(ctx context.Context, path string, body []byte) (int, []byte, time.Duration, error) {
@@ -571,12 +650,18 @@ func (c *Client) onceConditional(ctx context.Context, method, path string, body 
 
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.mu.Lock()
+		c.unauthorized = true
+		c.cache = nil
+		c.mu.Unlock()
+	}
 	etag := resp.Header.Get("ETag")
 	if resp.StatusCode == http.StatusNotModified {
 		return resp.StatusCode, nil, etag, 0, nil
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	data, err := readReply(resp.Body, resp.ContentLength, maxReply)
 
 	if len(data) > maxReply {
 		err = errors.New("the server reply is too large")
@@ -644,14 +729,37 @@ func (c *Client) Download(ctx context.Context, a Asset) ([]byte, error) {
 		return nil, &Error{Status: resp.StatusCode, Code: "download_failed", RetryAfter: retryAfter(resp)}
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, a.Size+1))
-
-	if err != nil {
-		return nil, err
+	data := make([]byte, a.Size)
+	n := 0
+	eof := false
+	for n < len(data) {
+		k, err := resp.Body.Read(data[n:])
+		n += k
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				eof = true
+				break
+			}
+			return nil, err
+		}
 	}
-
-	if int64(len(data)) != a.Size {
-		return nil, fmt.Errorf("the download has %d bytes, not %d", len(data), a.Size)
+	if int64(n) != a.Size {
+		return nil, fmt.Errorf("the download has %d bytes, not %d", n, a.Size)
+	}
+	if !eof {
+		var more [1]byte
+		for {
+			extra, readErr := resp.Body.Read(more[:])
+			if extra > 0 {
+				return nil, fmt.Errorf("the download has %d bytes, not %d", int64(n)+int64(extra), a.Size)
+			}
+			if readErr != nil {
+				if errors.Is(readErr, io.EOF) {
+					break
+				}
+				return nil, readErr
+			}
+		}
 	}
 
 	sum := sha256.Sum256(data)
@@ -669,7 +777,7 @@ func (c *Client) startGrant(ctx context.Context, installName, path, prefix, inva
 	if err := c.post(ctx, path, body, c.attempts(), &out); err != nil {
 		return LinkStartReply{}, err
 	}
-	if !requestIDPattern.MatchString(out.RequestID) || !pollSecretPattern.MatchString(out.PollSecret) || out.ExpiresIn <= 0 || !c.isSitePage(out.URL, prefix+out.RequestID) {
+	if !ascii.LowerHex(out.RequestID, 32) || !ascii.LowerHex(out.PollSecret, 64) || out.ExpiresIn <= 0 || !c.isSitePage(out.URL, prefix+out.RequestID) {
 		return LinkStartReply{}, errors.New(invalid)
 	}
 	return out, nil
@@ -700,4 +808,11 @@ func (c *Client) getDocument(ctx context.Context, path, empty string) (json.RawM
 		return nil, errors.New(empty)
 	}
 	return reply, nil
+}
+
+// Unauthorized also covers optional requests whose errors do not stop a pass.
+func (c *Client) Unauthorized() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.unauthorized
 }

@@ -50,8 +50,8 @@ func (r *OrderRefusal) Error() string {
 
 // IsOrderRefusal reports whether err is a refusal that names an order reason.
 func IsOrderRefusal(err error) bool {
-	var refusal *OrderRefusal
-	return errors.As(err, &refusal)
+	_, ok := errors.AsType[*OrderRefusal](err)
+	return ok
 }
 
 var orderReasons = map[string]bool{
@@ -103,10 +103,10 @@ func (c *Client) OwnsCharacter(ctx context.Context, name string) (bool, error) {
 		Owned *bool `json:"owned"`
 	}
 	err = c.postOrder(ctx, orderOwnerPath, raw, &reply)
-	var refusal *OrderRefusal
-	switch {
-	case errors.As(err, &refusal) && refusal.Reason == "not_owned":
+	if refusal, ok := errors.AsType[*OrderRefusal](err); ok && refusal.Reason == "not_owned" {
 		return false, nil
+	}
+	switch {
 	case err != nil:
 		return false, err
 	case reply.Owned == nil || !*reply.Owned:
@@ -168,8 +168,7 @@ func (c *Client) ReadOrderLists(ctx context.Context, limit int, now time.Time) (
 	sent := c.cached(fullPath)
 
 	status, data, etag, err := c.orderRequest(ctx, http.MethodGet, fullPath, nil, sent.etag)
-	var refusal *Error
-	if errors.As(err, &refusal) && refusal.Status == http.StatusNotFound {
+	if refusal, ok := errors.AsType[*Error](err); ok && refusal.Status == http.StatusNotFound {
 		c.mu.Lock()
 		c.orderListsRetryAt = now.Add(orderListsCooldown)
 		c.mu.Unlock()
@@ -185,6 +184,17 @@ func (c *Client) ReadOrderLists(ctx context.Context, limit int, now time.Time) (
 		data = sent.body
 	}
 
+	lists, err := ParseOrderLists(data)
+	if err != nil {
+		return OrderLists{}, err
+	}
+	if status != http.StatusNotModified {
+		c.remember(fullPath, cacheEntry{etag: etag, body: data})
+	}
+	return lists, nil
+}
+
+func ParseOrderLists(data []byte) (OrderLists, error) {
 	var reply struct {
 		Available *[]orders.Order `json:"available"`
 		Mine      *[]orders.Order `json:"mine"`
@@ -200,9 +210,6 @@ func (c *Client) ReadOrderLists(ctx context.Context, limit int, now time.Time) (
 		if err := validateOrderList(list); err != nil {
 			return OrderLists{}, err
 		}
-	}
-	if status != http.StatusNotModified {
-		c.remember(fullPath, cacheEntry{etag: etag, body: data})
 	}
 	return OrderLists{Available: *reply.Available, Mine: *reply.Mine, Requested: *reply.Requested}, nil
 }

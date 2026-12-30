@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -430,9 +431,18 @@ func TestRunWithRevokedTokenRecordsHelpfulError(t *testing.T) {
 	go func() { done <- r.app.Run(ctx) }()
 
 	waitFor(t, "revoked error", func() bool { return strings.Contains(r.app.Store.LoadState().LastError, "qm-uploader link") })
+	notice, err := os.ReadFile(filepath.Join(r.app.Store.Dir, config.OfficerNotice))
+	if err != nil || !strings.Contains(string(notice), "qm-uploader link") || strings.Contains(string(notice), testToken) {
+		t.Fatal("missing safe re-link instructions")
+	}
 
 	cancel()
 	<-done
+	var status bytes.Buffer
+	r.app.Status(&status, true)
+	if !strings.Contains(status.String(), "qm-installer install") || !strings.Contains(string(notice), "qm-installer install") {
+		t.Fatal("a former officer has no recovery command")
+	}
 
 	if _, err := os.Stat(filepath.Join(r.client, "Interface", "AddOns", "TigerQuartermaster", "Data.lua")); err == nil {
 		t.Fatal("Data.lua must not be written with a revoked token")
@@ -826,5 +836,82 @@ func TestTickReportsSequenceGapInsteadOfCleanSync(t *testing.T) {
 	}
 	if st.LastError == "" {
 		t.Fatalf("sequence gap must record LastError: %+v", st)
+	}
+}
+
+func TestMemberPassSharesTheInstallerLockAndSavesDoNotDelayRefresh(t *testing.T) {
+	r := newRig(t, macSite(t))
+	rs := &runState{synced: map[string]fileSig{}}
+	now := time.Now()
+	checks := 0
+	r.app.MemberPass = func(ctx context.Context, path string, _ time.Time, _ bool) error {
+		checks++
+		if path != r.client {
+			t.Fatal("wrong WoW folder")
+		}
+		short, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
+		defer cancel()
+		if release, err := r.app.Store.LockInstaller(short); err == nil {
+			release()
+			t.Fatal("another watcher could write during sync")
+		}
+		return nil
+	}
+	fullTick(t, r, rs, now)
+	due := rs.nextFull
+	writeSV(t, r, 1)
+	for n := range 2 {
+		r.app.Now = func() time.Time { return now.Add(time.Duration(n+1) * time.Second) }
+		if err := r.app.tick(t.Context(), rs, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checks != 3 || !rs.nextFull.Equal(due) || r.site.syncCalls.Load() != 1 {
+		t.Fatal("a save postponed the refresh or the member pass did not run")
+	}
+}
+
+func TestFailedUploaderRestartLeavesRecoveryInstructions(t *testing.T) {
+	r := newRig(t, macSite(t))
+	r.app.GOOS = "darwin"
+	r.app.Launchctl = func(...string) error { return errors.New("start failed") }
+	if err := r.app.Relaunch(r.exe); err == nil {
+		t.Fatal("restart failed without an error")
+	}
+	if !strings.Contains(r.app.Store.LoadState().LastError, "qm-uploader install") {
+		t.Fatal("restart failure has no recovery steps")
+	}
+	notice, err := os.ReadFile(filepath.Join(r.app.Store.Dir, config.OfficerNotice))
+	if err != nil || !strings.Contains(string(notice), "qm-uploader install") {
+		t.Fatal("the restart notice has no command")
+	}
+}
+
+func TestUploaderKeepsTheLinkedMemberFolderUntilWithdrawal(t *testing.T) {
+	r := newRig(t, macSite(t))
+	if err := r.app.Store.SaveInstaller(config.InstallerConfig{WithUploader: true, WoWPath: r.client, UpdateKey: "member"}); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "_classic_beta_")
+	if err := os.MkdirAll(filepath.Join(other, "Interface"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	err := r.app.Setup(t.Context(), newReader(""), &bytes.Buffer{}, SetupOptions{WoWPath: other, NoStart: true})
+	if err == nil || !strings.Contains(err.Error(), "member forget") {
+		t.Fatal("the officer changed folders before withdrawal")
+	}
+	if cfg, err := r.app.Store.LoadConfig(); err != nil || cfg.WoWPath != r.client {
+		t.Fatal("officer folder changed")
+	}
+}
+
+func TestShutdownKeepsTheLastSyncStatus(t *testing.T) {
+	r := newRig(t, macSite(t))
+	r.app.RecordSyncFailure(fmt.Errorf("upload: %w", context.Canceled))
+	if r.app.Store.LoadState().LastError != "" {
+		t.Error("shutdown recorded a sync failure")
+	}
+	if _, err := os.Stat(filepath.Join(r.app.Store.Dir, config.OfficerNotice)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("shutdown wrote an officer notice")
 	}
 }

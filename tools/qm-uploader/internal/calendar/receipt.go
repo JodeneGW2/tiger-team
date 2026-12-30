@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"regexp"
-	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
+
+	"tigerteam.gg/qm-uploader/internal/ascii"
+	"tigerteam.gg/qm-uploader/internal/lua"
 )
 
 // Outcomes of a command.
@@ -54,10 +54,7 @@ type Reply struct {
 	Result  string `json:"result"`
 }
 
-var (
-	reasonPattern = regexp.MustCompile(`^[a-z_]{0,40}$`)
-	errReply      = errors.New("the server sent a calendar reply that is not valid")
-)
+var errReply = errors.New("the server sent a calendar reply that is not valid")
 
 // ParseReply checks the answer of the server. The message is text for the game, so it holds only doubled "|" signs.
 func ParseReply(data []byte) (Reply, error) {
@@ -67,8 +64,8 @@ func ParseReply(data []byte) (Reply, error) {
 	if err := decoder.Decode(&reply); err != nil || decoder.More() {
 		return Reply{}, errReply
 	}
-	if (reply.Outcome != Applied && reply.Outcome != Refused) || !reasonPattern.MatchString(reply.Reason) || !reasonPattern.MatchString(reply.Result) ||
-		(reply.Outcome == Refused && reply.Reason == "") || !gameText(reply.Message, 800) || (reply.EventID != "" && !eventID.MatchString(reply.EventID)) {
+	if (reply.Outcome != Applied && reply.Outcome != Refused) || !ascii.LowerSnake(reply.Reason, 0, 40, false) || !ascii.LowerSnake(reply.Result, 0, 40, false) ||
+		(reply.Outcome == Refused && reply.Reason == "") || !gameText(reply.Message, 800) || (reply.EventID != "" && !isEventID(reply.EventID)) {
 		return Reply{}, errReply
 	}
 	return reply, nil
@@ -76,8 +73,8 @@ func ParseReply(data []byte) (Reply, error) {
 
 // gameText accepts a text that holds only doubled "|" signs and no control character.
 func gameText(text string, maxBytes int) bool {
-	if len(text) > maxBytes || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) {
+	if len(text) > maxBytes || !utf8.ValidString(text) {
 		return false
 	}
-	return !strings.Contains(strings.ReplaceAll(text, "||", ""), "|")
+	return lua.SafeWowString(text, false)
 }

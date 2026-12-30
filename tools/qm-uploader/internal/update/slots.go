@@ -3,7 +3,6 @@ package update
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -51,9 +50,9 @@ func ReadSlotData(client string, maxBytes int64, fn func([]byte)) {
 		if err != nil {
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+		data, tooLarge, err := readUpTo(f, maxBytes)
 		_ = f.Close()
-		if err == nil && int64(len(data)) <= maxBytes {
+		if err == nil && !tooLarge {
 			fn(data)
 		}
 	}
@@ -61,11 +60,15 @@ func ReadSlotData(client string, maxBytes int64, fn func([]byte)) {
 
 // slotFiles lists the files of the slots to write. A clear (create false) takes only the slots that exist, and only their data file.
 func slotFiles(client string, data []byte, create bool) []inboxFile {
+	return courierFiles(client, data, create, SlotCount, SlotName, slotTOC)
+}
+
+func courierFiles(client string, data []byte, create bool, count int, name func(int) string, toc func(int) string) []inboxFile {
 	var files []inboxFile
-	for n := 1; n <= SlotCount; n++ {
-		folder := filepath.Join(client, "Interface", "AddOns", SlotName(n))
+	for n := 1; n <= count; n++ {
+		folder := filepath.Join(client, "Interface", "AddOns", name(n))
 		if create {
-			files = append(files, inboxFile{filepath.Join(folder, SlotName(n)+".toc"), []byte(slotTOC(n)), 0o644})
+			files = append(files, inboxFile{filepath.Join(folder, name(n)+".toc"), []byte(toc(n)), 0o644})
 		} else if _, err := os.Lstat(folder); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -75,7 +78,11 @@ func slotFiles(client string, data []byte, create bool) []inboxFile {
 }
 
 func writeSlots(client string, data []byte, create, overwrite bool) error {
-	files := slotFiles(client, data, create)
+	return writeCouriers(client, data, create, overwrite, slotFiles)
+}
+
+func writeCouriers(client string, data []byte, create, overwrite bool, list func(string, []byte, bool) []inboxFile) error {
+	files := list(client, data, create)
 	if len(files) == 0 || (overwrite && current(client, files)) || (!overwrite && slotsPresent(client, files)) {
 		return nil
 	}
@@ -86,7 +93,7 @@ func writeSlots(client string, data []byte, create, overwrite bool) error {
 	defer release()
 	var failed []error
 	// The list is made again under the lock, so a slot made or removed in the meantime is seen.
-	for _, file := range slotFiles(client, data, create) {
+	for _, file := range list(client, data, create) {
 		if err := safeFolder(client, filepath.Dir(file.path), create); err != nil {
 			failed = append(failed, err)
 		} else if err := checkFile(file.path); err != nil {

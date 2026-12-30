@@ -1,11 +1,12 @@
 package syncer
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
+	"tigerteam.gg/qm-uploader/internal/config"
 	"tigerteam.gg/qm-uploader/internal/lua"
 	"tigerteam.gg/qm-uploader/internal/update"
 )
@@ -20,12 +21,12 @@ var ErrNoAddon = update.ErrNoAddon
 // one account never drops the events of another (addon/SYNC.md). A single
 // "acked_seq" of an older server is left out for the same reason.
 func RenderData(state json.RawMessage, synced map[string]int64) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(state))
-	dec.UseNumber()
+	return renderOfficerData(state, config.State{Acked: synced})
+}
 
-	var value any
-
-	if err := dec.Decode(&value); err != nil {
+func renderOfficerData(state json.RawMessage, local config.State) ([]byte, error) {
+	value, err := lua.DecodeJSON(state)
+	if err != nil {
 		return nil, fmt.Errorf("the state is not valid JSON: %w", err)
 	}
 
@@ -35,10 +36,10 @@ func RenderData(state json.RawMessage, synced map[string]int64) ([]byte, error) 
 		return nil, errors.New("the state is not an object")
 	}
 
-	acked := map[string]any{}
+	acked := make(map[string]any, len(local.Acked))
 
-	for install, seq := range synced {
-		acked[install] = json.Number(fmt.Sprint(seq))
+	for install, seq := range local.Acked {
+		acked[install] = json.Number(strconv.FormatInt(seq, 10))
 	}
 
 	if fromServer, ok := obj["acked"].(map[string]any); ok {
@@ -48,6 +49,21 @@ func RenderData(state json.RawMessage, synced map[string]int64) ([]byte, error) 
 	}
 
 	obj["acked"] = acked
+	receipts := map[string]any{}
+	for install, commands := range local.BenchReceipts {
+		outcomes := map[string]any{}
+		for id, receipt := range commands {
+			if receipt.Outcome != "" {
+				outcomes[id] = receipt.Outcome
+			}
+		}
+		if len(outcomes) > 0 {
+			receipts[install] = outcomes
+		}
+	}
+	if len(receipts) > 0 {
+		obj["bench_receipts"] = receipts
+	}
 	delete(obj, "acked_seq")
 	delete(obj, "assignments")
 

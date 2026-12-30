@@ -17,16 +17,18 @@ import (
 const maxBackoff = 10 * time.Minute
 
 type runState struct {
-	prev      map[string]fileSig // signature at the last poll
-	synced    map[string]fileSig // signature at the last good sync
-	nextFull  time.Time          // when the next full refresh is due
-	retryAt   time.Time
-	failures  int
-	updateErr error
+	prev           map[string]fileSig // signature at the last poll
+	synced         map[string]fileSig // signature at the last good sync
+	nextFull       time.Time          // when the next full refresh is due
+	retryAt        time.Time
+	failures       int
+	updateErr      error
+	officerRefused bool
 
 	recap     syncer.Recap // follows the combat log; its errors go to the log file only
 	recapErr  string       // the last error that the log file got, so one fault is not logged on each tick
-	ledgerErr string       // the same for the loot lists file
+	memberErr string
+	ledgerErr string // the same for the loot lists file
 
 	diag    diagnostics.Reporter // sends the addon's diagnostic reports after the sync
 	diagErr string               // the same for the diagnostic reports
@@ -89,7 +91,15 @@ func (a *App) Run(ctx context.Context) error {
 	}
 }
 
-func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) error {
+func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) (result error) {
+	release, err := a.Store.LockInstaller(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			a.RecordSyncFailure(err)
+		}
+		return err
+	}
+	defer release()
 	now := a.now()
 	full := !now.Before(rs.nextFull)
 
@@ -97,11 +107,15 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 
 	if err != nil {
 		if full {
-			a.recordError(errors.New("not linked: run qm-uploader to set up"))
+			a.RecordSyncFailure(errors.New("not linked: run qm-uploader to set up"))
 			rs.nextFull = now.Add(refresh)
 		}
 
 		return nil
+	}
+
+	if rs.client != nil && rs.clientToken != cfg.Token {
+		full = true
 	}
 
 	// The recap and the diagnostic reports are optional. They run when the tick ends, the recap first, so they
@@ -112,6 +126,14 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 
 	defer func() {
 		a.syncRecap(rs, cfg.WoWPath, now)
+
+		if a.MemberPass != nil && result != ErrRestart && ctx.Err() == nil {
+			var memberErr error
+			if err := a.MemberPass(ctx, cfg.WoWPath, a.now(), rs.officerRefused); err != nil {
+				memberErr = errors.New("run qm-uploader status for details")
+			}
+			a.logSyncError(&rs.memberErr, "member sync", memberErr)
+		}
 
 		if diagClient != nil {
 			a.syncDiagnostics(ctx, rs, diagClient, diagFiles, now)
@@ -146,7 +168,7 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 	c, err := a.cachedClient(rs, cfg)
 
 	if err != nil {
-		a.recordError(err)
+		a.RecordSyncFailure(err)
 		rs.nextFull = now.Add(refresh)
 
 		return nil
@@ -157,11 +179,17 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 
 		rs.updateErr = updateErr
 		if updateErr != nil {
-			a.recordError(updateErr)
+			a.RecordSyncFailure(updateErr)
 		}
 
 		if restart {
 			return ErrRestart
+		}
+		rs.officerRefused = api.IsRevoked(updateErr)
+		if rs.officerRefused {
+			rs.nextFull = now.Add(refresh)
+			rs.retryAt = rs.nextFull
+			return nil
 		}
 
 		changed = changed[:0]
@@ -173,7 +201,7 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 
 	sent, syncedFiles, err := a.syncFiles(ctx, c, cfg, changed)
 
-	if full {
+	if full && !api.IsRevoked(err) {
 		a.syncLedger(ctx, rs, c, cfg.WoWPath, now)
 	}
 
@@ -183,30 +211,30 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 
 	switch {
 	case err == nil:
+		rs.officerRefused = false
 		a.MarkSynced(sent, rs.updateErr)
 
 		rs.failures = 0
 		rs.retryAt = time.Time{}
-		rs.nextFull = now.Add(refresh)
-	case api.IsPermanent(err):
-		if api.IsRevoked(err) {
-			a.recordError(errors.New(relinkHelp))
-		} else {
-			a.recordError(err)
+		if full {
+			rs.nextFull = now.Add(refresh)
 		}
+	case api.IsPermanent(err):
+		rs.officerRefused = api.IsRevoked(err)
+		a.RecordSyncFailure(err)
 		rs.nextFull = now.Add(refresh)
 		rs.retryAt = rs.nextFull
 	case errors.Is(err, syncer.ErrNoAddon):
-		a.recordError(fmt.Errorf("the addon folder is missing; it installs at the next check: %w", err))
+		a.RecordSyncFailure(fmt.Errorf("the addon folder is missing; it installs at the next check: %w", err))
 
 		rs.nextFull = now.Add(refresh)
 	case errors.Is(err, syncer.ErrSequenceGap) && len(syncedFiles) == len(changed):
-		a.recordError(err)
+		a.RecordSyncFailure(err)
 
 		rs.nextFull = now.Add(refresh)
 		rs.retryAt = rs.nextFull
 	default:
-		a.recordError(err)
+		a.RecordSyncFailure(err)
 
 		rs.failures++
 		rs.retryAt = now.Add(backoff(rs.failures))
@@ -223,7 +251,7 @@ func (a *App) tick(ctx context.Context, rs *runState, refresh time.Duration) err
 // syncLedger writes LedgerData.lua, the loot lists that every member may read, on a full pass. The lists are optional: a fault
 // goes to the log file once and never changes the state of the loot upload.
 func (a *App) syncLedger(ctx context.Context, rs *runState, c *api.Client, wowPath string, now time.Time) {
-	if wowPath == "" {
+	if wowPath == "" || a.memberLedger(wowPath) {
 		return
 	}
 

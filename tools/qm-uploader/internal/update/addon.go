@@ -11,10 +11,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"tigerteam.gg/qm-uploader/internal/ascii"
+	"tigerteam.gg/qm-uploader/internal/config"
 	"tigerteam.gg/qm-uploader/internal/filelock"
 )
 
@@ -24,8 +25,6 @@ const (
 	maxZipUnpacked = 32 << 20
 )
 
-var versionLine = regexp.MustCompile(`(?im)^##\s*Version\s*:\s*(.+?)\s*$`)
-
 // InstalledVersion reads `## Version` of the installed addon's TOC.
 func InstalledVersion(addonDir string) (string, bool) {
 	data, err := os.ReadFile(filepath.Join(addonDir, addonFolder+".toc"))
@@ -34,8 +33,8 @@ func InstalledVersion(addonDir string) (string, bool) {
 		return "", false
 	}
 
-	if m := versionLine.FindSubmatch(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))); m != nil {
-		return string(m[1]), true
+	if val, ok := ascii.TOCDirectiveMultiline(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), "Version"); ok {
+		return string(val), true
 	}
 
 	return "", true
@@ -240,25 +239,27 @@ func copyData(live, staged, file string) error {
 		return err
 	}
 
-	if copied, err := os.ReadFile(target); err != nil || !bytes.Equal(copied, data) {
+	if !config.FileMatches(target, data) {
 		return fmt.Errorf("the copy of %s in the new addon folder is not complete", file)
 	}
 
 	return nil
 }
 
-var driveLetter = regexp.MustCompile(`^[A-Za-z]:`)
+func hasDriveLetter(name string) bool {
+	return len(name) >= 2 && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) && name[1] == ':'
+}
 
 // entryPath checks a ZIP entry name and returns its path under the addon folder.
 func entryPath(name string) (rel string, isDir bool, err error) {
-	if name == "" || strings.ContainsAny(name, "\\\x00") || strings.HasPrefix(name, "/") || driveLetter.MatchString(name) {
+	if name == "" || strings.ContainsAny(name, "\\\x00") || strings.HasPrefix(name, "/") || hasDriveLetter(name) {
 		return "", false, fmt.Errorf("the ZIP has an entry that is not allowed: %q", name)
 	}
 
 	isDir = strings.HasSuffix(name, "/")
 
 	for _, part := range strings.Split(strings.TrimSuffix(name, "/"), "/") {
-		if part == "" || part == "." || part == ".." {
+		if part == "" || part == "." || part == ".." || strings.Contains(part, ":") {
 			return "", false, fmt.Errorf("the ZIP has an entry that is not allowed: %q", name)
 		}
 	}
@@ -287,35 +288,51 @@ func unpack(data []byte, dest string) error {
 		return errors.New("the addon ZIP has no files or too many")
 	}
 
-	// Check every entry before any file is written.
+	// Check every entry before any file is written and cache parsed paths.
+	type parsedEntry struct {
+		rel   string
+		isDir bool
+	}
+	parsed := make([]parsedEntry, len(zr.File))
 	var total uint64
 
-	for _, f := range zr.File {
-		if _, _, err := entryPath(f.Name); err != nil {
+	for idx, f := range zr.File {
+		rel, isDir, err := entryPath(f.Name)
+		if err != nil {
 			return err
 		}
+		parsed[idx] = parsedEntry{rel: rel, isDir: isDir}
 
 		if f.Mode()&os.ModeSymlink != 0 || (!f.FileInfo().IsDir() && !f.Mode().IsRegular()) {
 			return fmt.Errorf("the ZIP has an entry that is not a plain file: %q", f.Name)
 		}
 
+		if f.UncompressedSize64 > maxZipUnpacked-total {
+			return errors.New("the addon ZIP is too large when unpacked")
+		}
 		total += f.UncompressedSize64
-	}
-
-	if total > maxZipUnpacked {
-		return errors.New("the addon ZIP is too large when unpacked")
 	}
 
 	if err := os.Mkdir(dest, 0o755); err != nil {
 		return err
 	}
 
-	for _, f := range zr.File {
-		rel, isDir, _ := entryPath(f.Name)
-		target := filepath.Join(dest, filepath.FromSlash(rel))
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	bp := config.GetIOBuf()
+	copyBuf := *bp
+	defer config.PutIOBuf(bp)
+
+	for idx, f := range zr.File {
+		rel, isDir := parsed[idx].rel, parsed[idx].isDir
+		target := filepath.Clean(filepath.FromSlash(rel))
 
 		if isDir || f.FileInfo().IsDir() {
-			if err := os.MkdirAll(target, 0o755); err != nil {
+			if err := root.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
 
@@ -326,23 +343,29 @@ func unpack(data []byte, dest string) error {
 			return fmt.Errorf("the ZIP has a file named like the addon folder: %q", f.Name)
 		}
 
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
 
-		if err := writeEntry(f, target); err != nil {
+		if err := writeEntryBuffered(root, f, target, copyBuf); err != nil {
 			return err
 		}
 	}
 
-	if _, err := os.Stat(filepath.Join(dest, addonFolder+".toc")); err != nil {
+	if _, err := root.Stat(addonFolder + ".toc"); err != nil {
 		return fmt.Errorf("the addon ZIP has no %s.toc", addonFolder)
 	}
 
 	return nil
 }
 
-func writeEntry(f *zip.File, target string) error {
+func writeEntry(root *os.Root, f *zip.File, target string) error {
+	bp := config.GetIOBuf()
+	defer config.PutIOBuf(bp)
+	return writeEntryBuffered(root, f, target, *bp)
+}
+
+func writeEntryBuffered(root *os.Root, f *zip.File, target string, copyBuf []byte) error {
 	rc, err := f.Open()
 
 	if err != nil {
@@ -351,13 +374,14 @@ func writeEntry(f *zip.File, target string) error {
 
 	defer rc.Close()
 
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	out, err := root.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 
 	if err != nil {
 		return err
 	}
 
-	n, err := io.Copy(out, io.LimitReader(rc, int64(f.UncompressedSize64)+1))
+	lr := io.LimitedReader{R: rc, N: int64(f.UncompressedSize64) + 1}
+	n, err := io.CopyBuffer(out, &lr, copyBuf)
 
 	if cerr := out.Close(); err == nil {
 		err = cerr
