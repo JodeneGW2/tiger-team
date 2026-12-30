@@ -1,14 +1,17 @@
 import { DUNGEON_TIME_ZONE, raidBuffs, rosterAbsences } from "@tiger/core/contracts";
 import type * as Data from "effect/Data";
 import { Html } from "effect/ui/html";
-import { rosterAssistant, assistantView } from "./roster-assistant.ts";
+import { assistantDock } from "./roster-assistant-dock.ts";
 import { buffStrip } from "./raid-buff-strip.ts";
 import { raidPicker, roleIcon, rosterName } from "./raid-picker.ts";
 import { classIconPath } from "../lib/live-roster.ts";
 import { moveRosterSeat } from "../lib/raid-roster-state.ts";
 import { boardAction, eventAction as action, hidden, click, ref, type EventAction, type Tags } from "./events-model.ts";
 import type { mountEvents } from "./events-ui.ts";
+import type { assistantView as AssistantView, rosterAssistant as RosterAssistant } from "./roster-assistant.ts";
 import {
+  COMPACT_ROSTER_QUERY,
+  NARROW_ROSTER_QUERY,
   initialRoster,
   emptyChat,
   emptyFilters,
@@ -17,6 +20,15 @@ import {
   type Raid,
 } from "./roster-model.ts";
 import { eventOperations, type Request } from "./event-operations.ts";
+
+type AssistantRenderer = (h: Tags, m: Board) => ReturnType<typeof assistantDock> | ReturnType<typeof AssistantView>;
+
+type AssistantController = ReturnType<typeof RosterAssistant>;
+
+interface AssistantModule {
+  readonly assistantView: typeof AssistantView;
+  readonly rosterAssistant: typeof RosterAssistant;
+}
 
 const guildTime = new Intl.DateTimeFormat("en-US", {
   timeZone: DUNGEON_TIME_ZONE,
@@ -51,12 +63,18 @@ const zoneName = (group: number | null) => "zone-" + String(group);
 
 const playerRef = (id: number) => "player-" + id;
 
-function seatRow(h: Tags, m: Board, seat: Seat) {
-  const player = m.roster?.players.find((p) => p.id === seat.id);
+function seatRow(
+  h: Tags,
+  playerById: ReadonlyMap<number, NonNullable<Board["roster"]>["players"][number]>,
+  changedIds: ReadonlySet<number>,
+  selected: number | null,
+  seat: Seat,
+) {
+  const player = playerById.get(seat.id);
 
   if (!player) return h.div();
   const { id, group } = seat;
-  const changed = m.chat.changed.includes(id);
+  const changed = changedIds.has(id);
   const title = [player.name, player.class, player.spec, player.rank, seat.role].filter(Boolean).join(" · ");
   const path = classIconPath(player.class);
 
@@ -67,7 +85,7 @@ function seatRow(h: Tags, m: Board, seat: Seat) {
       "data-player": String(id),
       title,
       "aria-label": title + (changed ? " · changed by bot" : ""),
-      "aria-pressed": m.selected === id ? "true" : "false",
+      "aria-pressed": selected === id ? "true" : "false",
       "data-class": player.class.toLowerCase().replaceAll(" ", ""),
     })
     .on("click", action.Player({ id }))
@@ -106,26 +124,64 @@ function seatRow(h: Tags, m: Board, seat: Seat) {
     );
 }
 
-function zone(h: Tags, m: Board, group: number | null) {
+function zone(h: Tags, drag: string, group: number | null) {
   const target = zoneName(group);
 
   return h.section
     .ref(Html.ref(target, "section"))
-    .class(group === null ? "roster-reserve" : "roster-group", m.drag === target && "drag-target")
+    .class(group === null ? "roster-reserve" : "roster-group", drag === target && "drag-target")
     .dropTarget({ accepts })
     .on("dragenter", action.Drag({ target }))
     .on("dragleave", action.Drag({ target: "" }))
     .on("drop", ({ data }) => action.Place({ id: Number(data["text/plain"]), group, swap: null }));
 }
 
-function boardView(h: Tags, m: Board) {
-  const { raid, roster, seats } = m;
+function lazyPicker(
+  h: Tags,
+  raid: Raid,
+  roster: NonNullable<Board["roster"]>,
+  seats: Board["seats"],
+  selected: number | null,
+  filters: Board["filters"],
+) {
+  const absences = rosterAbsences(roster.players, raid.optional);
+  const absent = new Set([...absences.away, ...absences.withdrawn].map((p) => p.id));
+  const seated = new Set(seats.map((seat) => seat.id));
+  const pool = roster.players.filter((p) => !absent.has(p.id) && !seated.has(p.id));
 
-  if (!raid || !roster) return null;
+  return raidPicker(h, pool, { selected, filters });
+}
+
+function renderRosterBody(
+  h: Tags,
+  raid: Raid | null,
+  roster: Board["roster"],
+  seats: Board["seats"],
+  selected: number | null,
+  drag: string,
+  picker: boolean,
+  jump: number | null,
+  filters: Board["filters"],
+  hint: Board["hint"],
+  changed: Board["chat"]["changed"],
+  narrow: boolean,
+  loading: boolean,
+  saving: boolean,
+) {
+  const container = h.div.attrs({
+    "data-roster-body": "",
+    "aria-busy": loading ? "true" : undefined,
+    inert: hidden(saving),
+  });
+
+  if (!raid || !roster) return container;
+
+  const playerById = new Map(roster.players.map((player) => [player.id, player]));
+  const changedIds = new Set(changed);
 
   const buffs = raidBuffs(
     seats.flatMap((seat) => {
-      const player = roster.players.find((p) => p.id === seat.id);
+      const player = playerById.get(seat.id);
 
       return player && seat.group !== null
         ? [{ class: player.class, spec: player.spec, group: seat.group }]
@@ -134,14 +190,12 @@ function boardView(h: Tags, m: Board) {
   );
 
   const absences = rosterAbsences(roster.players, raid.optional);
-  const absent = new Set([...absences.away, ...absences.withdrawn].map((p) => p.id));
-  const pool = roster.players.filter((p) => !absent.has(p.id) && !seats.some((seat) => seat.id === p.id));
 
   const groups = Array.from({ length: Math.ceil(raid.size / 5) }, (_, index) => {
     const number = index + 1;
     const members = seats.filter((seat) => seat.group === number);
     const capacity = Math.min(5, raid.size - index * 5);
-    const warlock = members.some((seat) => roster.players.some((p) => p.id === seat.id && p.class.toLowerCase() === "warlock"));
+    const warlock = members.some((seat) => playerById.get(seat.id)?.class.toLowerCase() === "warlock");
 
     return { number, members, capacity, filled: members.length, warlock };
   });
@@ -155,7 +209,7 @@ function boardView(h: Tags, m: Board) {
       .attr("type", "button")
       .class(group === null ? "roster-reserve-add" : "roster-empty")
       .on("click", action.Place({ group, id: null, swap: null }))
-      .children(group === null ? "Add to reserves" : m.selected === null ? "Open slot" : "Place here");
+      .children(group === null ? "Add to reserves" : selected === null ? "Open slot" : "Place here");
 
   const away = (heading: string, players: typeof absences.away) =>
     players.length > 0 &&
@@ -171,14 +225,19 @@ function boardView(h: Tags, m: Board) {
       ),
     );
 
-  return [
-    buffStrip(h, m, "raid", buffs.raid.provided).key(buffs.raid.provided.join(",")),
+  const hintContext = { hint, narrow };
+
+  return container.children(
+    buffStrip(h, hintContext, "raid", buffs.raid.provided).key("raid-buffs"),
     h.div.class("roster-layout", many && "roster-many").children(
       h.details
         .class("roster-picker-disclosure")
-        .open(m.picker)
+        .open(picker)
         .on("toggle", ({ open }) => action.Picker({ open }))
-        .children(h.summary.ref(Html.ref("picker", "summary")).children("Choose a player"), raidPicker(h, pool, m)),
+        .children(
+          h.summary.ref(Html.ref("picker", "summary")).children("Choose a player"),
+          h.lazy(lazyPicker, raid, roster, seats, selected, filters),
+        ),
       h.section.class("group-board").children(
         h.h2(`Groups · ${seats.length - reserves.length}/${raid.size}`),
         many &&
@@ -192,7 +251,7 @@ function boardView(h: Tags, m: Board) {
                   .attrs({
                     type: "button",
                     "aria-label": `Go to group ${number}, ${filled} of ${capacity} filled`,
-                    "aria-current": m.jump === number ? "true" : "false",
+                    "aria-current": jump === number ? "true" : "false",
                   })
                   .on("click", action.Jump({ group: number, focus: true }))
                   .dropTarget({ accepts })
@@ -206,20 +265,20 @@ function boardView(h: Tags, m: Board) {
           .attrs({ role: many ? "region" : undefined, "aria-label": many ? "Raid groups" : undefined })
           .children(
             groups.map(({ number, filled, capacity, members, warlock }) =>
-              zone(h, m, number)
+              zone(h, drag, number)
                 .attrs({ "data-group": String(number), "data-full": String(filled === capacity) })
                 .children(
                   h.h3("Group " + number, h.span(`${filled}/${capacity}`)),
-                  members.map((seat) => seatRow(h, m, seat)),
+                  members.map((seat) => seatRow(h, playerById, changedIds, selected, seat)),
                   Array.from({ length: Math.max(0, capacity - filled) }, (_, index) => empty(number, index)),
-                  buffStrip(h, m, "group-" + number, buffs.groups[number]?.provided ?? [], number, warlock),
+                  buffStrip(h, hintContext, "group-" + number, buffs.groups[number]?.provided ?? [], number, warlock),
                 ),
             ),
           ),
         h.div.class("roster-bench").children(
-          zone(h, m, null).children(
+          zone(h, drag, null).children(
             h.h3(`Reserves (${reserves.length})`),
-            reserves.map((seat) => seatRow(h, m, seat)),
+            reserves.map((seat) => seatRow(h, playerById, changedIds, selected, seat)),
             empty(null, 0),
           ),
           away("Away", absences.away),
@@ -227,10 +286,31 @@ function boardView(h: Tags, m: Board) {
         ),
       ),
     ),
-  ];
+  );
 }
 
-export function rosterView(h: Tags, m: Board) {
+function boardView(h: Tags, m: Board) {
+  const boardHint = m.hint && !m.hint.scope.startsWith("report-") ? m.hint : null;
+
+  return h.lazy(
+    renderRosterBody,
+    m.raid,
+    m.roster,
+    m.seats,
+    m.selected,
+    m.drag,
+    m.picker,
+    m.jump,
+    m.filters,
+    boardHint,
+    m.chat.changed,
+    m.narrow,
+    m.loading,
+    m.saving,
+  );
+}
+
+export function rosterView(h: Tags, m: Board, renderAssistant: AssistantRenderer = assistantDock) {
   const title = m.raid?.title ?? "Raid rosters";
   const icon = (d: string) => h.svg.attrs({ "aria-hidden": "true", viewBox: "0 0 24 24" }).children(h.path.attr("d", d));
   const disabled = !m.roster || !m.seats.some((s) => s.group !== null) || m.saving || (!m.dirty && !m.roster.needsProposal);
@@ -312,10 +392,8 @@ export function rosterView(h: Tags, m: Board) {
       h.div
         .class("roster-workspace")
         .children(
-          h.div
-            .attrs({ "data-roster-body": "", "aria-busy": m.loading ? "true" : undefined, inert: hidden(m.saving) })
-            .children(boardView(h, m)),
-          assistantView(h, m),
+          boardView(h, m),
+          renderAssistant(h, m),
         ),
       m.prompt &&
         h.dialog
@@ -336,15 +414,196 @@ export function rosterView(h: Tags, m: Board) {
     );
 }
 
-export function raidRosters(views: ReturnType<typeof mountEvents>, request: Request, createRaid: () => void) {
+export interface RosterLoaders {
+  readonly assistant?: () => Promise<AssistantModule>;
+}
+
+export function raidRosters(
+  views: ReturnType<typeof mountEvents>,
+  request: Request,
+  createRaid: () => void,
+  signal?: AbortSignal,
+  loaders: RosterLoaders = {},
+) {
   const get = () => views.get().board;
   const patch = (changes: Partial<Board>) => views.patch({ board: { ...get(), ...changes } });
   const message = (text: string) => patch({ message: text });
   const { focus, scroll } = views;
-  const assistant = rosterAssistant(views, request, get, patch);
+  const loadAssistantModule = loaders.assistant ?? (() => import("./roster-assistant.ts"));
+  let assistantModule: AssistantModule | null = null;
+  let assistantController: AssistantController | null = null;
+  let assistantPromise: Promise<AssistantController> | null = null;
   let generation = 0;
+  let assistantOpenTicket = 0;
+  let submitTicket = 0;
+  let pendingSubmit: { readonly ticket: number; readonly text: string } | null = null;
   let attempt: { body: string; key: string } | null = null;
   let proceed: (() => void) | null = null;
+
+  async function loadAssistant(): Promise<AssistantController> {
+    if (assistantController) return assistantController;
+
+    if (!assistantPromise) {
+      assistantPromise = (async () => {
+        try {
+          const loaded = await loadAssistantModule();
+          assistantModule = loaded;
+          assistantController = loaded.rosterAssistant(views, request, get, patch);
+
+          return assistantController;
+        } catch (cause) {
+          assistantPromise = null;
+          throw cause;
+        }
+      })();
+    }
+
+    return assistantPromise;
+  }
+
+  function cancelPendingSubmit(status: string): boolean {
+    if (pendingSubmit === null) return false;
+    const { text } = pendingSubmit;
+    pendingSubmit = null;
+    const current = get().chat;
+    patch({
+      chat: {
+        ...current,
+        busy: false,
+        partial: "",
+        retry: false,
+        status,
+        input: current.input || text,
+      },
+    });
+
+    return true;
+  }
+
+  function invalidateAssistant(): void {
+    if (assistantController) {
+      assistantController.invalidate();
+
+      return;
+    }
+
+    cancelPendingSubmit("The board changed. Ask again.");
+  }
+
+  async function openAssistantAsync(revision: number, openTicket: number): Promise<void> {
+    try {
+      const controller = await loadAssistant();
+
+      if (revision !== generation || openTicket !== assistantOpenTicket || !get().open) return;
+      controller.handle(boardAction("open-assistant"));
+    } catch (cause) {
+      if (revision !== generation || openTicket !== assistantOpenTicket || !get().open) return;
+      reportError(cause);
+      message(cause instanceof Error ? cause.message : "Could not load the raid assistant. Try again.");
+    }
+  }
+
+  function submitAssistantAsync(text: string, clearInput: boolean): void {
+    const trimmed = text.trim();
+
+    if (!get().roster || get().saving || pendingSubmit !== null || !trimmed || trimmed.length > 1000) return;
+    const revision = generation;
+    const ticket = ++submitTicket;
+    pendingSubmit = { ticket, text: trimmed };
+    const current = get().chat;
+    patch({
+      chat: {
+        ...current,
+        busy: true,
+        retry: false,
+        status: "Checking the roster…",
+        input: clearInput ? "" : current.input,
+        height: clearInput ? 0 : current.height,
+      },
+    });
+
+    if (clearInput) views.send(action.MeasureChat({ target: "resize" }));
+
+    void (async () => {
+      try {
+        const controller = await loadAssistant();
+
+        if (revision !== generation || !get().open || pendingSubmit?.ticket !== ticket) return;
+        pendingSubmit = null;
+        controller.submit(trimmed);
+      } catch (cause) {
+        if (revision !== generation || !get().open || pendingSubmit?.ticket !== ticket) return;
+        pendingSubmit = null;
+        const latest = get().chat;
+        patch({
+          chat: {
+            ...latest,
+            busy: false,
+            status: "",
+            input: latest.input || trimmed,
+          },
+        });
+        reportError(cause);
+        message(cause instanceof Error ? cause.message : "Could not load the raid assistant. Try again.");
+      }
+    })();
+  }
+
+  async function handleAssistantAsync(event: EventAction, revision: number): Promise<void> {
+    try {
+      const controller = await loadAssistant();
+
+      if (revision !== generation || !get().open) return;
+      controller.handle(event);
+    } catch (cause) {
+      if (revision !== generation || !get().open) return;
+      reportError(cause);
+      message(cause instanceof Error ? cause.message : "Could not load the raid assistant. Try again.");
+    }
+  }
+
+  function handleAssistant(event: EventAction) {
+    if (assistantController) {
+      assistantController.handle(event);
+
+      return;
+    }
+
+    action.matchOrElse(
+      event,
+      {
+        Conversation: ({ input }) => {
+          const current = get().chat;
+          patch({ chat: { ...current, input, height: 0, status: current.busy || current.retry ? current.status : "" } });
+          views.send(action.MeasureChat({ target: "resize" }));
+          void loadAssistant().catch(() => undefined);
+        },
+        ChatHeight: ({ height }) => patch({ chat: { ...get().chat, height } }),
+        Board: ({ name }) => {
+          if (name === "close-assistant") closeAssistant();
+          else if (name === "send") submitAssistantAsync(get().chat.input, true);
+          else if (name === "optimize") submitAssistantAsync("Optimize groups", false);
+          else if (name === "open-assistant") void openAssistantAsync(generation, ++assistantOpenTicket);
+          else if (name === "stop") {
+            if (cancelPendingSubmit("Stopped. The roster did not change.")) focus("assistant-message", true);
+          } else void handleAssistantAsync(event, generation);
+        },
+        Prompt: ({ text }) => {
+          if (get().chat.input.trim()) focus("assistant-message", true);
+          else submitAssistantAsync(text, false);
+        },
+        Change: () => {
+          void handleAssistantAsync(event, generation);
+        },
+      },
+      () => {},
+    );
+  }
+
+  function closeAssistant() {
+    assistantOpenTicket++;
+    assistantController?.close();
+  }
 
   function ask(question: string, action: string, yes: () => void) {
     proceed = yes;
@@ -371,7 +630,9 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
 
   function clear() {
     generation++;
-    assistant.reset();
+    assistantOpenTicket++;
+    pendingSubmit = null;
+    assistantController?.reset();
     proceed = null;
     attempt = null;
     patch(initialRoster());
@@ -383,7 +644,7 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
   }
 
   function edit(seats: readonly Seat[]) {
-    assistant.invalidate();
+    invalidateAssistant();
     patch({ seats, dirty: true, picker: !get().compact, hint: null });
   }
 
@@ -447,7 +708,9 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
 
   async function loadRaid(id: number) {
     const revision = ++generation;
-    assistant.reset();
+    assistantOpenTicket++;
+    pendingSubmit = null;
+    assistantController?.reset();
     attempt = null;
     patch({
       raid: get().raids.find((item) => item.id === id) ?? null,
@@ -508,7 +771,7 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
     const body = JSON.stringify({ revision: roster.revision, seats });
 
     if (attempt?.body !== body) attempt = { body, key: crypto.randomUUID() };
-    assistant.invalidate();
+    invalidateAssistant();
     patch({ saving: true });
 
     try {
@@ -544,9 +807,11 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
   async function open(eventId?: string) {
     if (!views.get().session?.canManageRosters || get().open) return;
     const revision = ++generation;
-    patch({ open: true });
+    const compact = compactMedia.matches;
+    const narrow = narrowMedia.matches;
+    patch({ open: true, compact, narrow, picker: !compact });
 
-    if (get().compact) scroll("rosters", true);
+    if (compact) scroll("rosters", true);
     locationFor(true);
 
     try {
@@ -590,7 +855,7 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
             patch({ prompt: null });
 
             if (board.name === "accept") yes?.();
-          } else assistant.handle(board);
+          } else handleAssistant(board);
         },
         ChooseRaid: ({ id }) => {
           patch({ choices: false });
@@ -627,24 +892,39 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
           } else if (m.hint?.scope === scope) patch({ hint: null });
         },
         PositionHint: (position) => {
-          if (m.hint?.scope !== position.scope) return assistant.handle(position);
+          if (m.hint?.scope !== position.scope) return handleAssistant(position);
           patch({ hint: { ...m.hint, left: position.left, bottom: position.bottom } });
         },
       },
-      (forwarded) => assistant.handle(forwarded),
+      (forwarded) => handleAssistant(forwarded),
     );
   }
 
-  window
-    .matchMedia("(max-width: 48.999rem)")
-    .addEventListener("change", (event) => patch({ compact: event.matches, picker: !event.matches }));
-  window.matchMedia("(width < 68rem)").addEventListener("change", (event) => {
-    assistant.close();
+  const listenerOptions = signal ? { signal } : undefined;
+  const compactMedia = window.matchMedia(COMPACT_ROSTER_QUERY);
+  const narrowMedia = window.matchMedia(NARROW_ROSTER_QUERY);
+
+  function syncViewportMedia(): void {
+    const current = get();
+    const compact = compactMedia.matches;
+    const narrow = narrowMedia.matches;
+    const picker = current.open ? current.picker : !compact;
+
+    if (current.compact !== compact || current.narrow !== narrow || current.picker !== picker) {
+      patch({ compact, narrow, picker });
+    }
+  }
+
+  syncViewportMedia();
+
+  compactMedia.addEventListener("change", (event) => patch({ compact: event.matches, picker: !event.matches }), listenerOptions);
+  narrowMedia.addEventListener("change", (event) => {
+    closeAssistant();
     patch({ narrow: event.matches });
-  });
+  }, listenerOptions);
   window.addEventListener("beforeunload", (event) => {
     if (get().dirty) event.preventDefault();
-  });
+  }, listenerOptions);
 
   return {
     clear,
@@ -652,8 +932,9 @@ export function raidRosters(views: ReturnType<typeof mountEvents>, request: Requ
     open,
     message,
     handle,
+    view: (h: Tags, m: Board) => rosterView(h, m, assistantModule ? assistantModule.assistantView : assistantDock),
     create: () => leave(createRaid),
-    closeAssistant: assistant.close,
+    closeAssistant,
     setAccess(canManage: boolean) {
       if (!canManage && get().open) clear();
     },

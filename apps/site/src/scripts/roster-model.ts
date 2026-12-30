@@ -1,4 +1,3 @@
-import { reportSections } from "@tiger/ui/roster-cards";
 import * as Schema from "effect/Schema";
 
 export const raidSchema = Schema.Struct({
@@ -82,11 +81,17 @@ const snapshot = Schema.Struct({
   players: Schema.Array(playerSchema),
 });
 
+const reportSection = Schema.Struct({
+  type: Schema.Literals(["Metrics", "Groups", "Players", "Buffs", "Checklist", "Options", "Note"]),
+  title: text,
+  rows: Schema.Array(Schema.Struct({ label: text, value: text })),
+});
+
 const entry = Schema.Struct({
   question: text,
   stopped: flag,
   answer: Schema.NullOr(text),
-  sections: reportSections,
+  sections: Schema.Array(reportSection),
   card: Schema.NullOr(Schema.Literals(["RaidReadiness", "GroupComparison"])),
   snapshot: Schema.NullOr(snapshot),
   next: Schema.NullOr(seats),
@@ -154,8 +159,12 @@ export const rosterModel = Schema.Struct({
 
 export type Board = typeof rosterModel.Type;
 
+export const COMPACT_ROSTER_QUERY = "(max-width: 48.999rem)";
+
+export const NARROW_ROSTER_QUERY = "(width < 68rem)";
+
 export function initialRoster(): Board {
-  const compact = globalThis.window?.matchMedia("(max-width: 48.999rem)").matches ?? false;
+  const compact = globalThis.window?.matchMedia(COMPACT_ROSTER_QUERY).matches ?? false;
 
   return {
     open: false,
@@ -165,7 +174,7 @@ export function initialRoster(): Board {
     choices: false,
     picker: !compact,
     compact,
-    narrow: globalThis.window?.matchMedia("(width < 68rem)").matches ?? false,
+    narrow: globalThis.window?.matchMedia(NARROW_ROSTER_QUERY).matches ?? false,
     raids: [],
     raid: null,
     roster: null,
