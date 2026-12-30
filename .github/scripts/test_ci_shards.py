@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -719,6 +720,394 @@ class VerifyRunnerReportAndTimeoutTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(cli_ok.returncode, 0, cli_ok.stderr)
+
+    def test_select_verify_families_excludes_only_audited_addon_only_families_and_fails_closed(self):
+        all_specs = sorted(p.name.removesuffix(".verify.json") for p in (ROOT / "verify").glob("*.verify.json"))
+        self.assertEqual(ci_shards.select_verify_families(all_specs, include_addon_only=True), all_specs)
+
+        scoped = ci_shards.select_verify_families(all_specs, include_addon_only=False)
+        for excluded in ci_shards.ADDON_ONLY_VERIFY_FAMILIES:
+            self.assertIn(excluded, all_specs, f"audited addon-only family {excluded!r} must exist in verify/")
+            self.assertNotIn(excluded, scoped)
+        # Bot-side and site verify families must NEVER be excluded when addon=false.
+        for kept in ("addon-report", "events", "ci-performance", "architecture", "bot-command-discovery"):
+            self.assertIn(kept, scoped)
+
+        # Every excluded addon-only family must have zero non-addon/non-uploader checks left un-covered by lint/test.
+        plan = subprocess.run(
+            ["bash", str(RUNNER), "--dry-run", "--skip-covered", "--skip-addon-scope", "--skip-uploader-scope", *sorted(ci_shards.ADDON_ONLY_VERIFY_FAMILIES)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        kept_checks = [line for line in plan.stdout.splitlines() if line.startswith("Check:")]
+        self.assertEqual(kept_checks, [], f"excluded addon-only families had unique non-addon checks: {kept_checks}")
+
+        # Fail-closed on empty, duplicate, or all-excluded input.
+        with self.assertRaises(ValueError):
+            ci_shards.select_verify_families([], include_addon_only=True)
+        with self.assertRaises(ValueError):
+            ci_shards.select_verify_families(["alpha", "alpha"], include_addon_only=True)
+        with self.assertRaises(ValueError):
+            ci_shards.select_verify_families(sorted(ci_shards.ADDON_ONLY_VERIFY_FAMILIES), include_addon_only=False)
+
+        cli_scoped = subprocess.run(
+            [sys.executable, "-I", str(SCRIPTS / "ci_shards.py"), "select-families", "--exclude-addon-only", *all_specs],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cli_scoped.returncode, 0, cli_scoped.stderr)
+        self.assertEqual(cli_scoped.stdout.splitlines(), scoped)
+
+        cli_empty = subprocess.run(
+            [sys.executable, "-I", str(SCRIPTS / "ci_shards.py"), "select-families", "--exclude-addon-only", "quartermaster-qa"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cli_empty.returncode, 1)
+
+    def test_e2e_shard_report_grading_rejects_missing_skipped_or_mismatched_shards(self):
+        sha = "9" * 40
+        expected = ["mentions", "guild", "apply"]
+        complete = [
+            make_report(commit_sha=sha, shard=name, expected_families=[name], completed_families=[name])
+            for name in expected
+        ]
+        ok = ci_shards.grade_shard_reports(complete, sha, expected, expected_shards=expected)
+        self.assertTrue(ok.ok, ok.errors)
+
+        missing_one = complete[:2]
+        res_missing = ci_shards.grade_shard_reports(missing_one, sha, expected, expected_shards=expected)
+        self.assertFalse(res_missing.ok)
+        self.assertTrue(any("apply" in err for err in res_missing.errors), res_missing.errors)
+
+        skipped_one = [
+            *complete[:2],
+            make_report(commit_sha=sha, shard="apply", expected_families=["apply"], completed_families=[], status="skipped"),
+        ]
+        res_skipped = ci_shards.grade_shard_reports(skipped_one, sha, expected, expected_shards=expected)
+        self.assertFalse(res_skipped.ok)
+
+        wrong_sha = [
+            *complete[:2],
+            make_report(commit_sha="0" * 40, shard="apply", expected_families=["apply"], completed_families=["apply"]),
+        ]
+        res_sha = ci_shards.grade_shard_reports(wrong_sha, sha, expected, expected_shards=expected)
+        self.assertFalse(res_sha.ok)
+        self.assertTrue(any("commit_sha" in err for err in res_sha.errors), res_sha.errors)
+
+    def test_e2e_shard_report_grading_rejects_swapped_shard_names(self):
+        sha = "a" * 40
+        expected = ["apply", "guild"]
+        swapped = [
+            make_report(commit_sha=sha, shard="apply", expected_families=["guild"], completed_families=["guild"]),
+            make_report(commit_sha=sha, shard="guild", expected_families=["apply"], completed_families=["apply"]),
+        ]
+        res_swapped = ci_shards.grade_shard_reports(swapped, sha, expected, expected_shards=expected)
+        self.assertFalse(res_swapped.ok, "swapped apply/guild shard reports must be rejected")
+
+        skewed = [
+            make_report(commit_sha=sha, shard="apply", expected_families=["apply", "guild"], completed_families=["apply", "guild"]),
+            make_report(commit_sha=sha, shard="guild", expected_families=[], completed_families=[]),
+        ]
+        res_skewed = ci_shards.grade_shard_reports(skewed, sha, expected, expected_shards=expected)
+        self.assertFalse(res_skewed.ok, "shard claiming another shard's E2E item must be rejected")
+
+        with tempfile.TemporaryDirectory(prefix="ci-shards-e2e-swapped-") as tmp:
+            p1 = Path(tmp) / "e2e-shard-apply.json"
+            p2 = Path(tmp) / "e2e-shard-guild.json"
+            p1.write_text(json.dumps(swapped[0]), encoding="utf-8")
+            p2.write_text(json.dumps(swapped[1]), encoding="utf-8")
+
+            for extra_flags in ((), ("--one-to-one",)):
+                with self.subTest(flags=extra_flags):
+                    proc = subprocess.run(
+                        [
+                            sys.executable,
+                            "-I",
+                            str(SCRIPTS / "ci_shards.py"),
+                            "grade",
+                            *extra_flags,
+                            "--expected-sha",
+                            sha,
+                            "--expected-shards",
+                            "apply",
+                            "guild",
+                            "--expected-items",
+                            "apply",
+                            "guild",
+                            "--",
+                            str(p1),
+                            str(p2),
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(proc.returncode, 0, f"swapped reports exited 0 with flags={extra_flags}")
+
+            # Verify valid 1:1 E2E reports pass both with and without --one-to-one.
+            valid_1 = Path(tmp) / "valid-apply.json"
+            valid_2 = Path(tmp) / "valid-guild.json"
+            valid_1.write_text(json.dumps(make_report(commit_sha=sha, shard="apply", expected_families=["apply"], completed_families=["apply"])), encoding="utf-8")
+            valid_2.write_text(json.dumps(make_report(commit_sha=sha, shard="guild", expected_families=["guild"], completed_families=["guild"])), encoding="utf-8")
+            for extra_flags in ((), ("--one-to-one",)):
+                with self.subTest(valid_flags=extra_flags):
+                    proc = subprocess.run(
+                        [
+                            sys.executable,
+                            "-I",
+                            str(SCRIPTS / "ci_shards.py"),
+                            "grade",
+                            *extra_flags,
+                            "--expected-sha",
+                            sha,
+                            "--expected-shards",
+                            "apply",
+                            "guild",
+                            "--expected-items",
+                            "apply",
+                            "guild",
+                            "--",
+                            str(valid_1),
+                            str(valid_2),
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_workflow_e2e_grader_enforces_trusted_base_and_one_to_one_during_migration(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        marker = "      - name: Grade E2E shard reports\n"
+        self.assertIn(marker, workflow)
+        step = workflow.split(marker, 1)[1].split("\n      # ci_reuse.py reads", 1)[0]
+        self.assertIn("working-directory: tiger-team", step)
+        self.assertIn("HEAD_SHA: ${{ github.sha }}", step)
+        self.assertIn("REPORT_DIR: ${{ runner.temp }}/e2e-shards", step)
+        self.assertIn("E2E_SHARDS_JSON: ${{ needs.design.outputs.e2e_shards }}", step)
+        self.assertIn("\n        run: |\n", step)
+        step_script = textwrap.dedent(step.split("\n        run: |\n", 1)[1])
+
+        # Legacy base grader matching origin/main before --one-to-one existed:
+        # validates commit_sha, status, expected_shards, and expected_items as sets,
+        # rejects unknown flags such as --one-to-one, and does NOT check expected_families == [shard].
+        legacy_grader_src = textwrap.dedent("""\
+            import argparse, json, sys
+            from pathlib import Path
+
+            parser = argparse.ArgumentParser()
+            sub = parser.add_subparsers(dest="command", required=True)
+            g = sub.add_parser("grade")
+            g.add_argument("--expected-sha", required=True)
+            g.add_argument("--expected-items", nargs="+", required=True)
+            g.add_argument("--expected-shards", nargs="+")
+            g.add_argument("--allow-covered-skips", action="store_true")
+            g.add_argument("reports", nargs="+")
+            ns = parser.parse_args()
+            loaded = [json.loads(Path(p).read_text(encoding="utf-8")) for p in ns.reports]
+            errors = []
+            seen_shards = set()
+            seen_items = set()
+            for r in loaded:
+                if r.get("commit_sha") != ns.expected_sha:
+                    errors.append("commit_sha mismatch")
+                if r.get("status") != "passed" or r.get("failed_families"):
+                    errors.append("failed status")
+                if set(r.get("expected_families", [])) != set(r.get("completed_families", [])):
+                    errors.append("incomplete shard")
+                seen_shards.add(r.get("shard"))
+                seen_items.update(r.get("completed_families", []))
+            if ns.expected_shards and seen_shards != set(ns.expected_shards):
+                errors.append("shard mismatch")
+            if seen_items != set(ns.expected_items):
+                errors.append("item mismatch")
+            if errors:
+                for err in errors:
+                    print(err, file=sys.stderr)
+                sys.exit(1)
+        """)
+
+        sha = "b" * 40
+        valid_reports = {
+            "e2e-shard-apply.json": make_report(
+                commit_sha=sha, shard="apply", expected_families=["apply"], completed_families=["apply"]
+            ),
+            "e2e-shard-guild.json": make_report(
+                commit_sha=sha, shard="guild", expected_families=["guild"], completed_families=["guild"]
+            ),
+        }
+        swapped_reports = {
+            "e2e-shard-apply.json": make_report(
+                commit_sha=sha, shard="apply", expected_families=["guild"], completed_families=["guild"]
+            ),
+            "e2e-shard-guild.json": make_report(
+                commit_sha=sha, shard="guild", expected_families=["apply"], completed_families=["apply"]
+            ),
+        }
+        wrong_sha_reports = {
+            "e2e-shard-apply.json": make_report(
+                commit_sha="0" * 40, shard="apply", expected_families=["apply"], completed_families=["apply"]
+            ),
+            "e2e-shard-guild.json": make_report(
+                commit_sha=sha, shard="guild", expected_families=["guild"], completed_families=["guild"]
+            ),
+        }
+
+        def run_step(
+            *,
+            event_name,
+            candidate_src,
+            trusted_src,
+            reports,
+            expected_shards=("apply", "guild"),
+        ):
+            with tempfile.TemporaryDirectory(prefix="e2e-grade-step-") as tmp:
+                base = Path(tmp)
+                repo = base / "tiger-team"
+                (repo / ".github" / "scripts").mkdir(parents=True)
+                (repo / ".github" / "scripts" / "ci_shards.py").write_text(candidate_src, encoding="utf-8")
+                if trusted_src is not None:
+                    trusted_dir = base / ".trusted-judge" / ".github" / "scripts"
+                    trusted_dir.mkdir(parents=True)
+                    (trusted_dir / "ci_shards.py").write_text(trusted_src, encoding="utf-8")
+                report_dir = base / "reports"
+                report_dir.mkdir()
+                for filename, payload in reports.items():
+                    (report_dir / filename).write_text(json.dumps(payload), encoding="utf-8")
+                env = {
+                    **os.environ,
+                    "GITHUB_EVENT_NAME": event_name,
+                    "HEAD_SHA": sha,
+                    "REPORT_DIR": str(report_dir),
+                    "E2E_SHARDS_JSON": json.dumps(list(expected_shards)),
+                }
+                return subprocess.run(
+                    ["bash", "-c", step_script],
+                    cwd=repo,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+
+        bypass_candidate = "import sys\nsys.exit(0)\n"
+        current_grader_src = (SCRIPTS / "ci_shards.py").read_text(encoding="utf-8")
+
+        # (a) Base grader failure ALWAYS fails the step on pull_request, even with a candidate that exits 0.
+        failing_base_variants = {
+            "base_exits_1_on_all": "import sys\nsys.exit(1)\n",
+            "legacy_help_then_grade_fails": (
+                "import sys\n"
+                "if '--help' in sys.argv:\n"
+                "    print('usage: ci_shards.py grade --expected-sha SHA')\n"
+                "    sys.exit(0)\n"
+                "sys.exit(1)\n"
+            ),
+            "modern_help_then_grade_fails": (
+                "import sys\n"
+                "if '--help' in sys.argv:\n"
+                "    print('usage: ci_shards.py grade --one-to-one --expected-sha SHA')\n"
+                "    sys.exit(0)\n"
+                "sys.exit(1)\n"
+            ),
+        }
+        for label, trusted_src in failing_base_variants.items():
+            with self.subTest(failing_base=label):
+                proc = run_step(
+                    event_name="pull_request",
+                    candidate_src=bypass_candidate,
+                    trusted_src=trusted_src,
+                    reports=valid_reports,
+                )
+                self.assertNotEqual(
+                    proc.returncode,
+                    0,
+                    f"failing base grader {label} must fail the step instead of falling back to candidate",
+                )
+
+        with self.subTest(case="legacy_base_rejects_wrong_sha_despite_bypass_candidate"):
+            proc = run_step(
+                event_name="pull_request",
+                candidate_src=bypass_candidate,
+                trusted_src=legacy_grader_src,
+                reports=wrong_sha_reports,
+            )
+            self.assertNotEqual(
+                proc.returncode,
+                0,
+                "legacy trusted base grader must still reject wrong commit_sha even when candidate exits 0",
+            )
+
+        with self.subTest(case="missing_trusted_base_on_pr_fails_closed"):
+            proc = run_step(
+                event_name="pull_request",
+                candidate_src=bypass_candidate,
+                trusted_src=None,
+                reports=valid_reports,
+            )
+            self.assertNotEqual(
+                proc.returncode,
+                0,
+                "pull_request must fail closed if trusted base grader is absent",
+            )
+
+        # (b) Swapped apply/guild reports fail even against the legacy base grader (without --one-to-one).
+        with self.subTest(case="swapped_reports_fail_against_legacy_base"):
+            proc = run_step(
+                event_name="pull_request",
+                candidate_src=bypass_candidate,
+                trusted_src=legacy_grader_src,
+                reports=swapped_reports,
+            )
+            self.assertNotEqual(
+                proc.returncode,
+                0,
+                "swapped apply/guild reports must fail even when base grader lacks --one-to-one",
+            )
+
+        with self.subTest(case="swapped_reports_fail_against_current_base"):
+            proc = run_step(
+                event_name="pull_request",
+                candidate_src=bypass_candidate,
+                trusted_src=current_grader_src,
+                reports=swapped_reports,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+
+        # (c) Valid 1:1 E2E reports pass on pull_request (both legacy and modern base) and on push.
+        with self.subTest(case="valid_reports_pass_with_legacy_base"):
+            proc = run_step(
+                event_name="pull_request",
+                candidate_src=bypass_candidate,
+                trusted_src=legacy_grader_src,
+                reports=valid_reports,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        with self.subTest(case="valid_reports_pass_with_modern_base"):
+            proc = run_step(
+                event_name="pull_request",
+                candidate_src=bypass_candidate,
+                trusted_src=current_grader_src,
+                reports=valid_reports,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        with self.subTest(case="push_runs_head_grader_directly"):
+            ok_push = run_step(
+                event_name="push",
+                candidate_src=current_grader_src,
+                trusted_src=None,
+                reports=valid_reports,
+            )
+            self.assertEqual(ok_push.returncode, 0, ok_push.stderr)
+            swapped_push = run_step(
+                event_name="push",
+                candidate_src=current_grader_src,
+                trusted_src=None,
+                reports=swapped_reports,
+            )
+            self.assertNotEqual(swapped_push.returncode, 0)
 
 
 if __name__ == "__main__":
