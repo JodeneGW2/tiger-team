@@ -633,7 +633,7 @@ test("calendar clears the previous notes when the last event leaves the list", f
     local h = calendar_client({now = now, events = {event}})
     assert(has(h:visible_text(), event.notes), h:visible_text())
     h:tick(5)
-    h:click_matching("Loot")
+    h:click_matching("Drops")
     h:click_matching("Events")
     assert(not has(h:visible_text(), event.title))
     assert(not has(h:visible_text(), event.notes), "notes for the ended event are still visible")
@@ -679,7 +679,7 @@ test("seeded Work Orders remove only finished requests and keep the count across
         orders.v, orders.opt_in, orders.binding_id = 1, true, string.rep("c", 32)
         orders.snapshot = {refreshed_at = h.api.time(), revision = phase, available = {}, mine = {}, requested = copy(rows)}
         h:command("")
-        h:click_matching("Work Orders")
+        h:click_matching("Orders")
         h:click_matching("My requests")
         assert(has(h:visible_text(), "My requests |cffe8e6e1" .. expected .. "|r"))
         local indexes = {}

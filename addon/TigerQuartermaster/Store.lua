@@ -7,12 +7,14 @@ local Rule = (type(ns) == "table" and ns.Rule) or assert(dofile("addon/TigerQuar
 local Crafts = (type(ns) == "table" and ns.Crafts) or assert(dofile("addon/TigerQuartermaster/Crafts.lua"))
 local Talents = (type(ns) == "table" and ns.Talents) or assert(dofile("addon/TigerQuartermaster/Talents.lua"))
 local Gear = (type(ns) == "table" and ns.Gear) or assert(dofile("addon/TigerQuartermaster/Gear.lua"))
+local Ledger = (type(ns) == "table" and ns.Ledger) or assert(dofile("addon/TigerQuartermaster/Ledger.lua"))
 
 local Store = {}
+local type, pairs, ipairs, math_max, math_ceil = type, pairs, ipairs, math.max, math.ceil
 
 Store.DB_SCHEMA = 2
 Store.DATA_SCHEMA = 3
-Store.ADDON_VERSION = "0.15.4"
+Store.ADDON_VERSION = "0.16.0"
 Store.DEFAULT_MAX_OUTBOX = 450
 Store.DEFAULT_ROSTER_DEBOUNCE = 2
 Store.ROSTER_PERIOD_SECONDS = 300
@@ -124,13 +126,59 @@ function Store.set_module(db, name, enabled)
     return false
 end
 
+Store.HUD_WINDOWS = {"strategy", "cooldowns", "timers", "totems", "lead_bar"}
+Store.HUD_BG_DEFAULT = 75
+Store.HUD_OUTLINES = {auto = true, always = true, none = true}
+
+local function clamp_bg(value)
+    return math.max(0, math.min(100, math.floor(value / 5 + 0.5) * 5))
+end
+
 local function default_ui(existing)
     local ui = type(existing) == "table" and existing or {}
     if type(ui.point) ~= "string" then ui.point = "CENTER" end
     if type(ui.x) ~= "number" then ui.x = 0 end
     if type(ui.y) ~= "number" then ui.y = 0 end
     ui.height = nil
-    if type(ui.scale) ~= "number" or ui.scale ~= ui.scale or ui.scale < 0.7 or ui.scale > 1.5 then ui.scale = nil end
+    if not finite_number(ui.scale) or ui.scale < 0.5 or ui.scale > 2.5 then
+        ui.scale = nil
+    else
+        ui.scale = math.max(0.8, math.min(1.4, math.floor(ui.scale * 20 + 0.5) / 20))
+    end
+    if not finite_number(ui.raid_scale) or not (ui.raid_scale >= 0.8 and ui.raid_scale <= 1.6) then ui.raid_scale = nil end
+    ui.hud_bg = finite_number(ui.hud_bg) and clamp_bg(ui.hud_bg) or Store.HUD_BG_DEFAULT
+    local wbg = {}
+    if type(ui.window_bg) == "table" then
+        for _, key in ipairs(Store.HUD_WINDOWS) do
+            local v = ui.window_bg[key]
+            if finite_number(v) then wbg[key] = clamp_bg(v) end
+        end
+    end
+    ui.window_bg = wbg
+    if type(ui.font_face) ~= "string" or ui.font_face == "" then ui.font_face = nil end
+    if not Store.HUD_OUTLINES[ui.hud_outline] then ui.hud_outline = "auto" end
+    if type(ui.strategy_frame) == "table" and ui.strategy_frame.look ~= 4 then
+        local sf = ui.strategy_frame
+        local old_v2 = sf.look ~= 2 and sf.look ~= 3
+        local old_v3 = sf.look ~= 3
+        local old_bg = sf.bg == nil
+            or (old_v2 and (sf.bg == 0 or sf.bg == 55 or sf.bg == 45))
+            or (old_v3 and sf.look == 2 and sf.bg == 45)
+        local old_scale = sf.scale == nil or (old_v2 and finite_number(sf.scale) and math.abs(sf.scale - 1.3) < 0.01)
+        local migrated_bg = old_bg and Store.HUD_BG_DEFAULT or (finite_number(sf.bg) and clamp_bg(sf.bg) or Store.HUD_BG_DEFAULT)
+        if migrated_bg ~= Store.HUD_BG_DEFAULT then
+            ui.window_bg.strategy = migrated_bg
+        else
+            ui.window_bg.strategy = nil
+        end
+        sf.bg = migrated_bg
+        if old_scale then sf.scale = 1 end
+        if old_v2 and sf.font_px == 13 then
+            sf.font_px = ({11, 13, 16})[sf.text_size] or 12
+        end
+        sf.look = 4
+    end
+    if type(ui.disable_tt) ~= "boolean" then ui.disable_tt = nil end
     if type(ui.auto_open) ~= "boolean" then ui.auto_open = true end
     if type(ui.auto_close) ~= "boolean" then ui.auto_close = true end
     -- LibDBIcon's saved table. The old minimap_angle and minimap_hidden move into it once.
@@ -420,7 +468,9 @@ end
 function Store.queued_changes(db)
     local keys = {}
     if type(db) ~= "table" then return keys end
-    for _, queue in ipairs({{"calendar", "queue", "id"}, {"orders", "queue", "id"}, {"orders", "pending", "at"}, {"crafts", "pending", "hash"}}) do
+    for _, queue in ipairs({{"calendar", "queue", "id"}, {"orders", "queue", "id"}, {"orders", "pending", "at"}, {"crafts", "pending", "hash"},
+        {"ledger", "queue", "id"}, {"strategies", "queue", "id"}, {"bounties", "queue", "id"}, {"guild_bank", "queue", "id"},
+        {"bench", "queue", "command_id"}, {"lockouts", "queue", "character_name"}}) do
         local owner = db[queue[1]]
         local list = type(owner) == "table" and owner[queue[2]]
         if type(list) == "table" then
@@ -540,23 +590,16 @@ local function first_string_field(tbl, keys)
 end
 
 local function fallback_record_summary(tbl)
-    local keys = {}
     for k, v in pairs(tbl) do
         local tv = type(v)
         if type(k) == "string" and k ~= "kind" and k ~= "type" and k ~= "category"
             and k ~= "record_type" and k ~= "at" and k ~= "timestamp" and k ~= "created_at"
             and (tv == "string" or tv == "number" or tv == "boolean")
         then
-            keys[#keys + 1] = k
+            return "No details"
         end
     end
-    table.sort(keys)
-    local parts = {}
-    for i = 1, #keys do
-        local k = keys[i]
-        parts[#parts + 1] = k .. "=" .. tostring(tbl[k])
-    end
-    return table.concat(parts, ", ")
+    return ""
 end
 
 local function normalize_one_record(entry, default_category)
@@ -592,6 +635,18 @@ local function normalize_one_record(entry, default_category)
 
     local at = tonumber(entry.at) or tonumber(entry.timestamp) or tonumber(entry.created_at)
     local when_text = first_string_field(entry, { "date", "when", "time" })
+
+    if subject ~= "" and summary ~= "" then
+        local low_sub = subject:lower()
+        local low_sum = summary:lower()
+        if low_sum == low_sub then
+            summary = ""
+        elseif low_sum:sub(1, #low_sub + 1) == low_sub .. ":" then
+            summary = trim_nonempty(summary:sub(#low_sub + 2)) or ""
+        elseif low_sum:sub(1, #low_sub + 3) == low_sub .. " - " then
+            summary = trim_nonempty(summary:sub(#low_sub + 4)) or ""
+        end
+    end
 
     local body
     if subject ~= "" and summary ~= "" then
@@ -788,9 +843,8 @@ local function item_copy_key(item_id, item_name)
     return "name:" .. Rule.lower_trim(item_name or "")
 end
 
-local function format_data_error(err)
-    local code = tostring(err or "invalid_data")
-    return "Sync data is not valid (" .. code .. "). Run the uploader."
+local function format_data_error(_err)
+    return "Guild data is damaged. Run the uploader."
 end
 
 local function has_valid_data(state)
@@ -1520,6 +1574,71 @@ local function hold_closed_chain_copy(state, copy)
     mark_closed_chain_rec(state, copy)
 end
 
+Store.MAX_CHAIN_RAIDS = 3
+Store.MAX_CHAIN_PASSES = 64
+
+local function prune_chain_raids(db, active_key)
+    if type(db.chain_raids) ~= "table" then return end
+    local keys = {}
+    for k in pairs(db.chain_raids) do keys[#keys + 1] = k end
+    if #keys <= Store.MAX_CHAIN_RAIDS then return end
+    table.sort(keys, function(a, b)
+        local na, nb = tonumber(a) or -1, tonumber(b) or -1
+        if na ~= nb then return na < nb end
+        return tostring(a) < tostring(b)
+    end)
+    local remaining = #keys
+    for i = 1, #keys do
+        if remaining <= Store.MAX_CHAIN_RAIDS then break end
+        local k = keys[i]
+        if k ~= active_key then
+            db.chain_raids[k] = nil
+            remaining = remaining - 1
+        end
+    end
+end
+
+local function prune_chain_passes(db, keep_key)
+    if type(db.chain_passes) ~= "table" then return end
+    local order, seen = {}, {}
+    if type(db.chain_pass_order) == "table" then
+        for i = 1, #db.chain_pass_order do
+            local k = db.chain_pass_order[i]
+            if type(k) == "string" and db.chain_passes[k] == "confirmed" and not seen[k] then
+                seen[k] = true
+                order[#order + 1] = k
+            end
+        end
+    end
+    local extra = {}
+    for k, v in pairs(db.chain_passes) do
+        if v == "confirmed" and not seen[k] then extra[#extra + 1] = k end
+    end
+    if #extra > 1 then table.sort(extra) end
+    for i = 1, #extra do order[#order + 1] = extra[i] end
+    if keep_key and db.chain_passes[keep_key] == "confirmed" then
+        for i = #order, 1, -1 do
+            if order[i] == keep_key then table.remove(order, i) end
+        end
+        order[#order + 1] = keep_key
+    end
+    local idx = 1
+    while #order > Store.MAX_CHAIN_PASSES and idx <= #order do
+        if order[idx] == keep_key then
+            idx = idx + 1
+        else
+            local dropped = table.remove(order, idx)
+            db.chain_passes[dropped] = nil
+        end
+    end
+    db.chain_pass_order = #order > 0 and order or nil
+end
+
+local function record_chain_pass(db, key)
+    db.chain_passes[key] = "confirmed"
+    prune_chain_passes(db, key)
+end
+
 function Store.init(saved_db, raw_data, opts)
     opts = opts or {}
     local db
@@ -1573,6 +1692,7 @@ function Store.init(saved_db, raw_data, opts)
     for key, answer in pairs(db.chain_passes) do
         if answer ~= "confirmed" then db.chain_passes[key] = nil end
     end
+    prune_chain_passes(db)
     local remote_offer = db.chain_remote_offer
     if type(remote_offer) ~= "table" or type(remote_offer.local_deadline) ~= "number" or
         not Rule.chain_code(remote_offer.code) or
@@ -1641,7 +1761,7 @@ function Store.init(saved_db, raw_data, opts)
             end
         else
             sync_status = "schema_mismatch"
-            notes[#notes + 1] = "Sync data version mismatch. Run the uploader."
+            notes[#notes + 1] = "Guild data is out of date. Run the uploader."
         end
     end
 
@@ -1696,6 +1816,7 @@ function Store.init(saved_db, raw_data, opts)
             end
         end
     end
+    prune_chain_raids(db, data and data.raid and data.raid.id and tostring(data.raid.id) or nil)
     local next_order = 1
     local writer_established = false
 
@@ -1922,8 +2043,8 @@ function Store.init(saved_db, raw_data, opts)
                         multi_slot = ms,
                         order = ord,
                         winner = ev.winner,
-                        ledger = ev.chain and nil or ev.ledger,
-                        selected_group = ev.chain and nil or ev.selected_group,
+                        ledger = (not ev.chain) and ev.ledger or nil,
+                        selected_group = (not ev.chain) and ev.selected_group or nil,
                         contested = (not ev.chain) and (ev.contested == true) or false,
                         status = (ev.winner and "give_to" or "no_claims"),
                         unclaimed = (not ev.chain) and (ev.winner == nil) or false,
@@ -1946,7 +2067,11 @@ function Store.init(saved_db, raw_data, opts)
                         rec.prized = (not rec.no_ledger) and ((ev.ledger == "prized") or Rule.is_prized(ev.name or rec.name, ev.item_id or rec.item_id, data and data.prized or {}, rec.quality)) or false
                         rec.claimants = copy_deep(ev.claimants or rec.claimants)
                         rec.passes = copy_deep(ev.passes or rec.passes)
-                        rec.selected_group = ev.chain and nil or (ev.selected_group or rec.selected_group)
+                        if ev.chain then
+                            rec.selected_group = nil
+                        else
+                            rec.selected_group = ev.selected_group or rec.selected_group
+                        end
                         rec.award_emitted = true
                     end
                     if not keep and rec.data_state ~= "delivered" and rec.status ~= "confirmed" then
@@ -1956,7 +2081,11 @@ function Store.init(saved_db, raw_data, opts)
                         rec.boss = ev.boss or rec.boss
                         if not is_terminal_delivery_status(rec.status) then
                             rec.winner = ev.winner
-                            rec.ledger = rec.no_ledger and nil or ev.ledger
+                            if rec.no_ledger then
+                                rec.ledger = nil
+                            else
+                                rec.ledger = ev.ledger
+                            end
                             rec.status = (ev.winner and "give_to" or "no_claims")
                             rec.unclaimed = (not rec.no_ledger) and (ev.winner == nil) or false
                         end
@@ -2075,6 +2204,7 @@ function Store.init(saved_db, raw_data, opts)
         selected_slot_key = nil,
         next_order = next_order,
         raid_members = {},
+        roster_ver = 1,
         attendance = {},
         pending_roster = nil,
         pending_roster_since = nil,
@@ -2310,7 +2440,7 @@ function Store.chain_notice(state, message)
     state.chain_notice_pending = true
 end
 
-Store.CHAIN_LOST_TEXT = "Hand-off lost the Bough walk. An officer must resolve it."
+Store.CHAIN_LOST_TEXT = "The loot master change lost the Bough list. An officer must fix it."
 Store.CHAIN_END_HOLD_TEXT = "The raid ended while the Bough waited for an earlier item. An officer must resolve it."
 
 -- The status belongs to the old writer. The next writer saves the exact evidence it used.
@@ -2766,6 +2896,21 @@ local function is_member_online_in_info(state, info, name)
     return is_member_online_in_raid(state, key)
 end
 
+local function normalize_realm(realm)
+    if type(realm) ~= "string" then return nil end
+    local norm = realm:gsub("[%s%-]", ""):lower()
+    return norm ~= "" and norm or nil
+end
+
+local function raw_matches_self(raw, self_name, self_realm)
+    if type(raw) ~= "string" or raw == "" or self_name == "" then return false end
+    if not same_name(raw, self_name) then return false end
+    local realm = raw:find("-", 1, true) and raw:match("%-([^%s%-]+)%s*$") or nil
+    if not realm then return true end
+    local self_r = normalize_realm(self_realm)
+    return self_r ~= nil and normalize_realm(realm) == self_r
+end
+
 -- Derives mode, role, single authorized writer, stand-in takeover, and automatic
 -- handoff event when Master Looter changes in-game to an officer (Contract d, Rule 17).
 function Store.sync_role(state, info, now)
@@ -2818,6 +2963,17 @@ function Store.sync_role(state, info, now)
     local rl = (type(info.raid_leader) == "string" and info.raid_leader ~= "")
         and Rule.strip_realm(info.raid_leader) or nil
     local rl_online = info.raid_leader_online == true
+    local self_is_online_ml = ml ~= nil and ml_online and (
+        info.self_is_lm == true
+        or (info.self_is_lm == nil and raw_matches_self(info.master_looter_raw or info.master_looter, self_name, info.self_realm))
+    )
+    local self_is_ml = self_is_online_ml or (
+        ml ~= nil and not ml_online and raw_matches_self(info.master_looter_raw or info.master_looter, self_name, info.self_realm)
+    )
+    local self_is_online_rl = ml == nil and rl ~= nil and rl_online and (
+        info.self_is_lm == true
+        or (info.self_is_lm == nil and raw_matches_self(info.raid_leader_raw or info.raid_leader, self_name, info.self_realm))
+    )
 
     if ml then state.last_known_ml = ml end
     if rl then state.last_known_rl = rl end
@@ -2828,7 +2984,7 @@ function Store.sync_role(state, info, now)
     then
         state.handoff_writer, state.handoff_from = retained.to, retained.from
     end
-    if state.chain_walk and ml and not same_name(ml, self_name) and not Store.chain_version_ok(state, ml, true)
+    if state.chain_walk and ml and not self_is_ml and not Store.chain_version_ok(state, ml, true)
         and (was_writer or prev_writer and not same_name(ml, prev_writer))
     then
         state.role, state.active_lm = "following", nil
@@ -2850,7 +3006,7 @@ function Store.sync_role(state, info, now)
             else
                 state.role = "following"
                 state.takeover_active = false
-                state.can_take_over = (Store.has_policy_raid(state, now) and self_rank >= 1 and self_online_in_raid and same_name(self_name, ml))
+                state.can_take_over = (Store.has_policy_raid(state, now) and self_rank >= 1 and self_online_in_raid and self_is_online_ml)
             end
             update_mode(state)
             return nil
@@ -2865,7 +3021,7 @@ function Store.sync_role(state, info, now)
         state.can_take_over = false
         state.authorized_writer = ml
         local auto_handoff_ev = nil
-        if same_name(self_name, ml) then
+        if self_is_online_ml then
             if not Store.chain_version_ok(state, self_name) or
                 (prev_writer and not Store.chain_version_ok(state, prev_writer, true))
             then
@@ -2926,7 +3082,7 @@ function Store.sync_role(state, info, now)
     state.handoff_writer = nil
     state.handoff_from = nil
 
-    if ml == nil and rl and rl_online and same_name(self_name, rl) then
+    if self_is_online_rl then
         state.takeover_active = false
         state.can_take_over = false
         state.role = "deciding"
@@ -3091,6 +3247,7 @@ end
 function Store.record_roster_now(state, members, now)
     local cleaned = clean_members(members)
     state.raid_members = cleaned
+    state.roster_ver = (state.roster_ver or 0) + 1
     record_attendance_slots(state, cleaned, now)
     maybe_refine_data_rebuilds(state)
     state.pending_roster = nil
@@ -3150,6 +3307,7 @@ function Store.on_roster_update(state, members, now, force)
     local cleaned = clean_members(members)
     local next_names = roster_signature(cleaned, true)
     state.raid_members = cleaned
+    state.roster_ver = (state.roster_ver or 0) + 1
     record_attendance_slots(state, cleaned, now)
     maybe_refine_data_rebuilds(state)
     refresh_winner_online_flags(state)
@@ -3413,13 +3571,45 @@ local function raid_rank_mains(state, batch_id)
     return out
 end
 
-local function resolve_raid_main(state, raw_name, batch_id, mains)
+local function cached_claim_mains(state, cw)
+    if not cw then return raid_rank_mains(state, nil), nil end
+    local rv = state.roster_ver or 0
+    if cw._mains and cw._mains_ver == rv and cw._mains_ref == state.raid_members
+        and cw._mains_batch == cw.batch_id and cw._mains_data == state.data
+    then
+        return cw._mains, cw._mains_by_key
+    end
+    local mains = raid_rank_mains(state, cw.batch_id)
+    local by_key = {}
+    for i = 1, #mains do
+        local m = mains[i]
+        by_key[m.key] = m
+        local rk = Rule.lower_trim(m.raw_name or "")
+        if rk ~= "" and not by_key[rk] then by_key[rk] = m end
+    end
+    cw._mains = mains
+    cw._mains_by_key = by_key
+    cw._mains_ver = rv
+    cw._mains_ref = state.raid_members
+    cw._mains_batch = cw.batch_id
+    cw._mains_data = state.data
+    return mains, by_key
+end
+
+local function resolve_raid_main(state, raw_name, batch_id, mains, mains_by_key)
     if type(raw_name) ~= "string" or raw_name == "" then return nil end
     local clean = Rule.strip_realm(raw_name)
     local key = Rule.lower_trim(clean)
+    if mains_by_key then
+        local hit = mains_by_key[key]
+        if hit then return hit end
+    end
     local chars = state.data and state.data.characters or {}
     local ch = #chars > 0 and Rule.match_character(clean, chars) or nil
     local canon_key = ch and Rule.lower_trim(ch.name) or key
+    if mains_by_key then
+        return mains_by_key[canon_key]
+    end
     mains = mains or raid_rank_mains(state, batch_id)
     for i = 1, #mains do
         local m = mains[i]
@@ -3699,7 +3889,7 @@ recompute_batch = function(state, now, emit_all_new)
                 rec.status = "error"
                 rec.ledger_applied = false
                 rec.error_code = err
-                rec.error_message = "Missing ledger turns in Data.lua. Run the uploader."
+                rec.error_message = "Missing loot order data. Run the uploader."
                 rec.short_reason = rec.error_message
                 open_blockers[#open_blockers + 1] = {
                     batch_id = rec.batch_id,
@@ -3842,7 +4032,7 @@ end
 check_early_close = function(state, now, mains)
     local cw = state.claim_window
     if not cw or cw.status ~= "open" or not cw.closes_at or #cw.slot_keys == 0 then return nil end
-    mains = mains or raid_rank_mains(state, cw.batch_id)
+    mains = mains or cached_claim_mains(state, cw)
     local online_count = 0
     for i = 1, #mains do
         local m = mains[i]
@@ -3944,7 +4134,7 @@ function Store.close_claim_window(state, closed_by, now)
     -- Written before: roster -> claims -> award.
     ensure_roster_for_decision(state, ts)
 
-    local mains = raid_rank_mains(state, cw.batch_id)
+    local mains = cached_claim_mains(state, cw)
     local claims_events = {}
     for i = 1, #cw.slot_keys do
         local sk = cw.slot_keys[i]
@@ -4672,9 +4862,11 @@ function Store.on_loot_opened(state, boss, raw_items, now, local_possession)
                 if type(saved_names[i]) == "string" then members[#members + 1] = {name = saved_names[i]} end
             end
             state.batch_rosters[incoming_batch_id] = snapshot_batch_roster(members, chars)
+            state.roster_ver = (state.roster_ver or 0) + 1
         elseif #(state.raid_members or {}) > 0 then
             local snap = snapshot_batch_roster(state.raid_members, chars)
             state.batch_rosters[incoming_batch_id] = snap
+            state.roster_ver = (state.roster_ver or 0) + 1
             if type(state.db.batch_rosters) ~= "table" then state.db.batch_rosters = {} end
             if type(state.db.batch_roster_ids) ~= "table" then state.db.batch_roster_ids = {} end
             state.db.batch_rosters[incoming_batch_id] = {at = ts, list = copy_deep(snap.list)}
@@ -5013,7 +5205,8 @@ local receipt_codes = {main = "m", offspec = "o", pass = "p"}
 function Store.receipt(state, sender)
     local cw = state.claim_window
     if not cw or state.role ~= "deciding" or not is_in_current_raid(state, sender) then return end
-    local main = resolve_raid_main(state, sender, cw.batch_id)
+    local mains, by_key = cached_claim_mains(state, cw)
+    local main = resolve_raid_main(state, sender, cw.batch_id, mains, by_key)
     local key = main and main.key or Rule.lower_trim(Rule.strip_realm(sender))
     local choices = {}
     for i, slot in ipairs(cw.slot_keys) do
@@ -5057,8 +5250,8 @@ function Store.on_remote_claim(state, msg, sender, now)
 
     local ts = now or 0
     local reason = type(msg.reason) == "string" and msg.reason or ""
-    local mains = raid_rank_mains(state, cw.batch_id)
-    local main_entry = resolve_raid_main(state, sender, cw.batch_id, mains)
+    local mains, by_key = cached_claim_mains(state, cw)
+    local main_entry = resolve_raid_main(state, sender, cw.batch_id, mains, by_key)
     if not main_entry then
         local clean_sender = Rule.strip_realm(sender)
         local sender_key = Rule.lower_trim(clean_sender)
@@ -5131,7 +5324,8 @@ function Store.set_lm_claim(state, slot_key, choice, reason, now)
         return false, "invalid_choice"
     end
     local self_name = state.self_name or state.active_lm
-    local main_entry = resolve_raid_main(state, self_name, cw.batch_id)
+    local mains, by_key = cached_claim_mains(state, cw)
+    local main_entry = resolve_raid_main(state, self_name, cw.batch_id, mains, by_key)
     if not main_entry then
         if is_in_current_raid(state, self_name) and not in_batch_roster(state, cw.batch_id, self_name) then
             return false, "joined_after_kill"
@@ -5171,7 +5365,8 @@ function Store.set_proxy_claim(state, slot_key, player_name, choice, now)
     if type(now) == "number" and type(cw.closes_at) == "number" and now >= cw.closes_at then
         return nil, "window_closed"
     end
-    local main_entry = resolve_raid_main(state, player_name, cw.batch_id)
+    local mains, by_key = cached_claim_mains(state, cw)
+    local main_entry = resolve_raid_main(state, player_name, cw.batch_id, mains, by_key)
     if not main_entry then
         if is_in_current_raid(state, player_name) and not in_batch_roster(state, cw.batch_id, player_name) then
             return nil, "joined_after_kill"
@@ -5207,36 +5402,46 @@ function Store.claim_window_summary(state, now)
     local cw = state.claim_window
     if not cw then return nil end
     local ts = now or cw.opened_at or 0
-    local mains = raid_rank_mains(state, cw.batch_id)
-    local self_entry = state.self_name and resolve_raid_main(state, state.self_name, cw.batch_id, mains) or nil
+    local mains, by_key = cached_claim_mains(state, cw)
+    local self_entry = state.self_name and resolve_raid_main(state, state.self_name, cw.batch_id, mains, by_key) or nil
     local self_key = self_entry and self_entry.key or nil
 
     local waiting_for, expected, waiting_names = 0, 0, {}
     local without_addon_online = {}
     local proxy_candidates = {}
 
+    local slot_keys = cw.slot_keys
+    local slot_count = #slot_keys
+    local claims_by_slot = cw.claims_by_slot
+    local answered_by_slot = cw.answered_by_slot
+    local legacy_clients = state.legacy_clients
+
     for i = 1, #mains do
         local m = mains[i]
         local has_addon = member_has_addon(state, m)
         local answered_all = true
-        local choices = {}
-        local has_addon_claim_all = #cw.slot_keys > 0
-        for j = 1, #cw.slot_keys do
-            local sk = cw.slot_keys[j]
-            local entry = cw.claims_by_slot[sk] and cw.claims_by_slot[sk][m.key] or nil
-            if entry and entry.reason ~= "unusable" then
+        local need_choices = (not has_addon) or (not m.online)
+        local choices = need_choices and {} or nil
+        local has_addon_claim_all = slot_count > 0
+        local mkey = m.key
+        for j = 1, slot_count do
+            local sk = slot_keys[j]
+            local slot_claims = claims_by_slot[sk]
+            local entry = slot_claims and slot_claims[mkey] or nil
+            if choices and entry and entry.reason ~= "unusable" then
                 choices[sk] = entry.claim
             end
             if not (entry and (entry.source == "addon" or entry.source == "lm_self")) then
                 has_addon_claim_all = false
             end
-            if not (cw.answered_by_slot[sk] and cw.answered_by_slot[sk][m.key]) then
+            local slot_ans = answered_by_slot[sk]
+            if not (slot_ans and slot_ans[mkey]) then
                 answered_all = false
             end
         end
 
         -- Contract (f): offline members are NOT counted in Waiting for N.
-        local old_addon = not has_addon and state.legacy_clients ~= nil and state.legacy_clients[m.key] ~= nil
+        local old_addon = not has_addon and legacy_clients ~= nil and legacy_clients[mkey] ~= nil
         if m.online then
             if has_addon then
                 expected = expected + 1
@@ -5269,19 +5474,22 @@ function Store.claim_window_summary(state, now)
     end
 
     local items = {}
-    for i = 1, #cw.slot_keys do
-        local sk = cw.slot_keys[i]
+    for i = 1, slot_count do
+        local sk = slot_keys[i]
         local rec = cw.items_by_slot[sk]
         local main_count, offspec_count, pass_count = 0, 0, 0
-        for _, entry in pairs(cw.claims_by_slot[sk] or {}) do
-            if entry.reason ~= "unusable" then
-                if entry.claim == "main" then main_count = main_count + 1
-                elseif entry.claim == "offspec" then offspec_count = offspec_count + 1
-                elseif entry.claim == "pass" then pass_count = pass_count + 1 end
+        local slot_claims = claims_by_slot[sk]
+        if slot_claims then
+            for _, entry in pairs(slot_claims) do
+                if entry.reason ~= "unusable" then
+                    if entry.claim == "main" then main_count = main_count + 1
+                    elseif entry.claim == "offspec" then offspec_count = offspec_count + 1
+                    elseif entry.claim == "pass" then pass_count = pass_count + 1 end
+                end
             end
         end
-        local self_entry_claim = self_key and cw.claims_by_slot[sk] and cw.claims_by_slot[sk][self_key] or nil
-        items[#items + 1] = {
+        local self_entry_claim = self_key and slot_claims and slot_claims[self_key] or nil
+        items[i] = {
             slot_key = sk,
             item_id = rec.item_id,
             name = rec.name,
@@ -5303,7 +5511,7 @@ function Store.claim_window_summary(state, now)
         boss = cw.boss,
         opened_at = cw.opened_at,
         closes_at = cw.closes_at,
-        remaining_sec = cw.status == "open" and cw.closes_at and math.max(0, math.ceil(cw.closes_at - ts)) or 0,
+        remaining_sec = cw.status == "open" and cw.closes_at and math_max(0, math_ceil(cw.closes_at - ts)) or 0,
         waiting_for = waiting_for,
         waiting_names = waiting_names,
         expected = expected,
@@ -5879,7 +6087,7 @@ local function close_chain_offer(state, offer, answer)
     if same_name(state.self_name, offer.main) then
         local key = chain_pass_key(offer)
         if answer == "pass" then
-            state.db.chain_passes[key] = "confirmed"
+            record_chain_pass(state.db, key)
             state.chain_pass_feedback = {raid_id = offer.raid_id, text = "You passed this copy"}
         elseif offer.sent_answer ~= "keep" then
             state.db.chain_passes[key] = nil
@@ -6156,7 +6364,7 @@ function Store.chain_member_reply(state, answer, now)
     local reply = chain_reply_message(offer, answer)
     if state.role == "deciding" then
         if not Store.chain_reply(state, reply, state.self_name, "addon", now) then return nil end
-        if answer == "pass" then state.db.chain_passes[chain_pass_key(offer)] = "confirmed" end
+        if answer == "pass" then record_chain_pass(state.db, chain_pass_key(offer)) end
     else
         offer.sent_answer = answer
     end
@@ -6190,11 +6398,11 @@ function Store.chain_view(state, now)
             local active = copy.offers and copy.offers[#copy.offers] or offers[copy.copy_key]
             local winner = copy.winner or winners[copy.winner_member_id]
             local outcome = copy.state == "open" and active and ("Offer to " .. active.main)
-                or copy.custody and copy.state == "awarded" and winner and ("In custody for " .. winner)
+                or copy.custody and copy.state == "awarded" and winner and ("Held for " .. winner)
                 or copy.state == "awarded" and winner and ("Give to " .. winner)
                 or copy.state == "delivered" and ("Given to " .. (copy.recipient or winner or "recipient"))
                 or copy.state == "held" and "On hold"
-                or copy.state == "seen" and "Queued"
+                or copy.state == "seen" and "Waiting"
                 or fallback_claims_closed(copy) and "Waiting for earlier item"
                 or copy.state == "exhausted" and "Prized claim"
                 or copy.state == "unclaimed" and "No claims"
@@ -6627,7 +6835,7 @@ function Store.raider_rolls_open(rw)
 end
 
 function Store.hide_raider_window(state)
-    if Store.raider_rolls_open(state.raider_window) or (state.raider_window and state.raider_window.status == "closed") then
+    if Store.raider_rolls_open(state.raider_window) or (state.raider_window and (state.raider_window.status == "closed" or state.raider_window.status == "waiting_info")) then
         state.raider_window.hidden = true
         return true
     end
@@ -6666,7 +6874,7 @@ end
 
 function Store.reopen_raider_window(state, now)
     local rw = state.raider_window
-    if Store.raider_rolls_open(rw) or Store.results_view(state, now) then
+    if Store.raider_rolls_open(rw) or (rw and rw.status == "waiting_info") or Store.results_view(state, now) then
         state.raider_window = rw or Store.results_view(state, now)
         state.raider_window.hidden = false
         return true
@@ -6949,27 +7157,27 @@ local function loot_outcome(state, rec, now, options)
         item.outcome = "Assigned to " .. winner
     elseif status == "give_to" and winner then
         item.outcome = "Give to " .. winner
-        if rec.short_reason and rec.short_reason ~= "" then item.reason = "Winner: " .. rec.short_reason end
+        if rec.short_reason and rec.short_reason ~= "" then item.reason = "Winner: " .. Ledger.display_reason(rec.short_reason) end
         if can_act then
             local copy = Store.chain_copy(state, rec.slot_key)
             local offline = rec.winner_online == false
             action.kind = copy and (copy.custody or offline) and "custody" or "give"
-            action.label = action.kind == "give" and "Give" or copy.custody and "In custody" or "Take custody"
+            action.label = action.kind == "give" and "Give" or copy.custody and "Held" or "Hold item"
             action.enabled = (copy ~= nil or not offline) and Store.chain_give_allowed(state, rec)
             item.can_reassign = not copy and not action.enabled
             if copy and copy.custody then item.hint = "Trade to " .. winner .. " when they return."
             elseif not action.enabled then item.hint = "Wait for the winner to reconnect." end
         end
     elseif status == "chain_pending" then
-        item.outcome = rec.short_reason or "Legendary list"
+        item.outcome = Ledger.display_reason(rec.short_reason) or "Legendary list"
     elseif status == "waiting" then
         item.outcome = "Waiting for earlier item."
     elseif rec.closed_season then
-        item.outcome, item.reason = "Season closed. An officer must record this item.", rec.short_reason or ""
+        item.outcome, item.reason = "Season closed. An officer must record this item.", Ledger.display_reason(rec.short_reason) or ""
     elseif status == "no_claims" and rec.unclaimed ~= false then
         item.outcome = rec.reported_to and ("Given to " .. rec.reported_to) or "Bank / DE"
         if rec.reported_to then
-            item.reason = "No credit or turn change."
+            item.reason = "No credit or Queue change."
         elseif can_act then
             local names = {}
             if state.role == "demo" then
@@ -6983,15 +7191,15 @@ local function loot_outcome(state, rec, now, options)
             end
         end
     elseif done then
-        item.outcome, item.reason = "Given to " .. (winner or "") .. ".", rec.short_reason or ""
+        item.outcome, item.reason = "Given to " .. (winner or "") .. ".", Ledger.display_reason(rec.short_reason) or ""
     elseif status == "wrong_recipient" then
         item.outcome = "Given to " .. (rec.actual_recipient or "someone else") .. ". Rule picked " .. (winner or "nobody") .. "."
     elseif status == "undelivered" then
         item.outcome = "Not delivered before deadline."
     elseif status == "error" then
-        item.outcome = rec.error_message or "Cannot decide drop."
+        item.outcome = rec.error_message or "Cannot pick a winner."
     else
-        item.outcome = "Waiting for decision."
+        item.outcome = "Waiting for a winner."
     end
     item.winner = rec.reported_to or winner
     return item
@@ -7072,10 +7280,10 @@ function Store.loot_master_view(state, now, options)
         for i, c in ipairs(rec.ui_claimants or {}) do
             local factual = Store.has_factual_pass(rec, c.name)
             local meta, turn
-            if c.excluded then meta = c.reason or "Not eligible for loot."
+            if c.excluded then meta = Ledger.display_reason(c.reason) or "Not eligible for loot."
             elseif c.passed then meta = factual and "Passed by loot master" or "Passed on this item"
             elseif c.included or c.is_winner then meta, turn = c.credit_text or "0", c.turn or "-"
-            else meta = c.reason or c.group or "outside" end
+            else meta = Ledger.display_reason(c.reason) or c.group or "outside" end
             details.claimants[i] = {name = c.name, meta = meta, turn = turn, online = c.online, passed = c.passed, source = c,
                 can_pass = details.can_pass and not c.excluded and (not c.passed or factual)}
         end

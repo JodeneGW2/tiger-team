@@ -1932,7 +1932,7 @@ test("Rule 24: Data.lua optional records reader tolerates absent, empty, malform
     equal(st_arr.records[2].display_line, "[Bench] Blair: Sat on Ragnaros")
     equal(st_arr.records[3].category, "Correction")
     equal(st_arr.records[3].display_line, "[Correction] Casey: Fixed ordinary credit +1/2")
-    equal(st_arr.records[4].display_line, "[Note] code=C-12, delta=1")
+    equal(st_arr.records[4].display_line, "[Note] No details")
     equal(st_arr.records[5].display_line, "Manual officer note")
 
     -- 5. Categorized map sample table (incidents, bench_marks, corrections, extra key).
@@ -3031,9 +3031,22 @@ test("loot master view covers idle, takeover, collecting, give, custody, trade a
     equal(Store.loot_master_view(st, now).items[1].action.kind, "give")
     rec.winner_online = false
     assert(Store.loot_master_view(st, now).items[1].can_reassign)
+    st.chain_by_key[rec.slot_key] = {custody = false}
+    local hold_action = Store.loot_master_view(st, now).items[1].action
+    equal(hold_action.kind, "custody"); equal(hold_action.label, "Hold item")
     st.chain_by_key[rec.slot_key] = {custody = true}
     local action = Store.loot_master_view(st, now).items[1].action
-    equal(action.kind, "custody"); equal(action.label, "In custody"); equal(action.enabled, false)
+    equal(action.kind, "custody"); equal(action.label, "Held"); equal(action.enabled, false)
+    rec.short_reason = "Main spec, next turn."
+    rec.ui_claimants = {
+        {name = "Blair", is_winner = true, included = true, credit_text = "+0.50", turn = 1},
+        {name = "Casey", excluded = true, reason = "already won copy in batch"},
+        {name = "Drew", included = false, reason = "Equal credit, later turn."},
+    }
+    local mapped_view = Store.loot_master_view(st, now)
+    equal(mapped_view.items[1].reason, "Winner: Main spec, lower Queue #.")
+    equal(mapped_view.details.claimants[2].meta, "Already won a copy from this drop.")
+    equal(mapped_view.details.claimants[3].meta, "Equal credit, higher Queue #.")
     local demo = Demo.build(now)
     local lm = assert(Store.init(nil, demo.data))
     Store.set_role(lm, "demo", demo.self_name, true)
@@ -3605,6 +3618,112 @@ test("T3120: only a later revision of the same item changes a delivered award", 
     unchanged(band_award("f:2", "Blair", changed))
     changed.revision, changed.item_id, changed.name = 2, GIRDLE.item_id, GIRDLE.name
     unchanged(band_award("f:2", "Blair", changed))
+end)
+
+test("SavedVariables bounds cap chain_raids and chain_passes deterministically", function()
+    local db = {
+        schema = Store.DB_SCHEMA,
+        chain_raids = {
+            ["100"] = {snapshot_id = 1, copies = {}},
+            ["101"] = {snapshot_id = 2, copies = {}},
+            ["102"] = {snapshot_id = 3, copies = {}},
+            ["103"] = {snapshot_id = 4, copies = {}},
+            ["104"] = {snapshot_id = 5, copies = {}},
+        },
+        chain_passes = {},
+        chain_pass_order = {},
+    }
+    for i = 1, 80 do
+        local key = string.format("copy:%03d:AB12", i)
+        db.chain_passes[key] = "confirmed"
+        db.chain_pass_order[i] = key
+    end
+    local data = sample_data({})
+    data.raid.id = 100
+    local st = assert(Store.init(db, data))
+    local raid_count = 0
+    for _ in pairs(st.db.chain_raids) do raid_count = raid_count + 1 end
+    equal(raid_count, Store.MAX_CHAIN_RAIDS)
+    assert(st.db.chain_raids["100"] ~= nil, "active raid preserved")
+    assert(st.db.chain_raids["103"] ~= nil and st.db.chain_raids["104"] ~= nil, "newest raids preserved")
+    assert(st.db.chain_raids["101"] == nil and st.db.chain_raids["102"] == nil, "oldest non-active raids evicted")
+
+    local pass_count = 0
+    for _ in pairs(st.db.chain_passes) do pass_count = pass_count + 1 end
+    equal(pass_count, Store.MAX_CHAIN_PASSES)
+    equal(st.db.chain_passes["copy:001:AB12"], nil, "oldest pass evicted")
+    equal(st.db.chain_passes["copy:016:AB12"], nil, "16th oldest pass evicted")
+    equal(st.db.chain_passes["copy:017:AB12"], "confirmed", "17th pass retained")
+    equal(st.db.chain_passes["copy:080:AB12"], "confirmed", "newest pass retained")
+end)
+
+test("HUD settings validation, scale clamping, and look 3 to 4 migration", function()
+    local function load_ui(raw_ui)
+        local db = { schema = Store.DB_SCHEMA, ui = raw_ui }
+        return assert(Store.init(db, nil)).db.ui
+    end
+
+    -- Hub scale smoothly clamps [0.5, 2.5] into [0.80, 1.40] at 0.05 steps, and drops out-of-range / NaN.
+    equal(load_ui({ scale = 1.50 }).scale, 1.4)
+    equal(load_ui({ scale = 2.0 }).scale, 1.4)
+    equal(load_ui({ scale = 0.70 }).scale, 0.8)
+    equal(load_ui({ scale = 1.07 }).scale, 1.05)
+    equal(load_ui({ scale = 0.40 }).scale, nil)
+    equal(load_ui({ scale = 2.60 }).scale, nil)
+    equal(load_ui({ scale = 0 / 0 }).scale, nil)
+
+    -- HUD opacity defaults, clamping, per-window sanitization, font face, and outline mode.
+    local fresh = load_ui({})
+    equal(fresh.hud_bg, 75)
+    equal(type(fresh.window_bg), "table")
+    equal(next(fresh.window_bg), nil)
+    equal(fresh.font_face, nil)
+    equal(fresh.hud_outline, "auto")
+
+    local sanitized = load_ui({
+        hud_bg = 42,
+        window_bg = { strategy = 105, cooldowns = -10, timers = 43, totems = "bad", bogus = 50, lead_bar = 0 },
+        font_face = "Fonts\\ARIALN.TTF",
+        hud_outline = "always",
+    })
+    equal(sanitized.hud_bg, 40)
+    equal(sanitized.window_bg.strategy, 100)
+    equal(sanitized.window_bg.cooldowns, 0)
+    equal(sanitized.window_bg.timers, 45)
+    equal(sanitized.window_bg.totems, nil)
+    equal(sanitized.window_bg.bogus, nil)
+    equal(sanitized.window_bg.lead_bar, 0)
+    equal(sanitized.font_face, "Fonts\\ARIALN.TTF")
+    equal(sanitized.hud_outline, "always")
+
+    equal(load_ui({ font_face = "" }).font_face, nil)
+    equal(load_ui({ hud_outline = "none" }).hud_outline, "none")
+    equal(load_ui({ hud_outline = "thick" }).hud_outline, "auto")
+
+    -- Strategy look 3 -> 4 migration: custom bg moves into window_bg.strategy; default 75 inherits hud_bg.
+    local custom_v3 = load_ui({ strategy_frame = { look = 3, bg = 40, font_px = 12, scale = 1 } })
+    equal(custom_v3.strategy_frame.look, 4)
+    equal(custom_v3.window_bg.strategy, 40)
+    equal(custom_v3.strategy_frame.bg, 40)
+
+    local default_v3 = load_ui({ strategy_frame = { look = 3, bg = 75, font_px = 12, scale = 1 } })
+    equal(default_v3.strategy_frame.look, 4)
+    equal(default_v3.window_bg.strategy, nil)
+
+    local legacy_v2_default = load_ui({ strategy_frame = { look = 2, bg = 45, font_px = 12, scale = 1 } })
+    equal(legacy_v2_default.strategy_frame.look, 4)
+    equal(legacy_v2_default.window_bg.strategy, nil)
+    equal(legacy_v2_default.strategy_frame.bg, 75)
+
+    local legacy_v2_custom = load_ui({ strategy_frame = { look = 2, bg = 0, font_px = 13, scale = 1 } })
+    equal(legacy_v2_custom.strategy_frame.look, 4)
+    equal(legacy_v2_custom.window_bg.strategy, 0)
+    equal(legacy_v2_custom.strategy_frame.bg, 0)
+
+    -- Already look 4 stays inherited even when global hud_bg differs from strategy_frame.bg.
+    local already_v4 = load_ui({ hud_bg = 30, window_bg = {}, strategy_frame = { look = 4, bg = 75, font_px = 12, scale = 1 } })
+    equal(already_v4.strategy_frame.look, 4)
+    equal(already_v4.window_bg.strategy, nil)
 end)
 
 print(string.format("%d store tests passed", count))

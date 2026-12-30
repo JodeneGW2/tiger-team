@@ -6,51 +6,63 @@
 <!-- guide: id=raiders; tab=Raiders; summary=Install, claim boss loot, and find guild crafters. -->
 
 ### Install the addon
-- Sign in with Discord at https://tigerteam.gg/addon and run the raider installer.
-- Click Install on this PC in your browser. Only officers use the uploader.
-- For a manual install, or if Windows Defender blocks the installer, download the addon ZIP from the same page. Extract the TigerQuartermaster folder into Interface/AddOns in WoW Forever.
-- To update without a browser, double-click the Update Tiger Team addon shortcut.
+- Sign in with Discord at https://tigerteam.gg/addon, run the raider installer, and click Install on this PC. Only officers use the uploader.
+- For a manual install or if Windows Defender blocks the installer, download the ZIP from that page and extract TigerQuartermaster into Interface/AddOns in WoW Forever.
+- Double-click the Update Tiger Team addon shortcut to update without a browser.
 
-### Resize the guild hub
-- Open `/qm settings`. On General, use the minus and plus buttons to change the window scale in 5% steps. Right-click the percentage to fit your screen.
-- The hub remembers your scale across pages and reloads. Scroll inside the page to read longer lists.
+### What every page is for
+- Me: Profile shows your Character (spec, attendance, enchants, resists) and Coach (28-day goals and raid trends).
+- Loot: Drops holds Tonight, Catalog (prized items, BiS, and owners), and officer Closeout and Records. Standings adds Simulator and Queue rules; History shows settled awards.
+- Raid: Overview, Strategy (plus Duties), Checks (plus Summons), Groups (plus officer Bench), and Recap (plus Autopsy and Survival).
+- Guild: Professions (Browse, Recipes, Crafters, Market, Guild Bank), Orders, Events (List, Calendar, Lockouts, Bounties), and Directory (mains, alts, and Forever News).
+- Footer: Guide opens this help, and Settings -> Windows & HUD holds opacity and scale sliders and shared HUD fonts. Full page guide: https://tigerteam.gg/addon.
+
+### Resize windows and HUD
+- Open `/qm settings` -> Windows & HUD for Hub scale (80% to 140%) and Raid windows scale (80% to 160%). Right-click a slider or click Reset for auto-fit.
+- Set global or per-window HUD opacity, shared HUD fonts, and text outlines, or click the gear icon on any floating raid window to open its settings.
+- Scale persists across pages and reloads. Scroll inside a page for long lists.
 
 ### Before raid night
-- Set your main character, class, and spec with `/me character set` in Discord.
-- Set your main, spec, and role at least 30 minutes before the raid. They lock at that point.
-- Use `/qm settings` for preferences. Try `/qm demo raider` to roll on sample loot and see simulated winners.
+- Set your main, class, and spec with `/me character set` in Discord at least 30 minutes before raid, when they lock.
+- Use `/qm settings` for preferences, or `/qm demo raider` to practice sample loot rolls.
 
 ### Find a guild crafter
-- Open each of your profession windows to scan its recipes. Gathering ranks can appear when you open a different profession window.
-- Click Crafts or enter `/qm crafts <recipe or profession>`. Use the profession buttons to filter the results.
-- If you see "Syncing guild crafts," you can search the scans that are already available.
-- Log out or reload the WoW interface to save your scans. The raider installer sends eligible shared scans and downloads guild crafts.
+- Open each profession window to scan recipes. Open Professions or type `/qm crafts <recipe or profession>` and filter by profession.
+- Log out or reload to save scans. The raider installer sends eligible shared scans and downloads guild crafts.
 - After the download, log in or reload the interface to find offline crafters. Ask the Discord bot to search the same shared recipes.
 
 ### Claiming loot in raid
-- The loot window shows all drops up for rolls from this boss. Only items your class can equip have buttons.
-- Choose Need for your main spec, Offspec, or Pass. You have up to 30 seconds to change your choice. No answer counts as Pass.
-- Only the loot master receives your choice. A solid button confirms receipt. Point to a dim button to check the send status.
-- When claims close, select a result to see its list. Use `/qm` to reopen hidden results for 10 minutes or until the next drop.
-- Use `/qm standings compact` to see your place. An arrow shows a change since the raid started. A result shows the change for one item.
+- Boss drops show only items your class can equip. Choose Need (main spec), Offspec, or Pass within 30 seconds; no answer counts as Pass.
+- Only the loot master receives your pick. A solid button confirms receipt; hover a dim button to check send status.
+- Select any closed result to view its claims, or use `/qm` to reopen hidden results for 10 minutes. Use `/qm standings compact` to check your place.
 
 ### Wins, prized items, and disconnects
-- Need takes priority over Offspec. Within each group, higher credit wins. Uncontested drops cost no credit.
-- On a prized item, qualified members (6 credited 60+ minute raids) come before recruits in each group. A recruit's Need still comes before a qualified member's Offspec.
-- If you disconnect but stay in the group, your sent claim counts and the item waits until you reconnect. Full rules: https://tigerteam.gg/loot-system.
+- Need beats Offspec, then higher credit wins. Uncontested drops cost no credit.
+- On prized items, qualified members (6 credited 60+ minute raids) come before recruits in each group, though a recruit's Need still beats a qualified Offspec.
+- If you disconnect while in the group, your sent claim waits until you reconnect. Full rules: https://tigerteam.gg/loot-system.
 
 ### Legendary lists
 - Each Legendary uses the current season's opening Prized Main Spec order, fixed for the season (original draw in Season 1, inherited closing order after that). Qualified members come first; late enrollees join the back.
-- Opt in with `/me legendary`. The addon offers a copy to the first eligible member whose main was in the raid at loot open. List awards change no credit, turn, or priority for another Legendary.
+- Opt in with `/me legendary`. The addon offers a copy to the first eligible member whose main was in the raid at loot open. List awards change no credit, Queue place, or priority for another Legendary.
 - You have 60 seconds to pass that copy. Select Pass this copy and Confirm pass in the addon or whisper PASS and the offer code to the loot master. Do nothing to keep it. If the loot master changes, pass again when it reopens.
 - If nobody on the list can take the copy, it uses prized loot rules. Anyone who passed on that copy, has the item, or has an open award cannot claim it.
 - If a precursor belongs to a closed season, send it to the officers. There is no automatic offer or award.
 - Existing ownership and chain progress stay intact across seasons. Check the list with `/loot legendary`.
 
 ### See the loot lists
-- Under Loot, open Standings to see the three ranked lists. Open History to see awards and claims for this season.
-- History shows wins after settlement. Allow 10 minutes after the scheduled end and 5 minutes after the last new raid upload. Missing records can delay settlement. Use `/reload` after the next sync.
-- In Discord: the #loot-standings post, `/loot standings` and `/loot history`.
+- Open Loot -> Standings for the three ranked lists and History for this season's settled awards.
+- Settlement runs 10 minutes after scheduled end and 5 minutes after the last raid upload. Use `/reload` after the next guild data update.
+- In Discord: #loot-standings, `/loot standings`, and `/loot history`.
+
+### First raid checklist
+- The checklist sits at the top of Overview, Me until you select Dismiss. Check your main, spec, attendance, and gear before your first raid.
+- Select Show first raid checklist below to reopen it.
+
+### Hub shortcuts
+- Loot: `/qm drops` (or `/qm loot`), `/qm catalog`, `/qm closeout` (officers), `/qm records` (officers), `/qm simulator`.
+- Me and Guild: `/qm profile`, `/qm coach`, `/qm directory`, `/qm market`, `/qm bank` (or `/qm stock`), `/qm lockouts`, `/qm bounties`.
+- Raid: `/qm duties`, `/qm summons`, `/qm bench` (officers), `/qm autopsy`, `/qm survival`, `/qm strategy` (floating window).
+- Help: `/qm guide` and `/qm news`.
 
 ## Loot masters
 <!-- guide: id=loot-masters; tab=Loot masters; summary=Run boss loot, practice with the raid, and hand off. -->
@@ -58,11 +70,11 @@
 ### One-time officer setup
 - Get the uploader at https://tigerteam.gg/officers/addon, open it, and click Link this PC.
 - Without a browser, run `/officer addon link` and `qm-uploader link CODE`.
-- It updates Data.lua every 15 minutes and uploads events on logout.
+- It updates your guild data every 15 minutes and uploads events on logout.
 
 ### Running boss loot
 - Open the corpse or chest. The first successful message starts the 30 seconds. Select your own claim too.
-- Click Hide to close the window. Use `/qm` to show it again during loot. Open addon shows the full Loot page with Loot tonight and End raid.
+- Click Hide to close the window. Use `/qm` to show it again during loot. Open addon shows the full Drops page with Tonight and End raid.
 - Claims close after 30 seconds. They close automatically before time runs out if every eligible online raider has the addon and has answered for every item.
 - Use free rolls on optional runs. The addon does not open a claim window.
 
@@ -73,14 +85,14 @@
 
 ### Giving items and proxy claims
 - Check the winner. Click Give for one item. Wait for delivery confirmation before you give the next item.
-- After you trade an unclaimed item, select its Bank / DE row in Loot tonight. Click Give to player. Select Choose player and select the recipient. Click Review trade. Click Confirm trade only after the trade is complete. This records the trade. Credit and turns stay the same.
+- After you trade an unclaimed item, select its Bank / DE row in Drops, Tonight. Click Give to player. Select Choose player and select the recipient. Click Review trade. Click Confirm trade only after the trade is complete. This records the trade. Credit and turns stay the same.
 - Before delivery, use Pass in the Claims list to mark a factual pass (already owned or breaks a set bonus). Need cannot become Offspec.
-- If a player disconnects or cannot answer, click Proxy claim during the 30-second window. Select the item in the small window or click Proxy here on the Loot page. Then select the player’s claim.
+- If a player disconnects or cannot answer, click Proxy claim during the 30-second window. Select the item in the small window or click Proxy here on the Drops page. Then select the player’s claim.
 
 ### Offline winners and handoff
-- Offline winners keep their win while other ledgers continue. At raid end, click Raid ended: reassign or run `/qm endraid`.
-- Wrong deliveries log an officer incident without changing ledgers.
-- An officer with the uploader can select Take over loot and Confirm transfer, or take Master Looter, to continue.
+- Offline winners keep their win while other lists continue. At raid end, click Raid ended: reassign or run `/qm endraid`.
+- Wrong deliveries log an officer incident without changing the lists.
+- An officer with the uploader can select Take over loot and Take over, or take Master Looter, to continue.
 - Log out after the raid to upload the records. To remove the uploader later, run `qm-uploader uninstall --forget`.
 
 ## Officers
@@ -107,21 +119,21 @@
 
 ### Seasons and incidents
 - Open a season with `/officer loot season name:<new name>` once no awards or uploads are pending.
-- Closing order becomes new turns, credit resets to zero, and old ledgers stay fixed.
+- Closing order becomes new Queue places, credit resets to zero, and old lists stay fixed.
 - Legendary lists follow the new season's opening Prized Main Spec order (no new draw), and existing Legendary ownership and chain progress stay intact.
 - Map new drops to a season at https://tigerteam.gg/officers/prized. Full rules: https://tigerteam.gg/loot-system.
-- Log issues with `/officer loot incident`, resolve with `/officer loot resolve`, and view via `/officer loot incidents` or `/qm records`.
+- Log issues with `/officer loot incident`, resolve with `/officer loot resolve`, and view via `/officer loot incidents` or `/qm records` (Drops, Records).
 
 ## Updates
 <!-- guide: id=updates; tab=Updates; summary=Start the member watcher, update the addon, and check old-version behavior. -->
 
 ### How to update
-- For manual updates, download the new addon ZIP from https://tigerteam.gg/addon. Keep Data.lua and CraftsData.lua from your current addon folder.
+- For manual updates, download the new addon ZIP from https://tigerteam.gg/addon. Keep your saved guild data files from your current addon folder.
 - Raiders double-click the Update Tiger Team addon shortcut that the installer adds. It needs no browser and no login.
 - With no shortcut, run `qm-installer update`, or run the installer from https://tigerteam.gg/addon again.
 - The member watcher starts at login. Both programs check for updates about every 15 minutes.
 - On Windows, both programs use shortcuts in your Startup folder to start at sign-in.
-- Both verify file size and SHA-256 and keep Data.lua and CraftsData.lua. Log in or reload the interface to load the new files.
+- Both verify file size and SHA-256 and keep your guild data files. Log in or reload the interface to load the new files.
 - If installer 0.3.0 updated its own copy, open the shortcut again to start the watcher.
 
 ### Update notices
@@ -129,12 +141,12 @@
 - To read the notes again, click the version in the hub or type `/qm news`.
 - The addon shares its version on TigerQMV (guild), by private addon reply, and on TigerQM in raids.
 - When it finds a newer version, it shows a one-time popup outside combat and loot windows, and prints one chat line with both versions and the update address.
-- A schema mismatch shows `Sync data version mismatch. Run the uploader.`
+- Outdated guild data shows `Guild data is out of date. Run the uploader.`
 
 ### What happens with an old version in raid
 - Addons before wire version TQM2 cannot claim and miss the loot window.
 - That raider counts as Pass unless the loot master enters a proxy claim during the 30-second window (marked "old addon").
-- Raiders double-click Update Tiger Team addon (the raider installer adds it). Officers let the uploader update. The addon ignores Data.lua if the file format is incompatible.
+- Raiders double-click Update Tiger Team addon (the raider installer adds it). Officers let the uploader update. The addon ignores guild data if the file format is incompatible.
 
 ## Consent and privacy
 <!-- guide: id=privacy; tab=Privacy; summary=What data is collected, kept, and how to stop. -->
@@ -144,8 +156,8 @@
 
 ### What the addon collects and sends
 - Raider mode writes no loot or attendance outbox.
-- In raids, it sends your version and Data.lua status to TigerQM, your version to TigerQMV (guild) and private addon replies, and your clicks privately to the loot master's addon only (never to chat).
-- Locally, SavedVariables store window position, minimap angle, a random install ID, and your profession scans.
+- In raids, it sends your version and guild data status to TigerQM, your version to TigerQMV (guild) and private addon replies, and your clicks privately to the loot master's addon only (never to chat).
+- Locally, your WoW saved data stores window position, minimap angle, a random install ID, and your profession scans.
 - It saves the worn items and enchants of your guild characters. The Tiger app sends them, and active members can ask the bot about them.
 - Craft sharing is on by default per character. It shares your character name, profession ranks, learned recipes, and scan times with the guild.
 - Turn off Share crafts with guild in `/qm settings` to keep your scans private. Craft search still shows your private scans.
@@ -158,17 +170,17 @@
 - Both send your computer hostname for confirmation and verify guild membership via Discord sign-in on tigerteam.gg.
 - The download grant lets the installer download the addon and program for 10 minutes.
 - The installer keeps an update key in your user config folder. The key permits updates, member sync, error reports and revocation while you are in the guild.
-- The watcher reads this addon's saved file. It sends eligible shared crafts and withdrawals, then downloads guild crafts to CraftsData.lua.
+- The watcher reads this addon's saved file. It sends eligible shared crafts and withdrawals, then downloads guild crafts.
 - Error reports are on by default. After logout or reload, linked installers and uploaders send the addon and uploader versions, game build, error type, code locations, repeat counts and recent game events. Reports can include combat status, group size range, role, loot method, instance type and open page. Reports exclude names, chat, items, places and raw error text.
 - Cloudflare sends error reports to Sentry. The automated repair agent checks the issue there. Use `/qm diagnostics off` and reload to clear saved reports and stop uploads. Use `/qm diagnostics on` to resume. `/qm diag` stays local.
 - The officer device token permits loot sync and officer files. The uploader sends parsed pending events and the install ID.
-- For rate limiting, the server hashes your IP address (SHA-256) for 10 minutes.
+- For rate limiting, the guild service hashes your IP address (SHA-256) for 10 minutes.
 
 ### Where data is stored and who sees it
 - Official records live in Tiger Team's Cloudflare D1 database.
 - https://tigerteam.gg/loot publishes date, boss, item, winner, award kind, and reason (no bank, disenchant, undelivered, optional-run, or incident rows).
 - https://tigerteam.gg/loot-system publishes the prized list and loot rules.
-- Every member sees the three loot lists (credit, turn, contested wins) and the season's awards in the addon, in #loot-standings, and with `/loot standings` and `/loot history`.
+- Every member sees the three loot lists (credit, Queue, contested wins) and the season's awards in the addon, in #loot-standings, and with `/loot standings` and `/loot history`.
 - Members see their own attendance and incidents via `/loot me` and `/loot incidents`.
 - Officers and the Guild Master see full claim logs, attendance, bench marks, incidents, and sync status.
 
@@ -183,7 +195,7 @@
 
 ### How to stop or request removal
 - Run `qm-installer stop` to stop the watcher and remove startup at login. The PC keeps the key, addon and shortcut.
-- Run `qm-installer forget` to revoke the key first, then remove the watcher, key, state, shortcut and installer copy. If the server is unavailable, the PC keeps the key so you can try again.
+- Run `qm-installer forget` to revoke the key first, then remove the watcher, key, state, shortcut and installer copy. If the guild service is unavailable, the PC keeps the key so you can try again.
 - As a raider, disable the addon, delete Interface/AddOns/TigerQuartermaster and WTF/Account/<ACCOUNT>/SavedVariables/TigerQuartermaster.lua, or run `/qm reset`.
 - As an officer, run `/officer addon unlink`, uninstall the uploader, and delete its local TigerQuartermaster config folder.
 - For access, correction, or removal of D1 records, message an officer privately in Discord (https://tigerteam.gg/privacy).
@@ -202,6 +214,6 @@
 - If you disconnect but stay in the group, your sent claim counts and the item waits for you. If you leave or are not back by raid end, the item goes to the next claimant and your credit does not change.
 
 ### Free drops and recruit priority?
-- Uncontested drops cost no credit or turn.
+- Uncontested drops change no credit or Queue place.
 - Recruits gain prized priority after 6 credited raids (60+ minutes in raid or on bench).
 - Full rules: https://tigerteam.gg/loot-system.

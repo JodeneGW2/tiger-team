@@ -32,12 +32,12 @@ Ledger.MAX_CLAIMANTS = 80
 Ledger.CREDIT_MAX = 80
 
 Ledger.KINDS = {
-    need = {label = "Need", tone = "ok", meaning = "Main-spec award on the Ordinary ledger"},
-    prized = {label = "Prized", tone = "warn", meaning = "Main-spec award on the Prized ledger"},
-    offspec = {label = "Offspec", tone = "info", meaning = "Award on the Offspec ledger"},
+    need = {label = "Need", tone = "ok", meaning = "Main spec win on the Ordinary list"},
+    prized = {label = "Prized", tone = "warn", meaning = "Main spec win on the Prized list"},
+    offspec = {label = "Offspec", tone = "info", meaning = "Win on the Offspec list"},
     chain = {label = "Legendary list", tone = "warn", meaning = "Legendary precursor from the fixed list"},
     assigned = {label = "Assigned", tone = "muted", meaning = "Legendary that the officers assigned before the raid"},
-    free = {label = "Free roll", tone = "muted", meaning = "No ledger. No credit or turn change."},
+    free = {label = "Free roll", tone = "muted", meaning = "No list. No credit or Queue change."},
 }
 
 local CLAIMS = {
@@ -46,10 +46,35 @@ local CLAIMS = {
 }
 
 local DESCRIPTIONS = {
-    ordinary = {title = "Ordinary main-spec ledger", text = "Contested main-spec items that are not prized."},
-    prized = {title = "Prized main-spec ledger", text = "Contested main-spec items on the prized list."},
-    offspec = {title = "Offspec ledger", text = "All contested offspec awards."},
+    ordinary = {title = "Ordinary main spec list", text = "Contested main-spec items that are not prized."},
+    prized = {title = "Prized main spec list", text = "Contested main-spec items on the prized list."},
+    offspec = {title = "Offspec list", text = "All contested offspec awards."},
 }
+
+local DISPLAY_REASONS = {
+    ["Wins: equal credit, earlier turn."] = "Wins: equal credit, lower Queue #.",
+    ["equal credit, earlier turn."] = "equal credit, lower Queue #.",
+    ["equal credit, earlier turn"] = "equal credit, lower Queue #",
+    ["earlier turn"] = "lower Queue #",
+    ["Equal credit, later turn."] = "Equal credit, higher Queue #.",
+    ["equal credit, later turn"] = "equal credit, higher Queue #",
+    ["Wins: the only claim in its group, so the item is free. No credit or turn changes."] =
+        "Wins: the only claim in its group, so the item is free. No credit or Queue change.",
+    ["the only claim in its group, so the item is free. No credit or turn changes."] =
+        "the only claim in its group, so the item is free. No credit or Queue change.",
+    ["already won copy in batch"] = "Already won a copy from this drop.",
+    ["Hand-off lost the Bough walk. An officer must resolve it."] =
+        "The loot master change lost the Bough list. An officer must fix it.",
+}
+
+function Ledger.display_reason(text)
+    if type(text) ~= "string" or text == "" then return text end
+    local mapped = DISPLAY_REASONS[text]
+    if mapped then return mapped end
+    local prefix = text:match("^(.+), next turn%.$")
+    if prefix then return prefix .. ", lower Queue #." end
+    return text
+end
 
 local function finite(value)
     return type(value) == "number" and value == value and value > -math.huge and value < math.huge
@@ -458,12 +483,18 @@ function Ledger.own(model, name)
     return row, row.rank, model.ledgers[name].total
 end
 
--- The rules of one list as short phrases. The Standings page shows each phrase in its own slot.
+local RULE_CREDIT = {label = "Credit", text = "Highest credit wins."}
+local RULE_TIE = {label = "Ties", text = "Lower Queue # wins (1 is first)."}
+local RULE_ROTATION = {label = "Wins", text = "Contested wins move you to the back."}
+local RULE_PRIZED = {label = "Prized", text = "Raiders with 6+ raids go before recruits."}
+local RULE_LEGENDARY = {label = "Legendaries", text = "No prized items yet. Legendaries always count."}
+
+-- The rules of one list as {label, text} entries. Standings renders one bullet per entry.
 function Ledger.rules(model, name)
-    local rules = {"Higher credit wins.", "Earlier turn breaks a tie.", "A contested win puts you last."}
+    local rules = {RULE_CREDIT, RULE_TIE, RULE_ROTATION}
     if name == "prized" then
-        rules[#rules + 1] = "Qualified members claim first."
-        if (model.prized_items or 0) == 0 then rules[#rules + 1] = "No prized items yet. Legendaries always count." end
+        rules[#rules + 1] = RULE_PRIZED
+        if (model.prized_items or 0) == 0 then rules[#rules + 1] = RULE_LEGENDARY end
     end
     return rules
 end
@@ -475,7 +506,7 @@ function Ledger.row_tip(model, name, row)
     local lines = {{text = row.name, tone = "class", class = row.class}}
     if row.display_name and row.display_name ~= row.name then lines[#lines + 1] = {text = row.display_name, tone = "muted"} end
     lines[#lines + 1] = {text = "Credit " .. Ledger.credit_text(row.credit, row.credit_dec), tone = "body"}
-    lines[#lines + 1] = {text = string.format("Turn %s of %d", tostring(row.turn or row.rank), model.ledgers[name].total), tone = "body"}
+    lines[#lines + 1] = {text = string.format("Queue %s of %d", tostring(row.turn or row.rank), model.ledgers[name].total), tone = "body"}
     lines[#lines + 1] = {text = plural(row.wins, "contested win", "contested wins"), tone = "body"}
     if row.new then
         lines[#lines + 1] = {text = "New member: no loot record yet. Shown at the back until the first settlement.", tone = "muted"}
@@ -578,18 +609,19 @@ function Ledger.drawer(award)
     if award.kind == "assigned" then
         return {summary = "Assigned by the officers before the raid. No claims, no credit change.", rows = {}}
     end
-    if award.kind == "free" then return {summary = "Free roll. No credit or turn change.", rows = {}} end
+    if award.kind == "free" then return {summary = "Free roll. No credit or Queue change.", rows = {}} end
     local single = award.n <= 1
     local rows = {}
     local function result_of(entry, is_winner)
         if is_winner then
             if single then return {text = "Won: only eligible claim", tone = "title"} end
             -- The file keeps the reason as the rule words it ("Wins: highest credit."), so the "Wins: " is not said twice.
-            local why = entry.reason and entry.reason:gsub("^[Ww]ins:%s*", "")
+            local why = Ledger.display_reason(entry.reason)
+            why = why and why:gsub("^[Ww]ins:%s*", "")
             return {text = why and why ~= "" and ("Won: " .. why) or "Won", tone = "title"}
         end
         if entry.in_group and not single then return {text = Ledger.dec_text(1 / award.n), tone = "body"} end
-        return {text = entry.reason or "", tone = "muted"}
+        return {text = Ledger.display_reason(entry.reason) or "", tone = "muted"}
     end
     local function is_winner(entry)
         if award.winner_id and entry.member_id then return entry.member_id == award.winner_id end
@@ -610,11 +642,11 @@ function Ledger.drawer(award)
         rows[index] = {
             name = entry.name, class = index == 1 and award.winner_class or entry.class, claim = claim and claim.label or "", claim_tone = claim and claim.tone or "muted",
             credit = entry.credit_before_dec and ("credit " .. Ledger.dec_text(entry.credit_before_dec)) or "",
-            turn = entry.turn_before and ("turn " .. entry.turn_before) or "", result = result_of(entry, index == 1), winner = index == 1,
+            turn = entry.turn_before and ("Queue " .. entry.turn_before) or "", result = result_of(entry, index == 1), winner = index == 1,
         }
     end
     if single then
-        return {summary = #rows > 1 and "One eligible claim in this group. No credit or turn change." or "One claimant. No credit or turn change.", rows = rows}
+        return {summary = #rows > 1 and "One eligible claim in this group. No credit or Queue change." or "One claimant. No credit or Queue change.", rows = rows}
     end
     local facts = {claims = tostring(award.n)}
     if award.ledger then
