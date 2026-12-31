@@ -40,7 +40,11 @@ const MODEL_STREAM_TIMEOUT_MS = 120_000;
 
 const FINAL_ROUND_RESERVE_MS = MODEL_STREAM_TIMEOUT_MS;
 
-const runIdentity = ({ toolApi, budget, ...stable }: BotRunRequest): string => JSON.stringify({ ...stable, rounds: budget?.modelRounds, calls: budget?.toolCalls, toolApiUrl: toolApi?.url });
+const runIdentity = ({ toolApi, budget, ...stable }: BotRunRequest): string => JSON.stringify({ ...stable, rounds: budget?.modelRounds, toolApiUrl: toolApi?.url });
+
+const sameToolLimit = (saved: BotRunRequest, next: BotRunRequest): boolean =>
+  saved.budget?.toolCalls === next.budget?.toolCalls
+  || (saved.budget?.toolCalls !== undefined && next.budget?.toolCalls === undefined);
 
 const budgetOf = (request: BotRunRequest): BotRunBudget => request.budget ?? DEFAULT_BUDGET;
 
@@ -300,6 +304,7 @@ export abstract class BotRun extends DurableObject<Env> {
       outputLimits: { maxBytes: 131072 },
       execute: async (args, api, context) => {
         const key = `call:${api.callId}`;
+        const toolLimit = budgetOf(request).toolCalls;
 
         let createdFresh = false;
         let recoveredWrite = false;
@@ -318,7 +323,7 @@ export abstract class BotRun extends DurableObject<Env> {
 
           const count = await storage.get<number>("toolCalls") ?? (await storage.list({ prefix: "call:" })).size;
 
-          if (count >= budgetOf(request).toolCalls) {
+          if (toolLimit !== undefined && count >= toolLimit) {
             await storage.put("toolLimit", true);
 
             return undefined;
@@ -334,7 +339,7 @@ export abstract class BotRun extends DurableObject<Env> {
         if (createdFresh && call !== undefined) this.recordPendingCall(call);
         else if (recoveredWrite && call !== undefined) this.clearPendingCall(call.callId);
 
-        if (call === undefined) return { output: [{ type: "text" as const, text: toolLimitNotice(budgetOf(request).toolCalls) }], isError: true };
+        if (call === undefined) return { output: [{ type: "text" as const, text: toolLimitNotice(toolLimit ?? 0) }], isError: true };
 
         if (!call.result && request.toolApi !== undefined) {
           call = { ...call, result: await this.callToolApi(request.toolApi, budgetOf(request), tool, call, context.abortSignal) };
@@ -461,7 +466,7 @@ export abstract class BotRun extends DurableObject<Env> {
       const saved = await this.loadRequest();
 
       if (saved) {
-        const compatible = runIdentity(saved) === runIdentity(request);
+        const compatible = runIdentity(saved) === runIdentity(request) && sameToolLimit(saved, request);
 
         return compatible ? saved : null;
       }
