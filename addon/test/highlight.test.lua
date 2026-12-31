@@ -165,7 +165,6 @@ end
 
 local function make_rich_desk(officer, setup)
     local hh, aapi, ss = boot(officer, nil, setup)
-    ss.db.bank_owner = "Oak"
     aapi.C_Item = {GetItemCount = function(id) return id == 6265 and 7 or 2 end}
     aapi.GetItemInfo = function(id)
         if id == 19019 then
@@ -215,7 +214,11 @@ local function make_rich_desk(officer, setup)
         character_name = "Oak", role = "tank", instance_name = "Hyjal", lockout_id = 99,
         reset_at = aapi.time() + 3600, killed_bosses = {"Rage"},
     }}}
-    aapi.TigerQuartermasterNewsData = {news = {{title = "Class change", summary = "Updated warlock notes.", classes = {"WARLOCK"}}}}
+    aapi.TigerQuartermasterNewsData = {news = {
+        {id = "hl-u", title = "Class change", summary = "Updated warlock notes.", url = "https://example.org/news", published_at = "2026-12-30T10:00:00Z", classes = {"WARLOCK"}},
+        {id = "hl-r", title = "Older read note", summary = "Previous note.", published_at = "2026-12-28T10:00:00Z", classes = {}},
+    }}
+    ss.db.news_read = {["hl-r"] = true}
     return hh, aapi, ss
 end
 
@@ -1311,7 +1314,25 @@ check("Pass 2B #3: every overflow scrollable list clears its 4u scrollbar by >= 
     check_scrollbars("checks:addons")
     api, mf = orig_api, orig_mf
 
-    assert(checked_tracks >= 11, "expected >= 11 overflow scrollbars verified, got " .. checked_tracks)
+    -- Overflow folded Hub views (Market, Bank, Directory, News) clear their pooled 4u scrollbar by >= 4.0u.
+    local big_market, big_reagents, big_news = {}, {}, {}
+    for i = 1, 30 do
+        big_market[i] = {item_id = 3000 + i, item_name = "Greater Shadow Protection Potion", buyout = 11875000, craft_cost = 9845000, trend_pct = 100, savesByCrafting = 2030000}
+        big_reagents[i] = {item_id = 4000 + i, name = "Black Lotus " .. i, count = 25}
+    end
+    for i = 1, 16 do
+        big_news[i] = {id = "ov-n-" .. i, title = "Forever News Update " .. i, summary = "Patch notes summary " .. i, content = "Paragraph.", published_at = "2026-12-30T18:00:00Z", classes = {}}
+    end
+    api.TigerQuartermasterMarketData = {items = big_market}
+    api.TigerQuartermasterGuildBankData = {banks = {{character = "BankA", reagents = big_reagents}}}
+    api.TigerQuartermasterNewsData = {news = big_news}
+    for _, view_name in ipairs({"Market", "Bank", "News"}) do
+        local hit = h.ns.UI.ROUTE_BY_VIEW[view_name]
+        app.handle_action("open_route", hit.page, hit.tab.key)
+        check_scrollbars("hub:" .. view_name)
+    end
+
+    assert(checked_tracks >= 14, "expected >= 14 overflow scrollbars verified, got " .. checked_tracks)
     assert(#bad == 0, "Pass 2B #3 scrollbar clearance violations:\n  " .. table.concat(bad, "\n  "))
 end)
 
@@ -1432,6 +1453,192 @@ check("Pass 2B #5: list rows use fill-only hover with zero stray HIGHLIGHT borde
     end
     app.command("demo off")
     assert(#bad == 0, "Pass 2B #5 list hover violations:\n  " .. table.concat(bad, "\n  "))
+end)
+
+check("Decoupled Flight Timer bar, fallback banner, standalone reader, and General Flight paths card keep pixel-snapped borders, zero overlap, and AAA contrast", function()
+    local h, api = make_rich_desk(true)
+    local app = h.ns.app
+    local UI = h.ns.UI
+    local C = UI.kit.tokens.color
+    local function lum(rgb)
+        local function ch(c) return c <= 0.04045 and (c / 12.92) or (((c + 0.055) / 1.055) ^ 2.4) end
+        return 0.2126 * ch(rgb[1]) + 0.7152 * ch(rgb[2]) + 0.0722 * ch(rgb[3])
+    end
+    local function ratio(a, b)
+        local l1, l2 = lum(a), lum(b)
+        if l1 < l2 then l1, l2 = l2, l1 end
+        return (l1 + 0.05) / (l2 + 0.05)
+    end
+    assert(ratio(C.ink, C.panel) >= 7.0, "flight banner title meets WCAG AAA contrast")
+    assert(ratio(C.mut, C.panel) >= 7.0, "flight banner headline meets WCAG AAA contrast")
+    assert(ratio(C.brand, C.panel) >= 4.5, "flight banner unread badge meets WCAG AA contrast")
+    assert(ratio(C.brand, C.rail) >= 7.0, "flight timer countdown meets WCAG AAA contrast on C.rail")
+    assert(ratio(C.ink, C.rail) >= 7.0, "flight timer destination meets WCAG AAA contrast on C.rail")
+    assert(ratio(C.mut, C.rail) >= 7.0, "flight timer origin/elapsed meets WCAG AAA contrast on C.rail")
+    assert(ratio(C.dark, C.brand) >= 7.0, "primary WoW News button meets WCAG AAA contrast on C.brand")
+    assert(ratio(C.ink, C.control) >= 7.0, "secondary flight action buttons meet WCAG AAA contrast on C.control")
+    assert(ratio(C.dim, C.panel) >= 4.5, "read news summary/meta meets WCAG AA contrast on C.panel")
+
+    api.UnitOnTaxi = function() return true end
+    api.TaxiRequestEarlyLanding = function() end
+    h:fire("PLAYER_CONTROL_LOST")
+
+    local fbar = assert(app.flight_timer_bar, "flight timer bar created on taxi")
+    assert(fbar:is_shown(), "flight timer bar shown on taxi")
+    assert(not app.flight_news_banner or not app.flight_news_banner:is_shown(), "no duplicate banner when flight timer bar is on")
+    assert(fbar.frame.name == UI.FLIGHT_TIMER_NAME, "flight timer bar has canonical global name")
+    assert(fbar.frame.width == 380 and fbar.frame.height == 94, "flight timer bar dimensions 380x94 with action row")
+    assert(fbar.frame.point[1] == "TOP" and fbar.frame.point[5] == -150, "flight timer bar defaults to TOP (0, -150)")
+    assert(fbar.frame.strata == "HIGH", "flight timer bar sits on HIGH strata below DIALOG loot claims")
+    assert(fbar.frame.scripts and fbar.frame.scripts.OnUpdate, "flight timer bar runs 60fps OnUpdate while flying")
+    assert(math.abs(fbar.bg._qm_bg_r - C.rail[1]) < 0.01, "flight timer bar uses Carved Stone C.rail surface")
+    for side, edge in pairs(fbar.border) do
+        assert(edge._snap == true and edge._bias == 0, "flight timer bar border pixel-snapped on " .. side)
+        assert(math.abs(edge._qm_bg_r - C.bevel[1]) < 0.01, "flight timer bar border uses C.bevel on " .. side)
+    end
+    assert(fbar.bar and fbar.bar.width == 352 and fbar.bar.height == 6, "flight progress track is 352x6")
+    assert(fbar.bar.frame.point[5] == -37, "flight progress track sits at y = -37")
+    for side, edge in pairs(fbar.badge_border) do
+        assert(edge._snap == true and edge._bias == 0, "flight mount badge border pixel-snapped on " .. side)
+    end
+    assert(fbar.news_btn and fbar.news_btn.button:IsShown(), "WoW News button visible on flight timer bar")
+    assert(fbar.news_btn.button.width == 112 and fbar.news_btn.button.height == 24, "WoW News button is 112x24")
+    assert(fbar.news_btn.button.point[4] == 14 and fbar.news_btn.button.point[5] == -58, "WoW News button anchored TOPLEFT (14, -58)")
+    assert(fbar.news_btn.primary == true, "WoW News button highlighted primary when unread > 0")
+    assert(ratio(C.brand, C.control) >= 3.0, "Land early icon C.brand meets WCAG non-text contrast on C.control")
+    local land_btn = assert(fbar.land_btn, "flight timer bar builds land_btn")
+    assert(land_btn.button:IsShown(), "Land early button visible while flying")
+    assert(land_btn.button.width == 24 and land_btn.button.height == 24, "Land early button is 24x24 square icon button")
+    assert(land_btn.button.point[4] == -14 and land_btn.button.point[5] == -58, "Land early button anchored TOPRIGHT (-14, -58)")
+    assert(land_btn.label.text == "", "Land early square icon button has empty label text")
+    assert(land_btn.icon and land_btn.icon.w == 14 and land_btn.icon.h == 14, "Land early mounts 14x14 icon")
+    assert(land_btn.icon.point[1] == "CENTER", "Land early icon centered inside 24x24 button")
+    assert(type(land_btn.icon.texture) == "string" and land_btn.icon.texture:sub(-10) == "Media\\land",
+        "Land early icon uses Media\\land texture")
+    assert(land_btn.icon.vertex and math.abs(land_btn.icon.vertex[1] - C.brand[1]) < 0.01
+        and math.abs(land_btn.icon.vertex[2] - C.brand[2]) < 0.01
+        and math.abs(land_btn.icon.vertex[3] - C.brand[3]) < 0.01, "Land early icon tinted C.brand when ready")
+    assert(math.abs(land_btn.bg._qm_bg_r - C.control[1]) < 0.01, "Land early button uses C.control fill")
+    for side, edge in pairs(land_btn.border) do
+        assert(edge._snap == true and edge._bias == 0, "Land early border pixel-snapped on " .. side)
+        assert(math.abs(edge._qm_bg_r - C.controlEdge[1]) < 0.01, "Land early border uses C.controlEdge on " .. side)
+    end
+    -- Vertical clearance: badge spans -30..-50, action row sits at -58..-82 (8u gap below badge, 12u bottom pad).
+    assert(-58 <= -50 - 8, "action row clears 20x20 mount badge by >= 8u")
+
+    fbar.news_btn.button.scripts.OnClick(fbar.news_btn.button)
+    assert(app.view == nil or not app.view:is_shown(), "WoW News leaves main Hub closed")
+    local reader = assert(app.flight_news_reader, "standalone flight news reader built")
+    assert(reader:is_shown(), "standalone flight news reader visible")
+    assert(reader.frame.width == UI.FLIGHT_NEWS_READER_WIDTH and reader.frame.height == UI.FLIGHT_NEWS_READER_HEIGHT,
+        "standalone reader dimensions match UI constants")
+    assert(reader.frame.point[1] == "CENTER" and reader.frame.point[5] == -10, "standalone reader sits at CENTER (0, -10)")
+    assert(reader.frame.strata == "HIGH", "standalone reader sits on HIGH strata below DIALOG loot claims")
+    assert(not reader.frame.scripts or not reader.frame.scripts.OnUpdate, "standalone reader has zero OnUpdate scripts")
+    assert(reader.flight_strip == nil, "standalone reader removes duplicated flight_strip")
+    assert(reader.body_h == 468, "standalone reader keeps full 468u body height")
+    assert(ratio(C.accent, C.panel) >= 7.0, "news_h2 accent meets WCAG AAA on C.panel")
+    for side, edge in pairs(reader.border) do
+        assert(edge._snap == true and edge._bias == 0, "standalone reader border pixel-snapped on " .. side)
+    end
+    reader:hide()
+
+    app.live_state.db.news_read = nil
+    app.handle_action("toggle_flight_timer")
+    assert(not fbar:is_shown(), "disabling flight_timer hides Flight Timer bar immediately")
+    assert(not fbar.frame.scripts or not fbar.frame.scripts.OnUpdate, "disabling flight_timer clears OnUpdate")
+    local banner = assert(app.flight_news_banner, "fallback flight banner created when flight_timer is off")
+    assert(banner:is_shown(), "fallback flight banner shown when flight_timer is off and unread > 0")
+    assert(banner.frame.width == 380 and banner.frame.height == 104, "flight banner dimensions 380x104")
+    assert(banner.frame.point[5] == -150, "flight banner anchored at y = -150")
+    assert(banner.frame.strata == "HIGH", "flight banner sits on HIGH strata below DIALOG loot claims")
+    assert(not banner.frame.scripts or not banner.frame.scripts.OnUpdate, "flight banner has zero OnUpdate scripts")
+    assert(banner.accent_stripe and banner.accent_stripe.w == 3, "flight banner has 3px C.brand left accent stripe")
+    assert(banner.unread_fs and banner.unread_fs.text:find("unread", 1, true), "flight banner shows right-aligned unread count")
+    assert(banner.read_btn.button.point[4] == -14 and banner.read_btn.button.point[5] == 14, "flight banner buttons have 14u bottom-right clearance")
+    for side, edge in pairs(banner.border) do
+        assert(edge._snap == true and edge._bias == 0, "flight banner border pixel-snapped on " .. side)
+        assert(math.abs(edge._qm_bg_r - C.bevel[1]) < 0.01, "flight banner border uses C.bevel on " .. side)
+    end
+
+    h:command("settings")
+    local sp = app.view.settings.panel
+    local found_timer, found_land, found_news, found_old_flight, found_bank_owner = false, false, false, false, false
+    local land_disabled_reason, news_still_enabled = false, false
+    for _, f in ipairs(api.frames) do
+        if f.kind == "Button" and f:IsVisible() and f.fonts[1] then
+            local lbl = f.fonts[1].text
+            if lbl == "Show flight timer" then found_timer = true end
+            if lbl == "Show Land early button" then
+                found_land = true
+                land_disabled_reason = (f.enabled == false) and f.fonts[2] and f.fonts[2].text == "Flight timer is off"
+            end
+            if lbl == "Offer WoW news" then
+                found_news = true
+                news_still_enabled = f.enabled ~= false
+            end
+            if lbl == "Offer news on flight paths" then found_old_flight = true end
+            if lbl == "Use as guild bank" then found_bank_owner = true end
+        end
+    end
+    assert(found_timer and found_land and found_news, "Settings -> General Flight paths card shows all 3 toggles")
+    assert(land_disabled_reason, "Show Land early button dims with 'Flight timer is off' when flight timer is disabled")
+    assert(news_still_enabled, "Offer WoW news stays toggleable even when flight timer is off")
+    assert(not found_old_flight, "old Offer news on flight paths toggle retired from Loot and interface")
+    assert(not found_bank_owner, "Settings -> General retired Use as guild bank toggle")
+    assert(sp:IsShown(), "Settings panel visible")
+end)
+
+check("UX Polish: Bank 4-column overflow clears 4u scrollbar and Passport enchants pip + AAA layout stay crisp", function()
+    local h, api, s = make_rich_desk(true)
+    local app = h.ns.app
+    local UI = h.ns.UI
+    local C = UI.kit.tokens.color
+    local function lum(rgb)
+        local function ch(c) return c <= 0.04045 and (c / 12.92) or (((c + 0.055) / 1.055) ^ 2.4) end
+        return 0.2126 * ch(rgb[1]) + 0.7152 * ch(rgb[2]) + 0.0722 * ch(rgb[3])
+    end
+    local function ratio(a, b)
+        local l1, l2 = lum(a), lum(b)
+        if l1 < l2 then l1, l2 = l2, l1 end
+        return (l1 + 0.05) / (l2 + 0.05)
+    end
+
+    -- Overflow Bank with Guild bank + Bags + Bank entries.
+    local reagents = {}
+    for i = 1, 24 do reagents[i] = {item_id = 4000 + i, count = i * 5} end
+    api.TigerQuartermasterGuildBankData = {banks = {{character = "Guild Bank", reagents = reagents}}}
+    s.db.local_inventory = {Oak = {bags = {[4001] = 4}, bank = {[4002] = 9}}}
+    local bank_hit = UI.ROUTE_BY_VIEW.Bank
+    app.handle_action("open_route", bank_hit.page, bank_hit.tab.key)
+
+    local ctrl = s.desk.slots[1]
+    assert(ctrl.search:IsShown() and ctrl.btn4.button:IsShown() and ctrl.btn1.button:IsShown(), "Bank officer controls show search, dropdown, Sync vault")
+    assert(ctrl.search.point[4] + ctrl.search.width + 4 <= ctrl.btn4.button.point[4], "Bank search clears dropdown")
+    assert(ctrl.btn4.button.point[4] + ctrl.btn4.button.width + 4 <= ctrl.btn1.button.point[4], "Bank dropdown clears Sync vault")
+    assert(ctrl.btn1.button.point[4] + ctrl.btn1.button.width <= UI.PAGE.W, "Bank controls fit UI.PAGE.W")
+
+    local sb = assert(s.desk.scrollbar)
+    assert(sb.track:IsShown(), "overflow Bank shows 4u scrollbar")
+    local sb_left = UI.PAGE.W - 2 - sb.track.width
+    local hdr = s.desk.slots[2]
+    assert(hdr.cols[4]:IsShown() and hdr.cols[4].text == "Count", "Bank section header shows 4th column Count")
+    assert(sb_left - (hdr.cols[4].point[4] + hdr.cols[4].w) >= 4.0, "Bank 4th column clears scrollbar by >= 4.0u")
+    local row1 = s.desk.slots[3]
+    assert(row1.frame.width <= 554, "Bank overflow row frame width <= 554")
+    assert(sb_left - (row1.cols[4].point[4] + row1.cols[4].w) >= 4.0, "Bank row Count clears scrollbar by >= 4.0u")
+    assert(ratio(C.accent, C.panel) >= 7.0 and ratio(C.ok, C.panel) >= 7.0 and ratio(C.info, C.panel) >= 7.0, "Bank Location tones meet WCAG AAA on C.panel")
+
+    -- Passport Enchants missing two-column + pixel-snapped quality pip check.
+    local pass_hit = UI.ROUTE_BY_VIEW.Passport
+    app.handle_action("open_route", pass_hit.page, pass_hit.tab.key)
+    local pm = s.desk.slots[2]
+    local lcard, rcard = pm.cards[1], pm.cards[2]
+    assert(lcard.frame.height == rcard.frame.height, "Passport Attendance and Enchants missing cards equal height")
+    assert(rcard.slot_labels and rcard.slot_labels[1]:IsShown(), "Passport enchant slot label shown")
+    assert(rcard.pips and rcard.pips[1]:IsShown(), "Passport enchant quality pip shown")
+    assert(rcard.pips[1]._snap == true and rcard.pips[1]._bias == 0, "Passport quality pip is pixel-snapped")
+    assert(ratio(rcard.slot_labels[1].color, C.panel) >= 7.0 and ratio(rcard.diff.color, C.panel) >= 7.0, "Passport enchant columns meet WCAG AAA on C.panel")
 end)
 
 assert(failures == 0, failures .. " highlight checks failed")

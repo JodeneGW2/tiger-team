@@ -3726,4 +3726,383 @@ test("HUD settings validation, scale clamping, and look 3 to 4 migration", funct
     equal(already_v4.window_bg.strategy, nil)
 end)
 
+test("flight preferences default to true, persist false, validate flight_bar_pos, and sanitize news_read", function()
+    local fresh = assert(Store.init(nil, nil))
+    equal(fresh.db.ui.flight_news, true)
+    equal(fresh.db.ui.flight_timer, true)
+    equal(fresh.db.ui.flight_land_early, true)
+    equal(fresh.db.ui.flight_bar_pos, nil)
+    equal(fresh.db.news_read, nil)
+
+    fresh.db.ui.flight_news = false
+    fresh.db.ui.flight_timer = false
+    fresh.db.ui.flight_land_early = false
+    fresh.db.ui.flight_bar_pos = { point = "TOPLEFT", rel = "TOPLEFT", x = 120, y = -80 }
+    fresh.db.news_read = { ["n-1"] = true, ["n-2"] = true, bad_val = "yes", [""] = true }
+    local reloaded = assert(Store.init(fresh.db, nil))
+    equal(reloaded.db.ui.flight_news, false)
+    equal(reloaded.db.ui.flight_timer, false)
+    equal(reloaded.db.ui.flight_land_early, false)
+    equal(reloaded.db.ui.flight_bar_pos.point, "TOPLEFT")
+    equal(reloaded.db.ui.flight_bar_pos.rel, "TOPLEFT")
+    equal(reloaded.db.ui.flight_bar_pos.x, 120)
+    equal(reloaded.db.ui.flight_bar_pos.y, -80)
+    equal(reloaded.db.news_read["n-1"], true)
+    equal(reloaded.db.news_read["n-2"], true)
+    equal(reloaded.db.news_read.bad_val, nil)
+    equal(reloaded.db.news_read[""], nil)
+
+    -- Valid point with omitted rel normalizes rel = point.
+    reloaded.db.ui.flight_bar_pos = { point = "TOP", x = -40, y = -160 }
+    local norm_pos = assert(Store.init(reloaded.db, nil))
+    equal(norm_pos.db.ui.flight_bar_pos.point, "TOP")
+    equal(norm_pos.db.ui.flight_bar_pos.rel, "TOP")
+    equal(norm_pos.db.ui.flight_bar_pos.x, -40)
+    equal(norm_pos.db.ui.flight_bar_pos.y, -160)
+
+    -- Invalid types and out-of-bounds/non-finite positions are sanitized cleanly.
+    reloaded.db.ui.flight_news = "not-a-bool"
+    reloaded.db.ui.flight_timer = 0
+    reloaded.db.ui.flight_land_early = "nope"
+    reloaded.db.ui.flight_bar_pos = { point = "INVALID", rel = "TOP", x = 0, y = 0 }
+    reloaded.db.news_read = "corrupt"
+    local sanitized = assert(Store.init(reloaded.db, nil))
+    equal(sanitized.db.ui.flight_news, true)
+    equal(sanitized.db.ui.flight_timer, true)
+    equal(sanitized.db.ui.flight_land_early, true)
+    equal(sanitized.db.ui.flight_bar_pos, nil)
+    equal(sanitized.db.news_read, nil)
+
+    for _, bad_pos in ipairs({
+        { point = "TOP", rel = "BAD", x = 0, y = 0 },
+        { point = "TOP", rel = "TOP", x = 0 / 0, y = 0 },
+        { point = "TOP", rel = "TOP", x = math.huge, y = 0 },
+        { point = "TOP", rel = "TOP", x = 0, y = -math.huge },
+        { point = "TOP", rel = "TOP", x = 10001, y = 0 },
+        { point = "TOP", rel = "TOP", x = 0, y = -10001 },
+        "not-a-table",
+    }) do
+        sanitized.db.ui.flight_bar_pos = bad_pos
+        local check_pos = assert(Store.init(sanitized.db, nil))
+        equal(check_pos.db.ui.flight_bar_pos, nil)
+    end
+end)
+
+test("flight_times validates 5..1800 integers, drops bad entries, and deterministically caps at 200", function()
+    local fresh = assert(Store.init(nil, nil))
+    equal(fresh.db.flight_times, nil)
+
+    fresh.db.flight_times = {
+        ["Kargath, Badlands>Flame Crest, Burning Steppes"] = 95,
+        ["A>B"] = 5,
+        ["C>D"] = 1800,
+        ["TooShort>Dest"] = 4,
+        ["TooLong>Dest"] = 1801,
+        ["Float>Dest"] = 12.5,
+        ["StringVal>Dest"] = "60",
+        ["NoSeparator"] = 60,
+        [">OnlyDest"] = 60,
+        ["OnlyOrigin>"] = 60,
+        [""] = 60,
+    }
+    local reloaded = assert(Store.init(fresh.db, nil))
+    equal(reloaded.db.flight_times["Kargath, Badlands>Flame Crest, Burning Steppes"], 95)
+    equal(reloaded.db.flight_times["A>B"], 5)
+    equal(reloaded.db.flight_times["C>D"], 1800)
+    equal(reloaded.db.flight_times["TooShort>Dest"], nil)
+    equal(reloaded.db.flight_times["TooLong>Dest"], nil)
+    equal(reloaded.db.flight_times["Float>Dest"], nil)
+    equal(reloaded.db.flight_times["StringVal>Dest"], nil)
+    equal(reloaded.db.flight_times["NoSeparator"], nil)
+    equal(reloaded.db.flight_times[">OnlyDest"], nil)
+    equal(reloaded.db.flight_times["OnlyOrigin>"], nil)
+    equal(reloaded.db.flight_times[""], nil)
+
+    -- Over-capacity map (205 valid entries) caps deterministically at 200.
+    local big = {}
+    for i = 1, 205 do
+        big[string.format("Route%03d>Dest", i)] = 30 + (i % 100)
+    end
+    reloaded.db.flight_times = big
+    local capped1 = assert(Store.init(reloaded.db, nil))
+    local n1 = 0
+    for _ in pairs(capped1.db.flight_times) do n1 = n1 + 1 end
+    equal(n1, 200)
+    equal(capped1.db.flight_times["Route001>Dest"], nil)
+    equal(capped1.db.flight_times["Route006>Dest"], 36)
+    equal(capped1.db.flight_times["Route205>Dest"], 35)
+
+    -- Reloading again produces the exact same 200 entries.
+    local capped2 = assert(Store.init(capped1.db, nil))
+    local n2 = 0
+    for k, v in pairs(capped2.db.flight_times) do
+        n2 = n2 + 1
+        equal(capped1.db.flight_times[k], v)
+    end
+    equal(n2, 200)
+
+    -- Saving a new route preserves it even when its key sorts first, keeping count at 200.
+    assert(Store.save_flight_time(capped2.db, "000Alpha>Omega", 77))
+    equal(capped2.db.flight_times["000Alpha>Omega"], 77)
+    local n3 = 0
+    for _ in pairs(capped2.db.flight_times) do n3 = n3 + 1 end
+    equal(n3, 200)
+    equal(Store.save_flight_time(capped2.db, "000Alpha>Omega", 4), false)
+    equal(Store.save_flight_time(capped2.db, "000Alpha>Omega", 1801), false)
+    equal(capped2.db.flight_times["000Alpha>Omega"], 77)
+
+    -- Corrupt non-table flight_times is cleared cleanly.
+    capped2.db.flight_times = "corrupt"
+    local clean = assert(Store.init(capped2.db, nil))
+    equal(clean.db.flight_times, nil)
+end)
+
+test("flight_duration resolves learned routes first, then faction Dijkstra Classic seed graph, then nil", function()
+    local db = {flight_times = {}}
+    local sec, src = Store.flight_duration(db, "Undercity, Tirisfal", "Tarren Mill, Hillsbrad", "Horde")
+    equal(sec, 140)
+    equal(src, "seed")
+    sec, src = Store.flight_duration(db, "Tarren Mill, Hillsbrad", "Undercity, Tirisfal", "Horde")
+    equal(sec, 139)
+    equal(src, "seed")
+    sec, src = Store.flight_duration(db, "Kargath, Badlands", "Flame Crest, Burning Steppes", "Horde")
+    equal(sec, 87)
+    equal(src, "seed")
+    sec, src = Store.flight_duration(db, "Orgrimmar, Durotar", "Crossroads, The Barrens", "Horde")
+    equal(sec, 110)
+    equal(src, "seed")
+    sec, src = Store.flight_duration(db, "Stormwind, Elwynn", "Ironforge, Dun Morogh", "Alliance")
+    equal(sec, 210)
+    equal(src, "seed")
+
+    -- Multi-hop shortest path across EK and Kalimdor (case/space insensitive, zone suffix stripped).
+    local h_multi, h_src = Store.flight_duration(db, "  ORGRIMMAR, Durotar ", "Gadgetzan, Tanaris", "Horde")
+    assert(type(h_multi) == "number" and h_multi > 200 and h_multi < 700, "Horde multi-hop Orgrimmar->Gadgetzan seeded")
+    equal(h_src, "seed")
+    local a_multi, a_src = Store.flight_duration(db, "Stormwind, Elwynn", "Light's Hope Chapel, Eastern Plaguelands", "Alliance")
+    assert(type(a_multi) == "number" and a_multi > 300 and a_multi < 900, "Alliance multi-hop Stormwind->LHC seeded")
+    equal(a_src, "seed")
+
+    -- Faction isolation: explicit faction never crosses to opposite faction; nil faction falls back.
+    local wrong_sec, wrong_src = Store.flight_duration(db, "Stormwind, Elwynn", "Ironforge, Dun Morogh", "Horde")
+    equal(wrong_sec, nil)
+    equal(wrong_src, nil)
+    wrong_sec, wrong_src = Store.flight_duration(db, "Undercity, Tirisfal", "Tarren Mill, Hillsbrad", "Alliance")
+    equal(wrong_sec, nil)
+    equal(wrong_src, nil)
+    local fb_sec, fb_src = Store.flight_duration(db, "Stormwind, Elwynn", "Ironforge, Dun Morogh", nil)
+    equal(fb_sec, 210)
+    equal(fb_src, "seed")
+    fb_sec, fb_src = Store.flight_duration(db, "Undercity, Tirisfal", "Tarren Mill, Hillsbrad", nil)
+    equal(fb_sec, 140)
+    equal(fb_src, "seed")
+
+    -- Disconnected continents, same-node, and unknown nodes return nil, nil.
+    local dc_sec, dc_src = Store.flight_duration(db, "Orgrimmar, Durotar", "Undercity, Tirisfal", "Horde")
+    equal(dc_sec, nil); equal(dc_src, nil)
+    local same_sec, same_src = Store.flight_duration(db, "Orgrimmar, Durotar", "Orgrimmar, Durotar", "Horde")
+    equal(same_sec, nil); equal(same_src, nil)
+    local unk_sec, unk_src = Store.flight_duration(db, "Custom Keep, Nowhere", "Hidden Perch, Nowhere", "Horde")
+    equal(unk_sec, nil); equal(unk_src, nil)
+
+    -- Exact learned time overrides seed time; invalid learned time falls back to seed.
+    db.flight_times["Kargath, Badlands>Flame Crest, Burning Steppes"] = 95
+    sec, src = Store.flight_duration(db, "Kargath, Badlands", "Flame Crest, Burning Steppes", "Horde")
+    equal(sec, 95)
+    equal(src, "learned")
+    db.flight_times["Kargath, Badlands>Flame Crest, Burning Steppes"] = 3
+    sec, src = Store.flight_duration(db, "Kargath, Badlands", "Flame Crest, Burning Steppes", "Horde")
+    equal(sec, 87)
+    equal(src, "seed")
+end)
+
+test("flight_base_times validates 5..2200, normalizes speed_mult, uses directed asymmetric legs and legacy fallback", function()
+    local fresh = assert(Store.init(nil, nil))
+    equal(fresh.db.flight_base_times, nil)
+
+    fresh.db.flight_base_times = {
+        ["A>B"] = 5,
+        ["C>D"] = 2200,
+        ["Short>X"] = 4,
+        ["Long>X"] = 2201,
+        ["Float>X"] = 100.5,
+    }
+    local reloaded = assert(Store.init(fresh.db, nil))
+    equal(reloaded.db.flight_base_times["A>B"], 5)
+    equal(reloaded.db.flight_base_times["C>D"], 2200)
+    equal(reloaded.db.flight_base_times["Short>X"], nil)
+    equal(reloaded.db.flight_base_times["Long>X"], nil)
+    equal(reloaded.db.flight_base_times["Float>X"], nil)
+
+    -- Cap at 200 entries deterministically.
+    local big = {}
+    for i = 1, 205 do big[string.format("Base%03d>Dest", i)] = 60 + i end
+    reloaded.db.flight_base_times = big
+    local capped = assert(Store.init(reloaded.db, nil))
+    local n = 0
+    for _ in pairs(capped.db.flight_base_times) do n = n + 1 end
+    equal(n, 200)
+
+    -- save_flight_base_time normalizes elapsed * speed_mult rounded to nearest integer.
+    assert(Store.save_flight_base_time(capped.db, "Undercity, Tirisfal>Tarren Mill, Hillsbrad", 100, 1.2))
+    equal(capped.db.flight_base_times["Undercity, Tirisfal>Tarren Mill, Hillsbrad"], 120)
+
+    -- Directed asymmetric Forever durations.
+    local empty = {}
+    equal(Store.flight_duration(empty, "Undercity, Tirisfal", "The Sepulcher, Silverpine Forest", "Horde"), 106)
+    equal(Store.flight_duration(empty, "The Sepulcher, Silverpine Forest", "Undercity, Tirisfal", "Horde"), 111)
+    equal(Store.flight_duration(empty, "Undercity, Tirisfal", "Tarren Mill, Hillsbrad", "Horde"), 140)
+    equal(Store.flight_duration(empty, "Tarren Mill, Hillsbrad", "Undercity, Tirisfal", "Horde"), 139)
+    equal(Store.flight_duration(empty, "Kargath, Badlands", "Flame Crest, Burning Steppes", "Horde"), 87)
+    equal(Store.flight_duration(empty, "Flame Crest, Burning Steppes", "Kargath, Badlands", "Horde"), 100)
+    equal(Store.flight_duration(empty, "Orgrimmar, Durotar", "Crossroads, The Barrens", "Horde"), 110)
+    equal(Store.flight_duration(empty, "Crossroads, The Barrens", "Orgrimmar, Durotar", "Horde"), 142)
+
+    -- Exact WoW-selected legs take precedence over Dijkstra (Undercity->Hammerfall direct 299s vs 140+118=258s via TM).
+    local direct_legs = {{from = "Undercity, Tirisfal", to = "Hammerfall, Arathi"}}
+    local leg_sec, leg_src = Store.flight_duration(empty, "Undercity, Tirisfal", "Hammerfall, Arathi", "Horde", direct_legs, 1.0)
+    equal(leg_sec, 299)
+    equal(leg_src, "seed")
+    local leg_fast, leg_fast_src = Store.flight_duration(empty, "Undercity, Tirisfal", "Hammerfall, Arathi", "Horde", direct_legs, 1.2)
+    equal(leg_fast, 249)
+    equal(leg_fast_src, "seed")
+    local dijk_sec = Store.flight_duration(empty, "Undercity, Tirisfal", "Hammerfall, Arathi", "Horde")
+    equal(dijk_sec, 258)
+
+    -- Precedence: flight_base_times / speed_mult > legacy flight_times > legs / speed_mult > Dijkstra / speed_mult.
+    local db = {
+        flight_times = {["Undercity, Tirisfal>Tarren Mill, Hillsbrad"] = 135},
+        flight_base_times = {["Undercity, Tirisfal>Tarren Mill, Hillsbrad"] = 144},
+    }
+    local s1, src1 = Store.flight_duration(db, "Undercity, Tirisfal", "Tarren Mill, Hillsbrad", "Horde", nil, 1.2)
+    equal(s1, 120)
+    equal(src1, "learned")
+    db.flight_base_times = nil
+    local s2, src2 = Store.flight_duration(db, "Undercity, Tirisfal", "Tarren Mill, Hillsbrad", "Horde", nil, 1.2)
+    equal(s2, 135)
+    equal(src2, "learned")
+end)
+
+test("clean_active_flight validates local-only saved flight state and survives Store.init", function()
+    local fresh = assert(Store.init(nil, nil))
+    equal(fresh.db.active_flight, nil)
+    equal(Store.clean_active_flight(nil), nil)
+    equal(Store.clean_active_flight("corrupt"), nil)
+    equal(Store.clean_active_flight({}), nil)
+
+    local nan = 0 / 0
+    local valid = Store.clean_active_flight({
+        char_key = "oak-forever",
+        key = "Undercity, Tirisfal>Hammerfall, Arathi",
+        origin = "Undercity, Tirisfal",
+        dest = "Hammerfall, Arathi",
+        duration = 249,
+        speed_mult = 1.2,
+        started_at = 8000.5,
+        started_epoch = 1795651700,
+        early_landing = true,
+        unknown_start = false,
+        check_failed = false,
+    })
+    assert(type(valid) == "table", "valid active_flight accepted")
+    equal(valid.char_key, "oak-forever")
+    equal(valid.key, "Undercity, Tirisfal>Hammerfall, Arathi")
+    equal(valid.origin, "Undercity, Tirisfal")
+    equal(valid.dest, "Hammerfall, Arathi")
+    equal(valid.duration, 249)
+    equal(valid.speed_mult, 1.2)
+    equal(valid.started_at, 8000.5)
+    equal(valid.started_epoch, 1795651700)
+    equal(valid.early_landing, true)
+    equal(valid.unknown_start, false)
+    equal(valid.check_failed, false)
+
+    -- Persists across Store.init while corrupt optional fields sanitize cleanly.
+    fresh.db.active_flight = valid
+    local reloaded = assert(Store.init(fresh.db, nil))
+    assert(type(reloaded.db.active_flight) == "table", "active_flight preserved across Store.init")
+    equal(reloaded.db.active_flight.char_key, "oak-forever")
+    equal(reloaded.db.active_flight.duration, 249)
+    equal(reloaded.db.active_flight.early_landing, true)
+
+    -- Reject missing/bad required fields.
+    equal(Store.clean_active_flight({char_key = "", speed_mult = 1, started_at = 1, started_epoch = 100}), nil)
+    equal(Store.clean_active_flight({char_key = string.rep("a", 81), speed_mult = 1, started_at = 1, started_epoch = 100}), nil)
+    equal(Store.clean_active_flight({char_key = "oak-forever", speed_mult = 0, started_at = 1, started_epoch = 100}), nil)
+    equal(Store.clean_active_flight({char_key = "oak-forever", speed_mult = nan, started_at = 1, started_epoch = 100}), nil)
+    equal(Store.clean_active_flight({char_key = "oak-forever", speed_mult = 1, started_at = -1, started_epoch = 100}), nil)
+    equal(Store.clean_active_flight({char_key = "oak-forever", speed_mult = 1, started_at = math.huge, started_epoch = 100}), nil)
+    equal(Store.clean_active_flight({char_key = "oak-forever", speed_mult = 1, started_at = 1, started_epoch = 0}), nil)
+    equal(Store.clean_active_flight({char_key = "oak-forever", speed_mult = 1, started_at = 1, started_epoch = nan}), nil)
+
+    -- Minimal route-less record keeps valid core and drops bad optional duration.
+    local minimal = Store.clean_active_flight({
+        char_key = "oak-forever",
+        duration = -5,
+        speed_mult = 1.0,
+        started_at = 0,
+        started_epoch = 1795651700,
+    })
+    assert(type(minimal) == "table", "minimal record valid")
+    equal(minimal.key, nil)
+    equal(minimal.origin, nil)
+    equal(minimal.dest, nil)
+    equal(minimal.duration, nil)
+    equal(minimal.early_landing, false)
+    equal(minimal.unknown_start, false)
+    equal(minimal.check_failed, false)
+
+    -- Corrupt db.active_flight is dropped on Store.init.
+    reloaded.db.active_flight = {char_key = "oak-forever", speed_mult = -1, started_at = 1, started_epoch = 100}
+    local sanitized = assert(Store.init(reloaded.db, nil))
+    equal(sanitized.db.active_flight, nil)
+end)
+
+test("clean_active_flight rejects mismatched route keys, half-routes, and non-boolean safety flags", function()
+    local nan = 0 / 0
+    equal(Store.flight_route_key("Undercity, Tirisfal", "Hammerfall, Arathi"), "Undercity, Tirisfal>Hammerfall, Arathi")
+    equal(Store.flight_route_key("", "Hammerfall, Arathi"), nil)
+    equal(Store.flight_route_key("Undercity, Tirisfal", ""), nil)
+    equal(Store.flight_route_key("Undercity, Tirisfal", "Undercity, Tirisfal"), nil)
+
+    local function base(overrides)
+        local rec = {
+            char_key = "oak-forever",
+            key = "Undercity, Tirisfal>Hammerfall, Arathi",
+            origin = "Undercity, Tirisfal",
+            dest = "Hammerfall, Arathi",
+            duration = 249,
+            speed_mult = 1.2,
+            started_at = 8001,
+            started_epoch = 1795651700,
+            early_landing = false,
+            unknown_start = false,
+            check_failed = false,
+        }
+        for k, v in pairs(overrides or {}) do
+            if v == "__NIL__" then rec[k] = nil else rec[k] = v end
+        end
+        return rec
+    end
+
+    -- Mismatched, malformed, or incomplete route fields must reject the record.
+    equal(Store.clean_active_flight(base({key = "Orgrimmar, Durotar>Crossroads, The Barrens"})), nil)
+    equal(Store.clean_active_flight(base({key = "no-separator"})), nil)
+    equal(Store.clean_active_flight(base({origin = "__NIL__", dest = "__NIL__"})), nil)
+    equal(Store.clean_active_flight(base({origin = "__NIL__"})), nil)
+    equal(Store.clean_active_flight(base({dest = "__NIL__"})), nil)
+    equal(Store.clean_active_flight(base({key = "__NIL__", dest = "__NIL__"})), nil)
+    equal(Store.clean_active_flight(base({key = "__NIL__", origin = "__NIL__"})), nil)
+    equal(Store.clean_active_flight(base({key = "__NIL__"})), nil)
+    equal(Store.clean_active_flight(base({origin = "Undercity, Tirisfal", dest = "Undercity, Tirisfal", key = "Undercity, Tirisfal>Undercity, Tirisfal"})), nil)
+
+    -- Malformed non-boolean safety flags must reject the record instead of coercing to false.
+    equal(Store.clean_active_flight(base({unknown_start = nan})), nil)
+    equal(Store.clean_active_flight(base({early_landing = "yes"})), nil)
+    equal(Store.clean_active_flight(base({check_failed = 1})), nil)
+    equal(Store.clean_active_flight(base({unknown_start = {}})), nil)
+    equal(Store.clean_active_flight(base({early_landing = 0})), nil)
+    equal(Store.clean_active_flight(base({check_failed = "false"})), nil)
+end)
+
 print(string.format("%d store tests passed", count))

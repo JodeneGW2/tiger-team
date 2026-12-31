@@ -54,7 +54,7 @@ done
 for lib in LibStub/LibStub CallbackHandler-1.0/CallbackHandler-1.0 LibDataBroker-1.1/LibDataBroker-1.1 LibDBIcon-1.0/LibDBIcon-1.0; do
     cmp "addon/TigerQuartermaster/Libs/$lib.lua" "$folder/Libs/$lib.lua"
 done
-[ "$(unzip -Z -1 "$stage/first/$name" | wc -l | tr -d ' ')" = 104 ]
+[ "$(unzip -Z -1 "$stage/first/$name" | wc -l | tr -d ' ')" = 106 ]
 if grep -RFn '@INTERFACE@' "$folder"; then
     printf '%s\n' 'A template token reached the installable package.' >&2
     exit 1
@@ -120,12 +120,12 @@ done
 cp "$folder"/*.lua "$stage/invalid/"
 cp -R "$folder/Libs" "$stage/invalid/Libs"
 cp "$folder/TigerQuartermaster.toc" "$stage/invalid/"
-printf '%s\n' 'return { WHATS_NEW = { version = "0.0.1" } }' > "$stage/invalid/UI.lua"
+printf '%s\n' 'return { WHATS_NEW = { version = "99.0.0" } }' > "$stage/invalid/UI.lua"
 if lua addon/test/manifest.test.lua "$stage/invalid" > "$stage/refusal" 2>&1; then
-    printf '%s\n' 'The manifest accepted release notes from an older version.' >&2
+    printf '%s\n' 'The manifest accepted release notes from a newer version.' >&2
     exit 1
 fi
-grep -F "What's new must match the addon version" "$stage/refusal" > /dev/null
+grep -F "What's new cannot be newer than the addon version" "$stage/refusal" > /dev/null
 cp "$folder/UI.lua" "$stage/invalid/"
 for change in placeholder interface flavor; do
     lua - "$folder/TigerQuartermaster.toc" "$stage/invalid/TigerQuartermaster.toc" "$change" <<'LUA'

@@ -315,6 +315,7 @@ local function make_client(name, opts)
     c.api = {
         GetInventoryItemDurability = function() return 100, 100 end,
         GetTime = function() return c.clock end,
+        LoggingCombat = function() return opts.logging ~= false end,
         UnitName = function(u)
             if u == nil or u == "player" then return name end
             local d = c.units[u]
@@ -362,6 +363,7 @@ local function make_client(name, opts)
             InChatMessagingLockdown = function() return c.opts.lockdown == true end,
         },
     }
+    for k, v in pairs(opts.api_extra or {}) do c.api[k] = v end
     local ctx = {
         prefs = function() return c.prefs end,
         enabled = function(n) return c.enabled[n] ~= false end,
@@ -560,6 +562,24 @@ test("Demonic Sacrifice shows only when its buff is seen and is no weapon buff",
     local kit = RaidTools.kit_facts({buffs = {"Demonic Sacrifice", "Fel Stamina"}, buff_ids = {18788}})
     assert(not sacrifice_line({name = "Bee", state = "ready", kit = kit}))
     assert(RaidTools.encode_kit("0421", kit):match("|%-|%-|0$"))
+end)
+
+test("views: my readiness kit rows line up, and an active effect never reads as a warning", function()
+    local function rows_of(facts)
+        local card = RaidTools.checks_cards({view = "me", mine = {title = "Ready", lines = {}, ok = true,
+            gear = {ok = true, label = "Gear", value = ""}, kit = RaidTools.kit_facts(facts)}, now = 1})[1]
+        local found = {}
+        for i = 3, #card.lines do found[#found + 1] = card.lines[i].left .. " = " .. card.lines[i].right end
+        return table.concat(found, "\n")
+    end
+    local icons, ink, mut = RaidTools.READY_ICONS, "|cffe8e6e1", "|cffb8b4ab"
+    local function on(label, value) return icons.ready .. " " .. label .. " = " .. ink .. value .. "|r" end
+    local function off(label) return icons.none .. " " .. label .. " = " .. mut .. "None|r" end
+    equal(rows_of({buffs = {"Supreme Power", "Well Fed", "Touch of Shadow"}, buff_ids = {[3] = 18791},
+        weapons = {main = {id = 8060, minutes = 25}}}), table.concat({on("Flask", "Yes"), on("Food", "Yes"),
+        on("Weapon buff", "Main hand Spellstone 25 min"), on("Demonic Sacrifice", "Active")}, "\n"))
+    equal(rows_of({}), table.concat({off("Flask"), off("Food"), off("Weapon buff")}, "\n"))
+    equal(rows_of({buffs = {"Elixir of the Mongoose", "Greater Arcane Elixir"}}):match("^[^\n]+"), on("Flask", "2 elixirs"))
 end)
 
 test("controller: a Warlock reply brings the stone and the sacrifice to the lead", function()
@@ -3920,11 +3940,153 @@ test("controller: a pull saves its start time and the combat log state for the m
     equal(bee.rt.live_pull.started_at, 1765000000)
     equal(bee.rt.live_pull.log_on, true)
     finish(bee, false)
+    local no_clock = recap_client("Bee")
+    no_clock.api.LoggingCombat = function() return true end
+    start(no_clock)
+    equal(no_clock.rt.live_pull.started_at, nil, "a client with no clock saves no start time")
+    equal(no_clock.rt.live_pull.log_on, true)
+    finish(no_clock, false)
+end)
+
+test("controller: ENCOUNTER_START with combat logging off creates zero pulls and leaves handlers safe", function()
     local off = recap_client("Bee")
+    off.api.LoggingCombat = function() return false end
     start(off)
-    equal(off.rt.live_pull.started_at, nil, "a client with no clock saves no start time")
-    equal(off.rt.live_pull.log_on, false)
+    equal(off.rt.live_pull, nil, "no live_pull when LoggingCombat() is false")
+    equal(off.rt.live, nil, "no live table when LoggingCombat() is false")
+    equal(#pulls_of(off), 0, "zero pulls recorded when combat log is off")
+    step(off, 5)
+    off.rt:on_event("PLAYER_DEAD")
     finish(off, false)
+    equal(#pulls_of(off), 0, "ENCOUNTER_END after unlogged encounter keeps zero pulls")
+    -- Nil LoggingCombat also skips recording cleanly.
+    local absent = recap_client("Bee")
+    absent.api.LoggingCombat = nil
+    start(absent)
+    equal(absent.rt.live_pull, nil)
+    equal(#pulls_of(absent), 0)
+    finish(absent, true)
+    equal(#pulls_of(absent), 0)
+end)
+
+test("controller: legacy saved pulls with log_on == false and no Layer 2 log are pruned on load while matched logs stay", function()
+    local matched_pull = {id = 1, number = 1, boss = "Onyxia", key = "1084:9", started_at = 5000, result = "wipe", duration = 60, log_on = false, deaths = {}, bres = {}}
+    local unlogged_pull = {id = 2, number = 2, boss = "Hogger", key = "1085:1", started_at = 6000, result = "kill", duration = 20, log_on = false, deaths = {}, bres = {}}
+    local logged_pull = {id = 3, number = 3, boss = "Lucifron", key = "663:9", started_at = 7000, result = "kill", duration = 90, log_on = true, deaths = {}, bres = {}}
+    local c = recap_client("Lead", {
+        prefs = {recap = {next = 4, pulls = {matched_pull, unlogged_pull, logged_pull}}},
+        api_extra = {TigerQuartermasterRecapData = {schema = 1, pulls = {{encounter_id = 1084, difficulty = 9, started_at = 5002, deaths = {}}}}},
+    })
+    local kept = pulls_of(c)
+    equal(#kept, 2, "unlogged pull without Layer 2 pruned; matched and logged pulls preserved")
+    equal(kept[1].id, 1, "pull with matched Layer 2 log stays")
+    equal(kept[2].id, 3, "pull with log_on == true stays")
+    local empty_card = RaidTools.recap_empty_card({lead = false, strategy_on = false, offer_auto_log = true})
+    equal(empty_card.actions[1].key, "enable_auto_log", "empty Recap card offers one-click Auto-log when combat log is off")
+    equal(empty_card.actions[1].label, "Auto-log")
+end)
+
+test("controller: unlogged encounter does not corrupt a prior logged wipe via settle_late_pull while mid-fight reload still settles", function()
+    local prior_wipe = {
+        id = 1, number = 1, boss = "Onyxia", result = "live", deaths = {}, bres = {},
+        key = RaidTools.pull_key(1084, 9), started_at = 1700000000 - 60, log_on = true,
+    }
+    local c = recap_client("Lead", {prefs = {recap = {next = 2, pulls = {prior_wipe}}}})
+    c.api.time = function() return 1700000000 end
+    equal(pulls_of(c)[1].result, "wipe", "loaded pull closes as a late wipe")
+
+    -- Turn combat logging off and run a fresh Onyxia kill; it must not rewrite the prior logged wipe.
+    local logging = false
+    c.api.LoggingCombat = function() return logging end
+    start(c)
+    equal(c.rt.live_pull, nil, "unlogged pull creates no live_pull")
+    finish(c, true)
+    equal(#pulls_of(c), 1, "unlogged kill adds no pull")
+    equal(pulls_of(c)[1].result, "wipe", "unlogged ENCOUNTER_END must not settle prior logged wipe as kill")
+    equal(c.rt.encounter, nil, "encounter flag cleared after unlogged ENCOUNTER_END")
+
+    -- Releasing out of the raid during an unlogged pull still must not corrupt the prior logged wipe on kill.
+    c.inside = true
+    c.api.IsInInstance = function() return c.inside, "raid" end
+    start(c)
+    c.rt:on_event("PLAYER_DEAD")
+    c.rt:on_event("PLAYER_REGEN_ENABLED")
+    c.inside = false
+    c.rt:on_event("PLAYER_ENTERING_WORLD")
+    finish(c, true)
+    equal(pulls_of(c)[1].result, "wipe", "unlogged pull with spirit release must not corrupt prior logged wipe")
+
+    -- Scenario 1 (reload during unlogged fight, then win): sealing prior pulls persists across reload.
+    local saved1 = {recap = {next = 2, pulls = {{
+        id = 1, number = 1, boss = "Onyxia", result = "live", deaths = {}, bres = {},
+        key = RaidTools.pull_key(1084, 9), started_at = 1700000000 - 60, log_on = true,
+    }}}}
+    local s1a = recap_client("Lead", {prefs = saved1})
+    s1a.api.time = function() return 1700000000 end
+    s1a.api.LoggingCombat = function() return false end
+    equal(pulls_of(s1a)[1].result, "wipe")
+    start(s1a)
+    -- Reload mid-fight with the same saved prefs table.
+    local s1b = recap_client("Lead", {prefs = saved1})
+    s1b.api.time = function() return 1700000030 end
+    s1b.api.LoggingCombat = function() return false end
+    finish(s1b, true)
+    equal(#pulls_of(s1b), 1, "reload during unlogged win adds no pull")
+    equal(pulls_of(s1b)[1].result, "wipe", "reload during unlogged Onyxia fight must not rewrite earlier wipe to kill")
+
+    -- Scenario 2 (unrelated ENCOUNTER_END before unlogged Onyxia win): earlier wipe stays sealed.
+    local s2 = recap_client("Lead", {prefs = {recap = {next = 2, pulls = {{
+        id = 1, number = 1, boss = "Onyxia", result = "live", deaths = {}, bres = {},
+        key = RaidTools.pull_key(1084, 9), started_at = 1700000000 - 60, log_on = true,
+    }}}}})
+    s2.api.time = function() return 1700000000 end
+    s2.api.LoggingCombat = function() return false end
+    start(s2)
+    s2.rt:on_event("ENCOUNTER_END", 663, "Lucifron", 9, 40, 0)
+    finish(s2, true)
+    equal(#pulls_of(s2), 1, "unrelated ENCOUNTER_END + unlogged win adds no pull")
+    equal(pulls_of(s2)[1].result, "wipe", "unrelated ENCOUNTER_END before unlogged Onyxia win must not rewrite earlier wipe to kill")
+
+    -- Scenario 3 (disable Recap before next unlogged pull when previous pull has no end event): earlier pull closes as wipe and stays sealed.
+    local s3 = recap_client("Lead")
+    s3.api.time = function() return 1700000000 end
+    s3.api.LoggingCombat = function() return true end
+    start(s3)
+    equal(#pulls_of(s3), 1)
+    equal(pulls_of(s3)[1].result, "live")
+    s3.enabled.recap = false
+    s3.api.LoggingCombat = function() return false end
+    start(s3)
+    finish(s3, true)
+    equal(#pulls_of(s3), 1, "disabled Recap next pull adds no pull")
+    equal(pulls_of(s3)[1].result, "wipe", "disabling Recap before next unlogged pull must close previous pull as wipe and never settle it to kill")
+
+    -- An unlogged pull that never received ENCOUNTER_END must not break late settlement of a later logged pull.
+    c.inside = true
+    start(c)
+    logging = true
+    start(c)
+    assert(c.rt.live_pull ~= nil, "subsequent logged pull starts cleanly")
+    step(c, 30)
+    c.inside = false
+    c.rt:on_event("PLAYER_ENTERING_WORLD")
+    local logged_pull = pulls_of(c)[2]
+    equal(logged_pull.result, "wipe", "logged pull closed late on spirit release")
+    finish(c, true)
+    equal(logged_pull.result, "kill", "later logged pull still settles late kill cleanly")
+    equal(pulls_of(c)[1].result, "wipe", "earlier wipe remains untouched")
+
+    -- Genuine mid-fight reload (no ENCOUNTER_START after load) still settles cleanly even if LoggingCombat() is off.
+    local reload_pull = {
+        id = 1, number = 1, boss = "Onyxia", result = "live", deaths = {}, bres = {},
+        key = RaidTools.pull_key(1084, 9), started_at = 1700000000 - 60, log_on = true,
+    }
+    local rel = recap_client("Lead", {prefs = {recap = {next = 2, pulls = {reload_pull}}}})
+    rel.api.time = function() return 1700000000 end
+    rel.api.LoggingCombat = function() return false end
+    equal(pulls_of(rel)[1].result, "wipe", "reloaded pull starts closed as late wipe")
+    finish(rel, true)
+    equal(pulls_of(rel)[1].result, "kill", "genuine mid-fight reload still settles to kill")
 end)
 
 -- ----- Planned raid groups
@@ -6016,6 +6178,7 @@ test("controller: live pull polling handles a nil roster list without crashing o
     local prefs = {recap = {pulls = {}, next = 1}}
     local api = {
         GetTime = function() return clock end,
+        LoggingCombat = function() return true end,
         UnitName = function() return "Lead" end,
         UnitClass = function() return "Warrior", "WARRIOR" end,
     }
@@ -6044,6 +6207,54 @@ test("controller: live pull polling handles a nil roster list without crashing o
     clock = clock + 1
     rt:on_tick()
     equal(#rt.live._members, 0)
+end)
+
+test("cooldowns: tooltips explain unknown ? and offline states while ready keeps base text", function()
+    local roster = {
+        {name = "Lead", rank = 2, class = "WARRIOR", online = true},
+        {name = "Blue Paw", rank = 0, class = "DRUID", online = true},
+        {name = "Dusk Fen", rank = 0, class = "DRUID", online = false},
+        {name = "Fern Ash", rank = 0, class = "DRUID", online = true},
+    }
+    local c = make_client("Lead", {roster = roster})
+    -- Fern Ash reports ready Innervate; Blue Paw has no report (unknown); Dusk Fen is offline.
+    c.rt:on_message("K2|innervate.0", "RAID", "Fern Ash")
+    local found = {}
+    for _, group in ipairs(c.rt:cooldown_groups(c.clock, true)) do
+        for _, r in ipairs(group.rows or {}) do
+            if r.tooltip and r.tooltip:find("Innervate", 1, true) then
+                found[r.player] = r
+            end
+        end
+    end
+    assert(found["Blue Paw"], "unknown Innervate row present")
+    equal(found["Blue Paw"].state, "unknown")
+    equal(found["Blue Paw"].text, "?")
+    equal(found["Blue Paw"].tooltip, "Blue Paw  Innervate — No Quartermaster report yet")
+
+    assert(found["Dusk Fen"], "offline Innervate row present")
+    equal(found["Dusk Fen"].state, "offline")
+    equal(found["Dusk Fen"].tooltip, "Dusk Fen  Innervate — Offline")
+
+    assert(found["Fern Ash"], "ready Innervate row present")
+    equal(found["Fern Ash"].state, "ready")
+    equal(found["Fern Ash"].tooltip, "Fern Ash  Innervate")
+end)
+
+test("overview_tabs exposes active native Overview tabs for leads and raiders", function()
+    local lead = group_client("Lead")
+    local ltabs, lactive = lead.rt:overview_tabs()
+    equal(#ltabs, 4, "lead gets Raid, Tanks, Healers, Me")
+    equal(ltabs[1].key, "raid")
+    equal(ltabs[4].key, "me")
+    equal(lactive, "raid")
+
+    local bee = group_client("Bee")
+    local rtabs, ractive = bee.rt:overview_tabs()
+    equal(#rtabs, 3, "raider gets Tanks, Healers, Me without Raid")
+    equal(rtabs[1].key, "tank")
+    equal(rtabs[3].key, "me")
+    equal(ractive, "me")
 end)
 
 print(string.format("%d raid tools tests passed", count))

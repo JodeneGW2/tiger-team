@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { positiveInt, strictFields } from "@tiger/core/schema";
 
+export const SHARED_GUILD_BANK_KEY = "qm:bank:guild";
+
 const bankLabel = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(60), Schema.isPattern(/^[^\p{Cc}]+$/u));
 
 const lockoutName = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(120), Schema.isPattern(/^[^\p{Cc}]+$/u));
@@ -8,6 +10,8 @@ const lockoutName = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(
 export const bankStockSchema = Schema.Struct({
   character: bankLabel,
   designated: Schema.Literal(true),
+  source: Schema.optional(Schema.Literal("vault")),
+  scanned_at: Schema.optional(positiveInt),
   reagents: Schema.Array(Schema.Struct({
     item_id: positiveInt,
     count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100000 })),

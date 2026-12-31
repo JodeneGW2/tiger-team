@@ -7,6 +7,7 @@ Ops.WIN_RECEIPT_TTL = 7 * 86400
 Ops.MAX_LOCAL_INVENTORY = 16
 Ops.LOCAL_INVENTORY_TTL = 30 * 86400
 Ops.STANDBY_TTL = 7 * 86400
+Ops.MAX_SHARE_LOCKS = 64
 ns.GuildOps = Ops
 
 local function receipt_winner(entry)
@@ -287,33 +288,206 @@ function Ops:push(domain, row)
     if not self:roster() then return nil, "Wait for the guild roster." end
     if (domain == "guild_bank" or domain == "bench") and not self.officer then return nil, "Only officers and raid leads can do this." end
     if domain == "bench" and not self.guild[row.character_name] then return nil, "That character is not in the guild." end
-    if domain == "guild_bank" and (row.character ~= self.me or self.db.bank_owner ~= self.me) then
-        return nil, "First turn on Use as guild bank in Settings."
+    if domain == "guild_bank" and row.character ~= self.me then
+        return nil, "Only officers and raid leads can do this."
     end
     local ok, err = Courier.push(self.db, domain, row)
     return ok, err or "Saved. Log out or reload to send it."
 end
 
-function Ops:locks(share)
-    if share == nil and not self.db.share_locks then return end
-    if not self:roster() then return nil, "Wait for the guild roster." end
-    local db = self.db
-    db.share_locks = db.share_locks or {}
-    if share == nil and (not Courier.binding(db) or db.share_locks[self.me] ~= Courier.binding(db)) then return end
-    local locks = {}
-    if share ~= false then
-        locks = Client.instance_locks(self.api, Client.now(self.api))
-        if not locks then return nil, "Your lockouts are still loading. Try again." end
-    end
-    local ok, err = self:push("lockouts", {character_name = self.me, realm = self.realm, shared = share ~= false, lockouts = locks})
-    if ok then
-        local binding = Courier.binding(db)
-        db.share_locks[self.me] = share ~= false and binding or nil
-        if binding then
-            for char, b in pairs(db.share_locks) do
-                if b ~= binding then db.share_locks[char] = nil end
+local LOCKOUT_RESET_TOLERANCE = 60
+
+local function lockouts_snapshot(binding, locks)
+    local items = {}
+    if type(locks) == "table" then
+        for i = 1, #locks do
+            local lock = locks[i]
+            if type(lock) == "table" then
+                local kills = {}
+                for j = 1, #(lock.killed_bosses or {}) do
+                    kills[j] = tostring(lock.killed_bosses[j] or "")
+                end
+                table.sort(kills)
+                items[#items + 1] = {
+                    id = lock.lockout_id,
+                    inst_id = lock.instance_id,
+                    inst = tostring(lock.instance_name or ""),
+                    size = lock.max_players,
+                    reset = type(lock.reset_at) == "number" and lock.reset_at or 0,
+                    bosses = table.concat(kills, "\31"),
+                }
             end
         end
+    end
+    table.sort(items, function(a, b)
+        if a.inst ~= b.inst then return a.inst < b.inst end
+        local ida, idb = tostring(a.id or ""), tostring(b.id or "")
+        if ida ~= idb then return ida < idb end
+        local iida, iidb = tostring(a.inst_id or ""), tostring(b.inst_id or "")
+        if iida ~= iidb then return iida < iidb end
+        local sa, sb = tonumber(a.size) or 0, tonumber(b.size) or 0
+        if sa ~= sb then return sa < sb end
+        if a.bosses ~= b.bosses then return a.bosses < b.bosses end
+        return (a.reset or 0) < (b.reset or 0)
+    end)
+    return {binding = binding, locks = items}
+end
+
+local function same_lockouts_snapshot(prev, cur)
+    if type(prev) ~= "table" or type(cur) ~= "table" then return false end
+    if prev.binding ~= cur.binding then return false end
+    local pa, pb = prev.locks, cur.locks
+    if type(pa) ~= "table" or type(pb) ~= "table" or #pa ~= #pb then return false end
+    for i = 1, #pa do
+        local a, b = pa[i], pb[i]
+        if type(a) ~= "table" or type(b) ~= "table" then return false end
+        if a.id ~= b.id or a.inst_id ~= b.inst_id or a.inst ~= b.inst
+            or a.size ~= b.size or a.bosses ~= b.bosses then
+            return false
+        end
+        if math.abs((tonumber(a.reset) or 0) - (tonumber(b.reset) or 0)) > LOCKOUT_RESET_TOLERANCE then
+            return false
+        end
+    end
+    return true
+end
+
+local function prune_char_map(tbl, keep_me, max_count)
+    local keys = {}
+    for k in pairs(tbl) do keys[#keys + 1] = k end
+    if #keys <= max_count then return end
+    table.sort(keys)
+    local remaining = #keys
+    for i = 1, #keys do
+        if remaining <= max_count then break end
+        local k = keys[i]
+        if k ~= keep_me then
+            tbl[k] = nil
+            remaining = remaining - 1
+        end
+    end
+end
+
+local function prune_share_locks(db, binding, keep_me)
+    if type(db.share_locks) == "table" then
+        for char, v in pairs(db.share_locks) do
+            if type(char) ~= "string" or char == "" or v ~= false then
+                db.share_locks[char] = nil
+            end
+        end
+        if next(db.share_locks) == nil then db.share_locks = nil end
+    end
+    if type(db.share_locks_fp) == "table" then
+        for char, v in pairs(db.share_locks_fp) do
+            local opted_out = type(db.share_locks) == "table" and db.share_locks[char] == false
+            if type(char) ~= "string" or char == "" or opted_out
+                or type(v) ~= "table" or not binding or v.binding ~= binding or type(v.locks) ~= "table" then
+                db.share_locks_fp[char] = nil
+            end
+        end
+        prune_char_map(db.share_locks_fp, keep_me, Ops.MAX_SHARE_LOCKS)
+        if next(db.share_locks_fp) == nil then db.share_locks_fp = nil end
+    end
+    if type(db.share_locks_withdraw) == "table" then
+        for char, v in pairs(db.share_locks_withdraw) do
+            local opted_out = type(db.share_locks) == "table" and db.share_locks[char] == false
+            if type(char) ~= "string" or char == "" or not opted_out
+                or not binding or v ~= binding then
+                db.share_locks_withdraw[char] = nil
+            end
+        end
+        if next(db.share_locks_withdraw) == nil then db.share_locks_withdraw = nil end
+    end
+end
+
+local function discard_stale_lockouts_queue(db, binding)
+    local q = db and db.lockouts
+    if not binding or type(q) ~= "table" then return end
+    local epoch = type(db.orders) == "table" and db.orders.binding_epoch or nil
+    if q.binding_id ~= binding or (q.binding_epoch and q.binding_epoch ~= epoch) then
+        db.lockouts = nil
+    end
+end
+
+function Ops:lockouts_shared()
+    if Courier.binding(self.db) == nil then return false end
+    local me = self.me
+    if not me or me == "" then me = Client.player_name(self.api) end
+    if not me or me == "" then return false end
+    local prefs = type(self.db.share_locks) == "table" and self.db.share_locks or nil
+    return not prefs or prefs[me] ~= false
+end
+
+function Ops:locks(share)
+    local db = self.db
+    if share == nil and Courier.binding(db) == nil then return end
+    if not self:roster() then return nil, "Wait for the guild roster." end
+    local binding = Courier.binding(db)
+    discard_stale_lockouts_queue(db, binding)
+    if share == nil then
+        local pending_withdraw = type(db.share_locks_withdraw) == "table" and db.share_locks_withdraw[self.me] or nil
+        if pending_withdraw ~= nil then
+            if not self:lockouts_shared() then
+                if pending_withdraw == binding then
+                    return self:locks(false)
+                end
+                db.share_locks_withdraw[self.me] = nil
+                if next(db.share_locks_withdraw) == nil then db.share_locks_withdraw = nil end
+                return
+            end
+            db.share_locks_withdraw[self.me] = nil
+            if next(db.share_locks_withdraw) == nil then db.share_locks_withdraw = nil end
+        end
+        if not self:lockouts_shared() then return end
+    end
+    local locks = {}
+    local snap
+    if share == false then
+        if binding then
+            if type(db.share_locks) ~= "table" then db.share_locks = {} end
+            db.share_locks[self.me] = false
+            if type(db.share_locks_fp) == "table" then
+                db.share_locks_fp[self.me] = nil
+                if next(db.share_locks_fp) == nil then db.share_locks_fp = nil end
+            end
+        end
+    else
+        locks = Client.instance_locks(self.api, Client.now(self.api))
+        if not locks then return nil, "Your lockouts are still loading. Try again." end
+        if binding then
+            snap = lockouts_snapshot(binding, locks)
+            if share == nil then
+                local prev = type(db.share_locks_fp) == "table" and db.share_locks_fp[self.me] or nil
+                if same_lockouts_snapshot(prev, snap) then return end
+                if #snap.locks == 0 then
+                    local prefix = binding .. "|"
+                    local had_prev_locks = (type(prev) == "table" and prev.binding == binding
+                            and type(prev.locks) == "table" and #prev.locks > 0)
+                        or (type(prev) == "string" and prev:sub(1, #prefix) == prefix and #prev > #prefix)
+                    if not had_prev_locks then return end
+                end
+            end
+        end
+    end
+    local ok, err = self:push("lockouts", {character_name = self.me, realm = self.realm, shared = share ~= false, lockouts = locks})
+    if share == false then
+        if binding then
+            if ok then
+                if type(db.share_locks_withdraw) == "table" then db.share_locks_withdraw[self.me] = nil end
+            else
+                if type(db.share_locks_withdraw) ~= "table" then db.share_locks_withdraw = {} end
+                db.share_locks_withdraw[self.me] = binding
+            end
+            prune_share_locks(db, binding, self.me)
+        end
+    elseif ok then
+        if type(db.share_locks) == "table" then db.share_locks[self.me] = nil end
+        if type(db.share_locks_withdraw) == "table" then db.share_locks_withdraw[self.me] = nil end
+        if snap then
+            if type(db.share_locks_fp) ~= "table" then db.share_locks_fp = {} end
+            db.share_locks_fp[self.me] = snap
+        end
+        prune_share_locks(db, binding, self.me)
     end
     return ok, err
 end
@@ -333,30 +507,190 @@ function Ops:bags(bank)
     prune_local_inventory(db, now, self.me, self.guild)
 end
 
--- Keep this list with addon-reagents.ts. The server also accepts recipe inputs.
-local materials = {}
-for _, id in ipairs({
-    13463, 13464, 13465, 13466, 13467, 13468, 8838, 8846, 8925, 12811, 12808, 7080,
-    7078, 7068, 12359, 12360, 12655, 8170, 14047, 14227, 12810, 18512, 18562, 11371,
-    10940, 11083, 11137, 11176, 16204, 10938, 10939, 10998, 11082, 11134, 11135, 11174,
-    11175, 16202, 16203, 10978, 11084, 11138, 11139, 11177, 11178, 14343, 14344, 20725,
-}) do materials[id] = true end
-
-function Ops:stock()
-    if not self:roster() or not self.officer or self.db.bank_owner ~= self.me then return nil, "Only the officer set as guild bank can send stock." end
-    local counts = Client.container_counts(self.api, false)
-    if not counts then return nil, "Wait for the bag scan." end
-    local items, inputs = {}, {}
-    for _, recipe in pairs((self.db.crafts or {}).reagents or {}) do
-        for _, r in ipairs(recipe) do if r.item_id then inputs[r.item_id] = true end end
-    end
+local function build_stock_items(counts)
+    local items = {}
     for id, count in pairs(counts) do
-        if materials[id] or inputs[id] then
-            if #items >= 300 or count > 100000 then return nil, "Too many items." end
-            items[#items + 1] = {item_id = id, count = count}
+        if type(id) == "number" and id >= 1 and id % 1 == 0 and id <= 2147483647
+            and type(count) == "number" and count >= 1 then
+            local clamped = math.min(math.floor(count), 100000)
+            if clamped >= 1 then
+                items[#items + 1] = {item_id = id, count = clamped}
+            end
         end
     end
-    return self:push("guild_bank", {character = self.me, realm = self.realm, designated = true, reagents = items, op = "stock"})
+    if #items > 300 then
+        table.sort(items, function(a, b)
+            if a.count ~= b.count then return a.count > b.count end
+            return a.item_id < b.item_id
+        end)
+        for i = #items, 301, -1 do items[i] = nil end
+    end
+    table.sort(items, function(a, b) return a.item_id < b.item_id end)
+    return items
+end
+
+local function stock_fingerprint(items)
+    local parts = {}
+    for i = 1, #items do
+        parts[i] = tostring(items[i].item_id) .. ":" .. tostring(items[i].count)
+    end
+    return table.concat(parts, ",")
+end
+
+local function vault_scanned_at(at)
+    if type(at) == "number" and at >= 1 then return math.floor(at) end
+    return nil
+end
+
+local function all_guild_bank_tabs_loaded(self)
+    if not self.guild_bank_open or not self.guild_bank_loaded then return false end
+    local tabs = Client.guild_bank_viewable_tabs(self.api)
+    if not tabs then return false end
+    for i = 1, #tabs do
+        if not self.guild_bank_loaded[tabs[i]] then return false end
+    end
+    return true
+end
+
+local function snapshot_guild_bank_tabs(self, tabs)
+    self.guild_bank_snaps = self.guild_bank_snaps or {}
+    for i = 1, #tabs do
+        local tab = tabs[i]
+        local fp = Client.guild_bank_tab_snapshot(self.api, tab)
+        if fp ~= nil then self.guild_bank_snaps[tab] = fp end
+    end
+end
+
+local function query_next_guild_bank_tab(self)
+    if not self.guild_bank_open or Client.reload_blocked(self.api) or not self:roster() or not self.officer then
+        return nil
+    end
+    local tabs = Client.guild_bank_viewable_tabs(self.api)
+    if not tabs then return nil end
+    self.guild_bank_loaded = self.guild_bank_loaded or {}
+    if self.guild_bank_active_tab then
+        for i = 1, #tabs do
+            if tabs[i] == self.guild_bank_active_tab and not self.guild_bank_loaded[self.guild_bank_active_tab] then
+                return self.guild_bank_active_tab
+            end
+        end
+        self.guild_bank_active_tab = nil
+    end
+    for i = 1, #tabs do
+        local tab = tabs[i]
+        if not self.guild_bank_loaded[tab] then
+            snapshot_guild_bank_tabs(self, tabs)
+            self.guild_bank_active_tab = tab
+            self.guild_bank_ready = false
+            if Client.query_guild_bank_tab(self.api, tab) then
+                return tab
+            end
+            self.guild_bank_active_tab = nil
+            return nil
+        end
+    end
+    return nil
+end
+
+function Ops:scan_guild_bank(auto_push)
+    if not self:roster() or not self.officer then return nil end
+    if not self.guild_bank_open or not all_guild_bank_tabs_loaded(self) then
+        return nil
+    end
+    local counts, complete = Client.guild_bank_counts(self.api)
+    if not counts or not complete then
+        self.guild_bank_ready = false
+        return nil
+    end
+    local now = Client.now(self.api)
+    local scanned_at = vault_scanned_at(now)
+    self.guild_bank_ready = true
+    self.guild_bank_counts = counts
+    self.guild_bank_scanned_at = scanned_at
+    self.db.guild_bank_scan = {counts = counts, at = now}
+    local tabs = Client.guild_bank_viewable_tabs(self.api)
+    if tabs then
+        self.guild_bank_seen_items = self.guild_bank_seen_items or {}
+        for i = 1, #tabs do
+            local tab = tabs[i]
+            local fp = Client.guild_bank_tab_snapshot(self.api, tab)
+            if fp ~= nil then
+                self.guild_bank_seen_items[tab] = fp ~= "" and true or nil
+            end
+        end
+    end
+    if auto_push then
+        local items = build_stock_items(counts)
+        local fp = stock_fingerprint(items)
+        if fp ~= self.guild_bank_last_fp then
+            local ok, err = self:push("guild_bank", {
+                character = self.me,
+                realm = self.realm,
+                designated = true,
+                source = "vault",
+                scanned_at = scanned_at,
+                reagents = items,
+                op = "stock",
+            })
+            if ok then
+                self.guild_bank_last_fp = fp
+                if self.desk and self.app and self.app.view and self.app.view.sub == "Bank"
+                    and Client.method(self.desk.frame, "IsVisible") then
+                    if self.app.menu_open and self.app.menu_open() and self.app.defer_folded_item_repaint then
+                        self.app.defer_folded_item_repaint()
+                    else
+                        self.desk.render()
+                    end
+                end
+            end
+            return ok, err
+        end
+    end
+    return counts
+end
+
+function Ops:stock()
+    if not self:roster() or not self.officer then return nil, "Only officers and raid leads can send guild bank stock." end
+    local counts, scanned_at
+    if self.guild_bank_open then
+        if not all_guild_bank_tabs_loaded(self) then
+            return nil, "Wait for the guild bank tabs to finish loading."
+        end
+        local complete
+        counts, complete = Client.guild_bank_counts(self.api)
+        if not counts or not complete then
+            self.guild_bank_ready = false
+            return nil, "Wait for the guild bank tabs to finish loading."
+        end
+        local now = Client.now(self.api)
+        scanned_at = vault_scanned_at(now)
+        self.guild_bank_ready = true
+        self.guild_bank_counts = counts
+        self.guild_bank_scanned_at = scanned_at
+        self.db.guild_bank_scan = {counts = counts, at = now}
+    elseif self.guild_bank_counts ~= nil then
+        counts = self.guild_bank_counts
+        scanned_at = self.guild_bank_scanned_at or vault_scanned_at(Client.now(self.api))
+    else
+        return nil, "Open the guild bank first, then send stock."
+    end
+    local items = build_stock_items(counts)
+    local ok, err = self:push("guild_bank", {
+        character = self.me,
+        realm = self.realm,
+        designated = true,
+        source = "vault",
+        scanned_at = scanned_at,
+        reagents = items,
+        op = "stock",
+    })
+    if ok then
+        self.guild_bank_counts = counts
+        self.guild_bank_scanned_at = scanned_at
+        self.db.guild_bank_scan = {counts = counts, at = scanned_at or Client.now(self.api)}
+        self.guild_bank_last_fp = stock_fingerprint(items)
+    end
+    return ok, err
 end
 
 function Ops:raid()
@@ -476,6 +810,77 @@ function Ops:event(event, prefix, body, channel, sender)
         self.bank_open = true
         self:bags(true)
     elseif event == "BANKFRAME_CLOSED" then self.bank_open = nil
+    elseif event == "GUILDBANKFRAME_OPENED"
+        or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and Client.is_guild_bank_interaction(api, prefix)) then
+        if not self.guild_bank_open then
+            self.guild_bank_open = true
+            self.guild_bank_loaded = {}
+            self.guild_bank_snaps = {}
+            self.guild_bank_active_tab = nil
+            self.guild_bank_ready = false
+            self.guild_bank_last_fp = nil
+        end
+        query_next_guild_bank_tab(self)
+    elseif event == "GUILDBANKFRAME_CLOSED"
+        or (event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and Client.is_guild_bank_interaction(api, prefix)) then
+        self.guild_bank_open = false
+        self.guild_bank_loaded = nil
+        self.guild_bank_snaps = nil
+        self.guild_bank_active_tab = nil
+        self.guild_bank_ready = false
+        self.guild_bank_last_fp = nil
+    elseif event == "GUILDBANK_UPDATE_TABS" then
+        if self.guild_bank_open and not Client.reload_blocked(api) and self:roster() and self.officer then
+            local next_tab = query_next_guild_bank_tab(self)
+            if not next_tab and all_guild_bank_tabs_loaded(self) then
+                self:scan_guild_bank(true)
+            end
+        end
+    elseif event == "GUILDBANKBAGSLOTS_CHANGED" then
+        if self.guild_bank_open and not Client.reload_blocked(api) and self:roster() and self.officer then
+            local tabs = Client.guild_bank_viewable_tabs(api)
+            if tabs then
+                if not self.guild_bank_active_tab and not all_guild_bank_tabs_loaded(self) then
+                    query_next_guild_bank_tab(self)
+                elseif self.guild_bank_active_tab then
+                    local active = self.guild_bank_active_tab
+                    local active_changed, other_changed = false, false
+                    self.guild_bank_snaps = self.guild_bank_snaps or {}
+                    for i = 1, #tabs do
+                        local tab = tabs[i]
+                        local fp = Client.guild_bank_tab_snapshot(api, tab)
+                        if fp == nil then return end
+                        local prev = self.guild_bank_snaps[tab]
+                        self.guild_bank_snaps[tab] = fp
+                        if prev ~= nil and fp ~= prev then
+                            if tab == active then
+                                active_changed = true
+                            elseif self.guild_bank_loaded[tab] then
+                                other_changed = true
+                            end
+                        end
+                    end
+                    local active_fp = self.guild_bank_snaps[active]
+                    local cur_tab = Client.current_guild_bank_tab(api)
+                    local needs_confirm = active_fp == "" and not active_changed
+                        and self.guild_bank_seen_items and self.guild_bank_seen_items[active] == true
+                        and cur_tab ~= active
+                    if (active_changed or not other_changed) and not needs_confirm then
+                        self.guild_bank_loaded[active] = true
+                        self.guild_bank_active_tab = nil
+                        query_next_guild_bank_tab(self)
+                    end
+                end
+                if all_guild_bank_tabs_loaded(self) then
+                    self:scan_guild_bank(true)
+                end
+            end
+        end
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        if self.guild_bank_open and all_guild_bank_tabs_loaded(self) and not self.guild_bank_ready
+            and not Client.reload_blocked(api) and self:roster() and self.officer then
+            self:scan_guild_bank(true)
+        end
     elseif event == "BAG_UPDATE_DELAYED" then
         self.scan_bags = true
         self.closeout_dirty = true
@@ -501,7 +906,22 @@ function Ops:tick(now)
     self.last = now
     if Client.reload_blocked(self.api) or not self:live() then return end
     if self.request then self.request = nil; Client.request_locks(self.api) end
-    if self.scan_locks then self.scan_locks = nil; self:locks() end
+    if self.scan_locks then
+        self.scan_locks = nil
+        self:locks()
+    elseif type(self.db.share_locks_withdraw) == "table" and next(self.db.share_locks_withdraw) ~= nil then
+        local me = self.me or Client.player_name(self.api)
+        if me and me ~= "" and self.db.share_locks_withdraw[me] ~= nil then
+            local q = self.db.lockouts
+            local binding = Courier.binding(self.db)
+            local epoch = type(self.db.orders) == "table" and self.db.orders.binding_epoch or nil
+            local same_binding_queue = binding and type(q) == "table" and q.binding_id == binding
+                and (not q.binding_epoch or q.binding_epoch == epoch) and type(q.queue) == "table"
+            if binding and not (same_binding_queue and #q.queue >= 16) then
+                self:locks()
+            end
+        end
+    end
     if self.scan_bags then
         self.scan_bags = nil
         self:bags(false)

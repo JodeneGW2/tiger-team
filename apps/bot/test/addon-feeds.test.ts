@@ -114,13 +114,13 @@ test("published news covers seven days and escapes all WoW links, textures and c
   const response = await call("news");
 
   assert.deepEqual(await response.json(), { news: [{
-    id: "one||H", title: "Paladin||Ticon||t", summary: "Mages||Hitem:1||h", content: "", url: "",
+    id: "one||H", title: "Paladin||Ticon||t", summary: "Mages||Hitem:1||h", content: "", blocks: [], url: "",
     published_at: "2026-09-18T10:00:00Z", classes: ["paladin", "mage"],
   }] });
   assert.equal((await call("news", { etag: response.headers.get("etag") })).status, 304);
 });
 
-test("published news bounds content, escapes pipes, validates https URLs, and preserves summary", async t => {
+test("published news emits structured blocks up to 8000 chars with zero newlines, escapes pipes, validates https URLs, and preserves summary", async t => {
   const { call, f } = await fixture(t);
 
   const insert = f.database.prepare(
@@ -128,15 +128,17 @@ test("published news bounds content, escapes pipes, validates https URLs, and pr
   );
 
   const sentence = "Warlock shadow bolts gain consistent scaling across every boss encounter in the tier. ";
-  const longBody = sentence.repeat(25).trim();
-  const pipeEdge = `${"a".repeat(1596)}|${"b".repeat(20)}`;
+  const fullMidArticle = sentence.repeat(35).trim();
+  const longBody = sentence.repeat(110).trim();
+  const pipeEdge = `${"a".repeat(7996)}|${"b".repeat(20)}`;
   const overlongUrl = `https://example.com/${"x".repeat(290)}`;
+  const structuredBody = "## Hyjal Summit\n\n### Overall Damage 95th Percentile\n\n- Warlocks lead |Hitem:42|h\n- Shamans follow\n\nFirst paragraph.\n\n\tSecond   line |Hitem:42|h  ";
 
-  insert.run("n1", "Class tuning", "Short summary.", "  First paragraph.\n\n\tSecond   line |Hitem:42|h  ", "  https://www.wowhead.com/news=999  ", "2026-09-18T10:01:00Z", UPLOAD);
+  insert.run("n1", "Class tuning", "Short summary.", structuredBody, "  https://www.wowhead.com/news=999  ", "2026-09-18T10:01:00Z", UPLOAD);
   insert.run("n2", "Long patch notes", "Patch summary.", longBody, "https://example.com/a|b", "2026-09-18T10:02:00Z", UPLOAD);
   insert.run("n3", "Pipe edge", "Pipe summary.", pipeEdge, "javascript:alert(1)", "2026-09-18T10:03:00Z", UPLOAD);
   insert.run("n4", "Http link", "Http summary.", "   \n\t  ", "http://www.wowhead.com/news=1", "2026-09-18T10:04:00Z", UPLOAD);
-  insert.run("n5", "Whitespace link", "Space summary.", "Body text.", "https://example.com/bad url", "2026-09-18T10:05:00Z", UPLOAD);
+  insert.run("n5", "Whitespace link", "Space summary.", fullMidArticle, "https://example.com/bad url", "2026-09-18T10:05:00Z", UPLOAD);
   insert.run("n6", "Overlong link", "Long URL summary.", "Body text.", overlongUrl, "2026-09-18T10:06:00Z", UPLOAD);
 
   const decode = Schema.decodeUnknownSync(Schema.Struct({
@@ -145,6 +147,10 @@ test("published news bounds content, escapes pipes, validates https URLs, and pr
       title: Schema.String,
       summary: Schema.String,
       content: Schema.String,
+      blocks: Schema.Array(Schema.Struct({
+        kind: Schema.Literals(["h2", "h3", "li", "p"]),
+        text: Schema.String,
+      })),
       url: Schema.String,
       published_at: Schema.String,
       classes: Schema.Array(Schema.String),
@@ -156,27 +162,41 @@ test("published news bounds content, escapes pipes, validates https URLs, and pr
   const n1 = byId.get("n1");
   assert.ok(n1);
   assert.equal(n1.summary, "Short summary.");
-  assert.equal(n1.content, "First paragraph. Second line ||Hitem:42||h");
+  assert.deepEqual(n1.blocks, [
+    { kind: "h2", text: "Hyjal Summit" },
+    { kind: "h3", text: "Overall Damage 95th Percentile" },
+    { kind: "li", text: "Warlocks lead ||Hitem:42||h" },
+    { kind: "li", text: "Shamans follow" },
+    { kind: "p", text: "First paragraph." },
+    { kind: "p", text: "Second line ||Hitem:42||h" },
+  ]);
+  assert.equal(n1.content, "Hyjal Summit Overall Damage 95th Percentile Warlocks lead ||Hitem:42||h Shamans follow First paragraph. Second line ||Hitem:42||h");
+  assert.equal(n1.blocks.every(block => !/[\r\n\p{Cc}]/u.test(block.text)), true);
   assert.equal(n1.url, "https://www.wowhead.com/news=999");
 
   const n2 = byId.get("n2");
   assert.ok(n2);
   assert.equal(n2.summary, "Patch summary.");
-  assert.ok(n2.content.length <= 1600, `content length ${n2.content.length} exceeds 1600`);
+  assert.ok(n2.content.length > 1600 && n2.content.length <= 8000, `content length ${n2.content.length} must be in (1600, 8000]`);
   assert.ok(n2.content.endsWith("..."), "truncated content ends with ellipsis");
   assert.ok(!n2.content.endsWith("...."), "truncated content avoids four dots");
   assert.ok(!n2.content.endsWith(" ..."), "truncated content avoids trailing space before ellipsis");
+  const n2BlockChars = n2.blocks.reduce((sum, block) => sum + block.text.length, 0);
+  assert.ok(n2BlockChars > 1600 && n2BlockChars <= 8000, `blocks char total ${n2BlockChars} must be in (1600, 8000]`);
   assert.equal(n2.url, "https://example.com/a%7Cb");
 
   const n3 = byId.get("n3");
   assert.ok(n3);
-  assert.ok(n3.content.length <= 1600, `pipe-edge content length ${n3.content.length} exceeds 1600`);
+  assert.ok(n3.content.length <= 8000, `pipe-edge content length ${n3.content.length} exceeds 8000`);
   assert.ok(n3.content.endsWith("..."));
   assert.equal(n3.content.replaceAll("||", "").includes("|"), false, "no lone pipe after truncation");
+  assert.equal(n3.blocks.every(block => !block.text.replaceAll("||", "").includes("|")), true, "no lone pipe in truncated blocks");
   assert.equal(n3.url, "");
 
   assert.equal(byId.get("n4")?.content, "");
+  assert.deepEqual(byId.get("n4")?.blocks, []);
   assert.equal(byId.get("n4")?.url, "");
+  assert.equal(byId.get("n5")?.content, fullMidArticle, "3000-char article is no longer cut at 1600");
   assert.equal(byId.get("n5")?.url, "");
   assert.equal(byId.get("n6")?.url, "");
 });
@@ -188,7 +208,7 @@ test("published news percent-encodes URL pipes, keeps valid UTF-16 on truncation
     "INSERT INTO patchbot_items (id, title, summary, content, url, published_at, state, created_at) VALUES (?, ?, ?, ?, ?, ?, 'posted', ?)",
   );
 
-  const surrogateEdge = `${"a".repeat(1596)}🐯aaaa`;
+  const surrogateEdge = `${"a".repeat(7996)}🐯aaaa`;
   const utf8Url = `https://example.org/${"é".repeat(150)}`;
   const overlongUtf8Url = `https://example.org/${"é".repeat(281)}`;
   const pipeBudgetOverflow = `https://example.org/${"a".repeat(279)}|`;
@@ -214,6 +234,7 @@ test("published news percent-encodes URL pipes, keeps valid UTF-16 on truncation
     news: Schema.Array(Schema.Struct({
       id: Schema.String,
       content: Schema.String,
+      blocks: Schema.Array(Schema.Struct({ kind: Schema.String, text: Schema.String })),
       url: Schema.String,
     })),
   }));
@@ -225,25 +246,28 @@ test("published news percent-encodes URL pipes, keeps valid UTF-16 on truncation
   const u2 = byId.get("u2");
 
   assert.ok(u2);
-  assert.ok(u2.content.length <= 1600, `surrogate-edge content length ${u2.content.length} exceeds 1600`);
+  assert.ok(u2.content.length <= 8000, `surrogate-edge content length ${u2.content.length} exceeds 8000`);
   assert.ok(u2.content.endsWith("..."), "surrogate-edge content ends with ellipsis");
   let unpairedSurrogate = false;
 
-  for (let index = 0; index < u2.content.length; index += 1) {
-    const code = u2.content.charCodeAt(index);
+  for (const text of [u2.content, ...u2.blocks.map(block => block.text)]) {
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
 
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = u2.content.charCodeAt(index + 1);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = text.charCodeAt(index + 1);
 
-      if (next >= 0xdc00 && next <= 0xdfff) index += 1;
-      else unpairedSurrogate = true;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      unpairedSurrogate = true;
+        if (next >= 0xdc00 && next <= 0xdfff) index += 1;
+        else unpairedSurrogate = true;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        unpairedSurrogate = true;
+      }
     }
   }
 
-  assert.equal(unpairedSurrogate, false, "truncated content must never leave an unmatched UTF-16 surrogate");
-  assert.equal(u2.content, `${"a".repeat(1596)}...`);
+  assert.equal(unpairedSurrogate, false, "truncated content and blocks must never leave an unmatched UTF-16 surrogate");
+  assert.equal(u2.content, `${"a".repeat(7996)}...`);
+  assert.deepEqual(u2.blocks, [{ kind: "p", text: `${"a".repeat(7996)}...` }]);
   assert.equal(u2.url, utf8Url);
 
   assert.equal(byId.get("u3")?.url, "");
@@ -333,34 +357,213 @@ test("coaching never returns another member's goal and respects the message opt-
   assert.deepEqual(await (await call("coach")).json(), { member_goals: [], trends: [] });
 });
 
-test("only an officer can designate their own confirmed bank and only confirmed characters can send sets", async t => {
+test("any serving officer can upload the shared guild bank vault including consumables without double-counting", async t => {
   const { f, call, roster } = await fixture(t);
-  const key = (await f.memberInstall("officer")).update_key;
-  const body = { character: "Oak Warden", designated: true, reagents: [{ item_id: 13468, count: 3 }] };
+  const officerKey = (await f.memberInstall("officer")).update_key;
+  const standinKey = (await f.memberInstall("standin")).update_key;
+
+  const firstVault = {
+    character: "Oak Warden",
+    designated: true,
+    source: "vault",
+    scanned_at: 1_000,
+    reagents: [
+      { item_id: 13512, count: 14 },
+      { item_id: 20520, count: 40 },
+      { item_id: 10646, count: 25 },
+      { item_id: 13468, count: 3 },
+    ],
+  };
 
   const observations = [{ character: "Alder Stone", scanned_at: Date.parse(UPLOAD) / 1000, rows: [],
     resistance_sets: [{ name: "Fire", fire: 100, nature: 0, frost: 5, shadow: 10 }] }];
 
-  assert.equal((await call("guild-bank", { body })).status, 403);
-  assert.equal((await call("guild-bank", { key, body })).status, 403);
+  assert.equal((await call("guild-bank", { body: firstVault })).status, 403);
+  assert.equal((await call("guild-bank", { key: officerKey, body: firstVault })).status, 403);
   assert.match(await (await call("gear", { body: { observations } })).text(), /applied/u);
   assert.equal(f.database.prepare("SELECT count(*) AS n FROM character_gear").get()?.["n"], 1);
   assert.equal(f.database.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'qm:resist:%'").get()?.["n"], 0);
 
   for (const observation of observations) observation.scanned_at++;
   await roster();
-  assert.equal((await call("guild-bank", { key, body: { ...body, character: "Alder Stone" } })).status, 403);
-  assert.equal((await call("guild-bank", { key, body: { ...body, bags: [] } })).status, 400);
-  assert.equal((await call("guild-bank", { key, body: { ...body, reagents: [{ item_id: 99999999, count: 1 }] } })).status, 400);
-  assert.equal((await call("guild-bank", { key, body })).status, 200);
-  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: body.character, reagents: body.reagents }] });
+  assert.equal((await call("guild-bank", { key: officerKey, body: { ...firstVault, character: "Alder Stone" } })).status, 403);
+  assert.equal((await call("guild-bank", { key: officerKey, body: { ...firstVault, bags: [] } })).status, 400);
+  assert.equal((await call("guild-bank", { key: officerKey, body: { ...firstVault, reagents: [{ item_id: 0, count: 1 }] } })).status, 400);
+
+  assert.equal((await call("guild-bank", { key: officerKey, body: firstVault })).status, 200);
+  assert.equal(f.database.prepare("SELECT key FROM settings WHERE key = 'qm:bank:guild'").get()?.["key"], "qm:bank:guild");
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: firstVault.reagents }] });
+
+  const updatedVault = {
+    character: "Stand In",
+    designated: true,
+    source: "vault",
+    scanned_at: 1_100,
+    reagents: [
+      { item_id: 13512, count: 18 },
+      { item_id: 20520, count: 35 },
+    ],
+  };
+
+  assert.equal((await call("guild-bank", { key: standinKey, body: updatedVault })).status, 200);
+  assert.equal(f.database.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'qm:bank:%'").get()?.["n"], 1);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: updatedVault.reagents }] });
+
   assert.match(await (await call("gear/sync", { body: { observations } })).text(), /applied/u);
   const text = await (await call("ledger")).text();
 
   assert.match(text, /"fire":100/u);
   assert.match(text, /"character":"Ash Grove","main":"Alder Stone"/u);
+
+  f.database.exec("UPDATE members SET left_at='2026-09-18' WHERE id='standin'");
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: updatedVault.reagents }] });
+
+  f.database.exec("DELETE FROM settings WHERE key = 'qm:bank:guild'");
+  f.database.prepare("INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('qm:bank:officer:20', ?, ?, 'officer')")
+    .run(JSON.stringify({ character: "Oak Warden", designated: true, reagents: [{ item_id: 13468, count: 3 }] }), UPLOAD);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Oak Warden", reagents: [{ item_id: 13468, count: 3 }] }] });
   f.database.exec("UPDATE members SET left_at='2026-09-18' WHERE id='officer'");
   assert.deepEqual(await (await call("guild-bank")).json(), { banks: [] });
+});
+
+test("legacy bank-alt uploads stay isolated from qm:bank:guild, stale vault retries do not roll back, and malformed qm:bank:guild never falls back", async t => {
+  const { f, call, roster } = await fixture(t);
+  const officerKey = (await f.memberInstall("officer")).update_key;
+  const standinKey = (await f.memberInstall("standin")).update_key;
+
+  await roster();
+
+  const vaultNow = {
+    character: "Oak Warden",
+    designated: true,
+    source: "vault",
+    scanned_at: 2_000,
+    reagents: [
+      { item_id: 13512, count: 24 },
+      { item_id: 20520, count: 50 },
+    ],
+  };
+
+  assert.equal((await call("guild-bank", { key: officerKey, body: vaultNow })).status, 200);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: vaultNow.reagents }] });
+
+  assert.equal((await call("guild-bank", {
+    key: standinKey,
+    body: { character: "Stand In", designated: true, reagents: [{ item_id: 20520, count: 1 }] },
+  })).status, 400);
+  assert.equal((await call("guild-bank", {
+    key: standinKey,
+    body: { character: "Stand In", designated: true, reagents: [{ item_id: 13468, count: 9 }] },
+  })).status, 200);
+  assert.equal(f.database.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'qm:bank:standin:%'").get()?.["n"], 1);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: vaultNow.reagents }] });
+
+  assert.equal((await call("guild-bank", {
+    key: standinKey,
+    body: { character: "Stand In", designated: true, source: "vault", scanned_at: 1_500, reagents: [{ item_id: 13512, count: 1 }] },
+  })).status, 200);
+  assert.equal((await call("guild-bank", {
+    key: standinKey,
+    body: { character: "Stand In", designated: true, source: "vault", reagents: [{ item_id: 13512, count: 2 }] },
+  })).status, 200);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: vaultNow.reagents }] });
+
+  const vaultNewer = {
+    character: "Oak Warden",
+    designated: true,
+    source: "vault",
+    scanned_at: 2_500,
+    reagents: [{ item_id: 13512, count: 99 }],
+  };
+
+  const [staleRes, untimedRes, newerRes] = await Promise.all([
+    call("guild-bank", { key: standinKey, body: { character: "Stand In", designated: true, source: "vault", scanned_at: 1_500, reagents: [{ item_id: 13512, count: 3 }] } }),
+    call("guild-bank", { key: standinKey, body: { character: "Stand In", designated: true, source: "vault", reagents: [{ item_id: 13512, count: 4 }] } }),
+    call("guild-bank", { key: officerKey, body: vaultNewer }),
+  ]);
+
+  assert.equal(staleRes.status, 200);
+  assert.equal(untimedRes.status, 200);
+  assert.equal(newerRes.status, 200);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: vaultNewer.reagents }] });
+
+  const malformedRows = [
+    "{}",
+    "{\"scanned_at\":9999}",
+    JSON.stringify({ character: "Oak Warden", designated: true, source: "vault", scanned_at: 9_999 }),
+    JSON.stringify({ character: "Oak Warden", designated: true, source: "vault", scanned_at: 9_999, reagents: [{ item_id: 13512, count: 0 }] }),
+    JSON.stringify({ character: "Oak Warden", designated: 1, source: "vault", scanned_at: 9_999, reagents: [] }),
+    JSON.stringify({ character: "Oak Warden", designated: true, source: "vault", scanned_at: 9_999, reagents: [], extra: true }),
+  ];
+
+  for (const malformed of malformedRows) {
+    f.database.prepare("UPDATE settings SET value = ? WHERE key = 'qm:bank:guild'").run(malformed);
+    assert.deepEqual(await (await call("guild-bank")).json(), { banks: [] }, `malformed row hides legacy fallback: ${malformed}`);
+    assert.equal((await call("guild-bank", { key: officerKey, body: vaultNewer })).status, 200);
+    assert.deepEqual(
+      await (await call("guild-bank")).json(),
+      { banks: [{ character: "Guild Bank", reagents: vaultNewer.reagents }] },
+      `valid 2500 upload repairs malformed row: ${malformed}`,
+    );
+  }
+
+  const corruptedForRace = JSON.stringify({ character: "Oak Warden", designated: true, source: "vault", scanned_at: 9_999, reagents: [{ item_id: 13512, count: 0 }] });
+
+  f.database.prepare("UPDATE settings SET value = ? WHERE key = 'qm:bank:guild'").run(corruptedForRace);
+  let releasePaused!: () => void;
+  let pausedReached!: () => void;
+  const pausedGate = new Promise<void>(resolve => { releasePaused = resolve; });
+  const pausedReady = new Promise<void>(resolve => { pausedReached = resolve; });
+  const origPrepare = f.d1.prepare.bind(f.d1);
+  let readCount = 0;
+
+  t.mock.method(f.d1, "prepare", (sql: string) => {
+    const stmt = origPrepare(sql);
+
+    if (sql === "SELECT value FROM settings WHERE key = ?") {
+      const origBind = stmt.bind.bind(stmt);
+
+      stmt.bind = (...values: Parameters<typeof origBind>) => {
+        const bound = origBind(...values);
+
+        if (values[0] === "qm:bank:guild" && ++readCount === 1) {
+          const origFirst = bound.first.bind(bound);
+
+          const pausedFirst: typeof bound.first = async <Row extends object>() => {
+            const row = await origFirst<Row>();
+
+            pausedReached();
+            await pausedGate;
+
+            return row;
+          };
+
+          bound.first = pausedFirst;
+        }
+
+        return bound;
+      };
+    }
+
+    return stmt;
+  });
+
+  const race1500 = call("guild-bank", {
+    key: standinKey,
+    body: { character: "Stand In", designated: true, source: "vault", scanned_at: 1_500, reagents: [{ item_id: 13512, count: 15 }] },
+  });
+
+  await pausedReady;
+
+  const race2000 = await call("guild-bank", {
+    key: officerKey,
+    body: { character: "Oak Warden", designated: true, source: "vault", scanned_at: 2_000, reagents: [{ item_id: 13512, count: 20 }] },
+  });
+
+  assert.equal(race2000.status, 200);
+  releasePaused();
+  assert.equal((await race1500).status, 200);
+  assert.deepEqual(await (await call("guild-bank")).json(), { banks: [{ character: "Guild Bank", reagents: [{ item_id: 13512, count: 20 }] }] });
 });
 
 test("bounty commands use the caller, preserve the first receipt and reject a changed retry", async t => {
@@ -447,6 +650,46 @@ test("the market exports public snapshot prices, trends and disenchant values wi
 
   f.database.prepare("UPDATE ah_sync_state SET snapshot_version=?, last_synced_at=? WHERE id=1").run(next, "2026-09-18T20:00:00Z");
   assert.match(await (await call("market", { etag: response.headers.get("etag") })).text(), /"item_id":13444,"buyout":190/u);
+});
+
+test("the market gives no craft cost for a recipe that waits on a cooldown", async t => {
+  const { call, bucket, f } = await fixture(t);
+  const price = (copper: number) => ({ kind: "commodity", minPrice: copper, medianPrice: copper, listings: 3, quantity: 20 }) as const;
+
+  const listed = new Map([
+    ...[7076, 7078, 7080, 7082, 12360, 12808].map(id => [id, price(10_000)] as const),
+    ...[10620, 12359, 12363, 13452, 13465, 13466].map(id => [id, price(100)] as const),
+  ]);
+
+  const version = await stageAuctionSnapshot(bucket, null, "market-cooldowns", UPLOAD, new Set(["commodity"]), listed);
+
+  f.database.prepare("UPDATE ah_sync_state SET snapshot_version=?, last_synced_at=? WHERE id=1").run(version, UPLOAD);
+
+  const save = f.database.prepare(`INSERT INTO addon_recipe_reagents (recipe_id, profession, recipe_name, item_name, reagents, observed_at, member_id)
+    VALUES (?, 'alchemy', ?, ?, ?, 1795651200, 'm1')`);
+
+  for (const [recipeId, name, reagentIds] of [
+    [17559, "Transmute: Air to Fire", [7082]],
+    [17561, "Transmute: Earth to Water", [7076]],
+    [17564, "Transmute: Water to Undeath", [7080]],
+    [17187, "Transmute: Arcanite", [12359, 12363]],
+    [16153, "Smelt Thorium", [10620]],
+    [17571, "Elixir of the Mongoose", [13465, 13466]],
+  ] as const) save.run(recipeId, name, name, JSON.stringify(reagentIds.map(id => ({ item_id: id, name: `Reagent ${id}`, count: 1 }))));
+
+  const market = Schema.decodeUnknownSync(Schema.Struct({ items: Schema.Array(Schema.Struct({
+    item_id: Schema.Finite, craft_cost: Schema.NullOr(Schema.Finite), savesByCrafting: Schema.NullOr(Schema.Finite),
+  })) }))(await (await call("market")).json());
+
+  const craft = (id: number) => {
+    const item = market.items.find(row => row.item_id === id);
+
+    return [item?.craft_cost, item?.savesByCrafting];
+  };
+
+  for (const id of [7078, 7080, 12808, 12360]) assert.deepEqual(craft(id), [null, null], `item ${id} comes only from a cooldown recipe`);
+  assert.deepEqual(craft(12359), [100, 0], "a smelt with no cooldown keeps its cost");
+  assert.deepEqual(craft(13452), [200, -100], "an elixir with no cooldown keeps its cost");
 });
 
 test("the bundle returns each changed domain once and gives each member their own sequence", async t => {
@@ -638,16 +881,16 @@ test("member writes stop when the caller leaves during the body read", async t =
   assert.equal(f.database.prepare("SELECT count(*) AS n FROM bounty_needs").get()?.["n"], 0);
 });
 
-test("departure cleanup removes only that member's feed settings", async t => {
+test("departure cleanup removes only that member's feed settings and preserves shared qm:bank:guild", async t => {
   const { f } = await fixture(t);
 
-  for (const key of ["qm:bundle:m1", "qm:resist:m1:1", "qm:bank:m1:1", "qm:lockouts:m1:1", "qm:bundle:m2", "other"]) {
+  for (const key of ["qm:bundle:m1", "qm:resist:m1:1", "qm:bank:m1:1", "qm:bank:guild", "qm:lockouts:m1:1", "qm:bundle:m2", "other"]) {
     f.database.prepare("INSERT INTO settings (key,value,updated_at,updated_by) VALUES (?, 'saved', ?, ?)").run(key, UPLOAD, key.endsWith("m2") ? "m2" : "m1");
   }
 
   f.database.exec("UPDATE members SET left_at='gone' WHERE id='m1'");
   await run(f.d1, pruneBotHistory(UPLOAD));
-  assert.deepEqual(f.database.prepare("SELECT key FROM settings WHERE value='saved' ORDER BY key").all().map(row => row["key"]), ["other", "qm:bundle:m2"]);
+  assert.deepEqual(f.database.prepare("SELECT key FROM settings WHERE value='saved' ORDER BY key").all().map(row => row["key"]), ["other", "qm:bank:guild", "qm:bundle:m2"]);
 });
 
 test("the officer passport excludes held bench credit", async t => {

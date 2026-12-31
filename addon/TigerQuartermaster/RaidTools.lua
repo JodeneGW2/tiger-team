@@ -2335,13 +2335,16 @@ local function mine_rows(card, mine, more_hint)
     local gear_line = #card.lines
     if mine.kit then
         local k = mine.kit
+        -- No value means that the effect is absent. These effects are optional, so absent is not a warning.
         local function info(label, value)
-            card.lines[#card.lines + 1] = two_col(label, CODE.warn .. value .. "|r")
+            card.lines[#card.lines + 1] = value and row(true, label, value, CODE.ink)
+                or two_col(RaidTools.READY_ICONS.none .. " " .. label, muted("None"))
         end
-        info("Flask", k.flask and "yes" or k.elixirs > 0 and k.elixirs .. " elixirs" or "no")
-        info("Food", k.food and "yes" or "no")
-        info("Weapon buff", weapon_text(k))
-        if k.sacrifice then info("Demonic Sacrifice", "active") end
+        local weapon = weapon_text(k)
+        info("Flask", k.flask and "Yes" or k.elixirs > 0 and k.elixirs .. " elixirs" or nil)
+        info("Food", k.food and "Yes" or nil)
+        info("Weapon buff", weapon ~= "none" and weapon:gsub("^%l", string.upper) or nil)
+        if k.sacrifice then info("Demonic Sacrifice", "Active") end
     end
     for _, line in ipairs(passed) do card.lines[#card.lines + 1] = row(true, line.label, line.value) end
     card.more = {n = math.max(0, #failed - 3), text = function(n) return "+ " .. n .. " more." .. (more_hint or "") end}
@@ -2458,10 +2461,34 @@ end
 function RaidTools.recap_empty_card(input)
     local card = {key = "recap_empty", title = "No pulls yet tonight", height = 84, lines = {"The recap starts by itself at the first boss pull.",
         muted("It saves each pull on this PC.")}, actions = {}}
-    if input.lead then card.actions = {{key = "choose_boss", label = "Choose a boss", primary = true, menu = true}}
-    elseif input.strategy_on and input.has_strategies then card.actions = {{key = "open_strategy", label = "Read the strategy"}} end
-    if input.can_demo then card.actions[#card.actions + 1] = {key = "demo_recap", label = "Preview sample recap", primary = #card.actions == 0} end
+    if input.offer_auto_log then
+        card.actions[#card.actions + 1] = {
+            key = "enable_auto_log",
+            label = "Auto-log",
+            primary = true,
+            tip = "Turns on the combat log in raid zones, so the fight recap is complete.",
+        }
+    end
+    if input.lead then
+        card.actions[#card.actions + 1] = {key = "choose_boss", label = "Choose a boss", primary = #card.actions == 0, menu = true}
+    elseif input.strategy_on and input.has_strategies then
+        card.actions[#card.actions + 1] = {key = "open_strategy", label = "Read the strategy"}
+    end
+    if input.can_demo and #card.actions < 2 then
+        card.actions[#card.actions + 1] = {key = "demo_recap", label = "Preview sample recap", primary = #card.actions == 0}
+    end
     return RaidTools.layout_cards({card}, card.height)[1]
+end
+
+function RaidTools.prune_unlogged_pulls(api, list)
+    if type(list) ~= "table" then return end
+    local recap_data = type(api) == "table" and api.TigerQuartermasterRecapData or nil
+    for i = #list, 1, -1 do
+        local p = list[i]
+        if type(p) == "table" and p.log_on == false and not RaidTools.match_recap(p, recap_data) then
+            table.remove(list, i)
+        end
+    end
 end
 
 ----------------------------------------------------------------------------------------------
@@ -9065,14 +9092,10 @@ local function create_overview(api, parent, ctx)
     Client.method(panel, "SetPoint", "BOTTOMRIGHT", parent, "BOTTOMRIGHT", -16, K.PAGE.BOTTOM)
     Client.method(panel, "SetFrameLevel", (Client.method(parent, "GetFrameLevel") or 1) + 2)
     local view = {panel = panel}
-    view.chips = {}
-    for _, spec in ipairs(RaidTools.VIEWS) do
-        local chip = K.make_view_tab(api, panel, spec.label, function() ctx.pick_view(spec.key) end)
-        view.chips[spec.key] = chip
-    end
     local counts = K.make_font(api, panel, "GameFontHighlightSmall", "RIGHT")
     Client.method(counts, "SetPoint", "RIGHT", panel, "TOPRIGHT", -K.PAGE.HEAD_RIGHT, K.PAGE.TOP - K.PAGE.HEAD_MID)
     Client.method(counts, "SetWidth", 260)
+    view.counts = counts
     view.pool = create_card_pool(api, panel, 4, {open = ctx.open, action = ctx.card_action}, view)
     view.draw_roster = RaidTools.create_roster(api, panel)
     view.draw_pulls = RaidTools.create_pull_bars(api, panel, function(tab) ctx.open(tab) end)
@@ -9137,23 +9160,6 @@ local function create_overview(api, parent, ctx)
 
     function view:render()
         local d = ctx.overview()
-        local x = 0
-        for _, spec in ipairs(RaidTools.VIEWS) do
-            local chip = view.chips[spec.key]
-            local shown = false
-            for _, c in ipairs(d.chips) do
-                if c.key == spec.key then
-                    shown = true
-                    K.style_choice_button(chip, "segment", c.active)
-                end
-            end
-            Client.method(chip.button, shown and "Show" or "Hide")
-            if shown then
-                Client.method(chip.button, "ClearAllPoints")
-                Client.method(chip.button, "SetPoint", "TOPLEFT", panel, "TOPLEFT", x, K.PAGE.HEAD_TAB_OFF)
-                x = x + (Client.method(chip.button, "GetWidth") or 72)
-            end
-        end
         Client.method(counts, "SetText", d.counts_text or "")
         view.view = d.view
         local parts, bottom = d.parts, nil
@@ -10597,7 +10603,9 @@ function RaidTools.install(api, ctx)
     end
     local function pulls()
         if ctx.demo() then return rt:demo_pull_list() end
-        return recap_store().pulls
+        local list = recap_store().pulls
+        RaidTools.prune_unlogged_pulls(api, list)
+        return list
     end
     local function pull_by_id(id)
         for _, p in ipairs(pulls()) do if p.id == id then return p end end
@@ -10675,7 +10683,7 @@ function RaidTools.install(api, ctx)
         end
     end
     local function start_pull(boss, encounter_id, difficulty)
-        if ctx.demo() then return end
+        if ctx.demo() or Client.combat_logging(api) ~= true then return end
         local store = recap_store()
         local t = now()
         local date, date_label = Client.date_stamp(api)
@@ -12349,6 +12357,12 @@ function RaidTools.install(api, ctx)
         show_screen = function(action) if ctx.show_filter then ctx.show_filter(action.filter) end end,
         open_strategy = function() if rt.open_tab then rt.open_tab("strategy") end end,
         demo_recap = function() if ctx.open_recap_demo then ctx.open_recap_demo() end end,
+        enable_auto_log = function()
+            prefs().auto_combat_log = true
+            rt:update_logging()
+            ctx.message("Auto combat log is on for raid zones.")
+            rt:render_recap()
+        end,
     }
     CARD_ACTIONS.change_boss = CARD_ACTIONS.choose_boss
     function rt.card_action(_, action, frame)
@@ -12374,7 +12388,13 @@ function RaidTools.install(api, ctx)
         return "Last pull check by the raid lead: " .. (own.clock or "") .. SEP .. (own.result.fix == 0 and "Checks pass" or count_text(own.result.fix, "problem", "problems"))
     end
     local function recap_empty()
-        return RaidTools.recap_empty_card({lead = ctx.demo() or (info().in_raid == true and is_lead() == true), strategy_on = ctx.enabled("strategy"), has_strategies = has_strategies(), can_demo = not ctx.demo() and ctx.open_recap_demo ~= nil})
+        return RaidTools.recap_empty_card({
+            lead = ctx.demo() or (info().in_raid == true and is_lead() == true),
+            strategy_on = ctx.enabled("strategy"),
+            has_strategies = has_strategies(),
+            can_demo = not ctx.demo() and ctx.open_recap_demo ~= nil,
+            offer_auto_log = not ctx.demo() and prefs().auto_combat_log ~= true and Client.combat_logging(api) ~= true,
+        })
     end
     -- Set below. Declared here so the Move button reaches it (a later "local" is not seen by this code).
     local lock_all
@@ -12389,6 +12409,16 @@ function RaidTools.install(api, ctx)
     end
     function rt:render_overview()
         if self.overview then self.overview:render() end
+    end
+    function rt:overview_tabs()
+        local view, _, lead = view_state()
+        local out = {}
+        for _, spec in ipairs(RaidTools.VIEWS) do
+            if spec.key ~= "raid" or lead then
+                out[#out + 1] = {key = spec.key, label = spec.label}
+            end
+        end
+        return out, view
     end
     function rt:attach_groups(parent)
         if self.groups then return self.groups.panel end
@@ -13121,12 +13151,13 @@ function RaidTools.install(api, ctx)
             self._cd_roster_demo = is_demo
             self._cd_roster_ver = roster_ver
             for k in pairs(cd_roster_buf) do cd_roster_buf[k] = nil end
+            local online
             if is_demo then
                 for _, m in ipairs(rt.cd_demo_roster or EMPTY_LIST) do cd_roster_buf[m.name] = m.class end
             else
                 local _, raid, ri = read_roster()
                 for _, m in ipairs(raid or EMPTY_LIST) do cd_roster_buf[m.name] = m.class end
-                local online = ri.member_online or EMPTY_LIST
+                online = ri.member_online or EMPTY_LIST
                 for id, row in pairs(rt.cds) do
                     if row.player ~= me and not cd_roster_buf[row.player] then
                         rt.cds[id] = nil
@@ -13137,7 +13168,13 @@ function RaidTools.install(api, ctx)
                 end
             end
             for name, class in pairs(cd_roster_buf) do
-                for _, key in ipairs(CLASS_DEFAULTS[class] or EMPTY_LIST) do cd_row(name, class, key) end
+                for _, key in ipairs(CLASS_DEFAULTS[class] or EMPTY_LIST) do
+                    local row = cd_row(name, class, key)
+                    if online and row then
+                        if not row._player_lower then row._player_lower = name:lower() end
+                        row.offline = online[row._player_lower] == false
+                    end
+                end
             end
         else
             me = self._cd_self_name or nil
@@ -13187,7 +13224,9 @@ function RaidTools.install(api, ctx)
                 v.name = caster
                 v.detail = detail
                 v.has_target = has_target and true or false
-                v.tooltip = row.player .. "  " .. a.name .. (has_target and (" on " .. row.target) or "")
+                local tip_suffix = state == "unknown" and " — No Quartermaster report yet"
+                    or state == "offline" and " — Offline" or ""
+                v.tooltip = row.player .. "  " .. a.name .. (has_target and (" on " .. row.target) or "") .. tip_suffix
                 v.state = state
                 v.ratio = ratio
                 v.text = text
@@ -14007,11 +14046,22 @@ function RaidTools.install(api, ctx)
                 if info().in_raid then queue_send(RaidTools.encode_death(self.live_pull.key, secs)) end
             end
         elseif event == "ENCOUNTER_START" then
-            if ctx.enabled("recap") then
-                local encounter_id, name, difficulty = ...
-                -- The old pull never got its end: it was a wipe.
+            local encounter_id, name, difficulty = ...
+            if not ctx.demo() then
+                -- Any earlier open pull never got its end: close it as a wipe and seal all prior pulls so a new encounter never rewrites them.
                 end_pull(false, true)
-                start_pull(type(name) == "string" and name or nil, encounter_id, difficulty)
+                local list = recap_store().pulls
+                for i = 1, #list do
+                    local p = list[i]
+                    if p.result ~= "kill" and p.result ~= "wipe" then
+                        p.result = "wipe"
+                        p.duration = RaidTools.last_event_secs(p)
+                    end
+                    p.late = nil
+                end
+                if ctx.enabled("recap") then
+                    start_pull(type(name) == "string" and name or nil, encounter_id, difficulty)
+                end
             end
             self.pending_notice = nil
             if self.pull_notice then self.pull_notice.until_t = nil; Client.method(self.pull_notice.frame, "Hide") end
@@ -14046,7 +14096,9 @@ function RaidTools.install(api, ctx)
     -- It was a wipe. It ends at the last thing that was saved in it.
     function rt:close_old_pulls()
         if ctx.demo() then return end
-        for _, p in ipairs(recap_store().pulls) do
+        local list = recap_store().pulls
+        RaidTools.prune_unlogged_pulls(api, list)
+        for _, p in ipairs(list) do
             if p ~= self.live_pull and p.result ~= "kill" and p.result ~= "wipe" then
                 p.result = "wipe"
                 p.duration = RaidTools.last_event_secs(p)

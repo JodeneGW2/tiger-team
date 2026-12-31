@@ -449,6 +449,8 @@ func TestSyncSlotsRejectPersonalOrMalformedStock(t *testing.T) {
 		strings.Replace(feedSave(testBinding), `["count"]=3`, `["count"]=100001`, 1),
 		strings.Replace(feedSave(testBinding), `["reagents"]`, `["alt_reagents"]`, 1),
 		strings.Replace(feedSave(testBinding), `["item_id"]=7`, `["item_id"]=0`, 1),
+		strings.Replace(feedSave(testBinding), `["designated"]=true`, `["designated"]=true,["source"]="bags"`, 1),
+		strings.Replace(feedSave(testBinding), `["designated"]=true`, `["designated"]=true,["source"]="vault",["scanned_at"]=0`, 1),
 	} {
 		fields, err := lua.Root([]byte(bad), saveVariable)
 		if err != nil {
@@ -462,6 +464,29 @@ func TestSyncSlotsRejectPersonalOrMalformedStock(t *testing.T) {
 				t.Fatal("accepted invalid bank stock")
 			}
 		}
+	}
+}
+
+func TestFeedGuildBankForwardsOptionalVaultSourceAndScannedAt(t *testing.T) {
+	src := strings.Replace(
+		feedSave(testBinding),
+		`["designated"]=true`,
+		`["designated"]=true,["source"]="vault",["scanned_at"]=1795651234`,
+		1,
+	)
+	fields, err := lua.Root([]byte(src), saveVariable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, command := range feedCommands(fields) {
+		if command.path == bankPath {
+			got = string(command.body)
+		}
+	}
+	want := `{"character":"Banker","designated":true,"reagents":[{"count":3,"item_id":7}],"scanned_at":1795651234,"source":"vault"}`
+	if got != want {
+		t.Fatalf("guild_bank body = %s, want %s", got, want)
 	}
 }
 
@@ -759,5 +784,34 @@ func TestFeedRejectsInvalidUTF8LedgerKeysAndConflictingDuplicateAwardsTotal(t *t
 				t.Fatalf("renderBundle accepted %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestFeedNewsBlocksPassCheckWowTextAndRejectNewlines(t *testing.T) {
+	now := time.Unix(1795651999, 0)
+	good := `{"news":[{"id":"n1","title":"Class tuning","summary":"Short summary.","content":"Hyjal Summit Overall Damage","blocks":[{"kind":"h2","text":"Hyjal Summit"},{"kind":"h3","text":"Overall Damage 95th Percentile"},{"kind":"li","text":"Warlocks lead ||Hitem:42||h"},{"kind":"p","text":"Full article body."}],"url":"https://www.wowhead.com/news=1","published_at":"2026-12-30T12:00:00Z","classes":["warlock"]}]}`
+	out, err := renderBundle(&api.Bundle{Slices: map[string]json.RawMessage{"news": []byte(good)}}, now)
+	if err != nil {
+		t.Fatalf("renderBundle rejected valid news blocks: %v", err)
+	}
+	files, err := out.loginFiles(1, 2)
+	if err != nil {
+		t.Fatalf("loginFiles failed for news blocks: %v", err)
+	}
+	newsLua := files["NewsData.lua"]
+	if _, err := lua.Root(newsLua, "TigerQuartermasterNewsData"); err != nil {
+		t.Fatalf("NewsData.lua failed to parse: %v", err)
+	}
+	if !strings.Contains(string(newsLua), "Hyjal Summit") || !strings.Contains(string(newsLua), `["kind"] = "h2"`) {
+		t.Fatalf("NewsData.lua missing structured blocks: %s", string(newsLua))
+	}
+
+	badNewline := `{"news":[{"id":"n1","title":"Bad","blocks":[{"kind":"p","text":"Line 1\nLine 2"}]}]}`
+	if _, err := renderBundle(&api.Bundle{Slices: map[string]json.RawMessage{"news": []byte(badNewline)}}, now); err == nil {
+		t.Fatal("renderBundle accepted newline inside news block text")
+	}
+	badPipe := `{"news":[{"id":"n1","title":"Bad","blocks":[{"kind":"p","text":"Bad |Hitem:1|h"}]}]}`
+	if _, err := renderBundle(&api.Bundle{Slices: map[string]json.RawMessage{"news": []byte(badPipe)}}, now); err == nil {
+		t.Fatal("renderBundle accepted lone pipe inside news block text")
 	}
 }

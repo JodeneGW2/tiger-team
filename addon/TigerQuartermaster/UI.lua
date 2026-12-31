@@ -32,6 +32,7 @@ local T = {
         -- An event name in a narrow day of the calendar.
         event = {size = 11, line = 14, weight = 500, face = "GameFontHighlight"},
         small = {size = 11, line = 14, weight = 400, face = "GameFontHighlightSmall"},
+        smallBold = {size = 11, line = 14, weight = 600, face = "GameFontHighlightSmall"},
         action = {size = 12, line = 16, weight = 600, face = "GameFontHighlight"},
         drop = -1,
         actionDrop = -0.5,
@@ -172,6 +173,16 @@ UI.MAIN_FRAME_NAME = "TigerQuartermasterMainFrame"
 UI.CLAIM_FRAME_NAME = "TigerQuartermasterClaimFrame"
 UI.CLAIM_RETRY_NAME = "TigerQuartermasterClaimRetry"
 UI.UPDATE_POPUP_NAME = "TigerQuartermasterUpdatePopup"
+UI.FLIGHT_NEWS_NAME = "TigerQuartermasterFlightNewsBanner"
+UI.FLIGHT_NEWS_WIDTH = 380
+UI.FLIGHT_NEWS_HEIGHT = 104
+UI.FLIGHT_NEWS_READER_NAME = "TigerQuartermasterFlightNewsReader"
+UI.FLIGHT_NEWS_READER_WIDTH = T.width.content + 28
+UI.FLIGHT_NEWS_READER_HEIGHT = 560
+UI.FLIGHT_TIMER_NAME = "TigerQuartermasterFlightTimer"
+UI.FLIGHT_TIMER_WIDTH = 380
+UI.FLIGHT_TIMER_HEIGHT = 94
+UI.FLIGHT_TIMER_COMPACT_HEIGHT = 56
 UI.WIDTH = T.width.hub
 -- A page starts at the top of the hub. Its tabs take the header row and end on the carved rule; HEAD_RIGHT px at the
 -- right stay free for the settings icon and the close button. A page without tabs shows its title there and starts at TITLED.
@@ -229,7 +240,10 @@ UI.ROUTES = {
         {key = "simulator", label = "Simulator", view = "Simulator", word = "simulator"},
     }},
     {page = "history", label = "History", icon = "history", group = "Loot", tabs = {}},
-    {page = "overview", label = "Overview", icon = "overview", group = "Raid", private_tabs = true, tabs = {}},
+    {page = "overview", label = "Overview", icon = "overview", group = "Raid",
+        native_tabs = "overview", tabs = {
+        {key = "market", label = "Market", view = "Market", word = "market"},
+    }},
     {page = "strategy", label = "Strategy", icon = "strategy", group = "Raid", module = "strategy",
         native_tabs = "strategy_nights", tabs = {
         {key = "duties", label = "Duties", view = "Duties", word = "duties"},
@@ -252,7 +266,6 @@ UI.ROUTES = {
         {key = "browse", label = "Browse"},
         {key = "recipes", label = "Recipes"},
         {key = "crafters", label = "Crafters"},
-        {key = "market", label = "Market", view = "Market", word = "market"},
         {key = "bank", label = "Bank", view = "Bank", word = "bank", aliases = {"stock"}},
     }},
     {page = "orders", label = "Orders", icon = "workorders", group = "Guild", guild_row = true,
@@ -602,7 +615,9 @@ function UI.make_surface(frame, opts)
         Client.method(bevel, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -px, -px)
         frame.qmBevel = bevel
     end
-    return bg, add_border(frame, unpack(C.stroke))
+    local border = add_border(frame, unpack(C.stroke))
+    frame.qmBorder = border
+    return bg, border
 end
 
 -- E1 panel surface: panel fill, 1px black stroke, 60% top bevel, no shadow.
@@ -1108,7 +1123,7 @@ function UI.make_bar(api, parent, w, h, opts)
             Client.method(fill, "SetWidth", 1)
         end
     end
-    local lead = make_line(frame, "v", 1, C.ink, "ARTWORK", 0.50)
+    local lead = not opts.no_lead and make_line(frame, "v", 1, C.ink, "ARTWORK", 0.50) or nil
     if lead then
         if type(lead.SetDrawLayer) == "function" then Client.method(lead, "SetDrawLayer", "ARTWORK", 2) end
         Client.method(lead, "SetPoint", "TOP", frame, "TOP", 0, -1)
@@ -1140,7 +1155,7 @@ function UI.make_bar(api, parent, w, h, opts)
             Client.method(self.frame, "SetValue", ratio)
         elseif self.fill then
             local inner = math.max(1, self.width - 2)
-            Client.method(self.fill, "SetWidth", math.max(0.1, inner * ratio))
+            Client.method(self.fill, "SetWidth", ratio > 0 and math.max(0.5, inner * ratio) or 0.1)
         end
         if self.lead then
             local show_lead = self.fill_shown and ratio > 0.01 and ratio < 0.995
@@ -1223,48 +1238,50 @@ function set_check(check, on)
 end
 
 
--- The sign of a close control: two thin lines that cross, drawn with Line objects of the game, so it is crisp at
--- any size. Where the client has no Line object, a text sign stands in. Not verified in game (API-EVIDENCE.md).
+-- The sign of a close control: the packaged pure-white Lucide x icon (Media\close.tga), centered inside the button.
+-- Falls back to the multiplication sign only if icon textures are unavailable.
 local CLOSE_REST = C.mut
 local CLOSE_HOVER = C.ink
 local CLOSE_SIGN = "\195\151"
+local CLOSE_ICON_PATH = UI.MEDIA .. "close"
 local function draw_close_glyph(api, frame, size)
-    local glyph = {lines = {}}
-    local box = math.max(8, math.floor(size * 0.5 + 0.5))
-    local pad = (size - box) / 2
-    local ends = {{"TOPLEFT", pad, -pad, "BOTTOMRIGHT", -pad, pad}, {"TOPRIGHT", -pad, -pad, "BOTTOMLEFT", pad, pad}}
-    for _, e in ipairs(ends) do
-        local line = Client.method(frame, "CreateLine", nil, "OVERLAY")
-        if not line then break end
-        Client.method(line, "SetThickness", 1.5)
-        Client.method(line, "SetStartPoint", e[1], frame, e[2], e[3])
-        Client.method(line, "SetEndPoint", e[4], frame, e[5], e[6])
-        glyph.lines[#glyph.lines + 1] = line
-    end
-    if #glyph.lines < 2 then
-        for _, line in ipairs(glyph.lines) do Client.method(line, "Hide") end
-        glyph.lines = {}
+    local glyph = {}
+    local icon_size = (size or 20) >= 24 and 12 or 10
+    local icon = Client.safe_icon_texture(frame, "OVERLAY")
+    if icon then
+        Client.method(icon, "SetTexture", CLOSE_ICON_PATH)
+        Client.method(icon, "SetSize", icon_size, icon_size)
+        Client.method(icon, "SetPoint", "CENTER", frame, "CENTER", 0, 0)
+        glyph.icon = icon
+    else
         glyph.text = make_font(api, frame, "GameFontNormalSmall", "CENTER")
         Client.method(glyph.text, "SetPoint", "CENTER", frame, "CENTER", 0, 0)
         Client.method(glyph.text, "SetText", CLOSE_SIGN)
     end
     function glyph:set_color(c)
-        for _, line in ipairs(self.lines) do Client.method(line, "SetColorTexture", c[1], c[2], c[3], 1) end
+        if self.icon then Client.method(self.icon, "SetVertexColor", c[1], c[2], c[3], 1) end
         if self.text then Client.safe_text_color(self.text, c[1], c[2], c[3], 1) end
     end
     glyph:set_color(CLOSE_REST)
     return glyph
 end
 
--- A close control: no border and no box, the sign in a muted color that turns bright on mouse-over with a faint
--- square behind it. The whole given size takes the click. tooltip is a title, or {title, line}.
-local function make_close_button(api, parent, size, on_click, tooltip)
+-- A close control: Carved Stone framed square box by default (or borderless when opts.flat is true),
+-- showing the packaged x icon in muted stone at rest and bright ink on hover. tooltip is a title, or {title, line}.
+local function make_close_button(api, parent, size, on_click, tooltip, opts)
     local btn = Client.create_frame(api, "Button", nil, parent)
     if not btn then error("ui_button_unavailable", 0) end
     Client.method(btn, "SetSize", size, size)
     Client.method(btn, "EnableMouse", true)
     Client.method(btn, "RegisterForClicks", "LeftButtonUp")
-    local hover = Client.safe_color_texture(btn, "BACKGROUND", Client.channels(C.white, 0))
+    local flat = opts and opts.flat == true
+    local bg, border
+    if not flat then
+        bg = Client.safe_color_texture(btn, "BACKGROUND", unpack(C.control))
+        if bg then Client.method(bg, "SetAllPoints", btn) end
+        border = add_border(btn, unpack(C.controlEdge))
+    end
+    local hover = Client.safe_color_texture(btn, flat and "BACKGROUND" or "ARTWORK", Client.channels(C.white, 0))
     if hover then Client.method(hover, "SetAllPoints", btn) end
     local glyph = draw_close_glyph(api, btn, size)
     local title, line = "Close", nil
@@ -1273,14 +1290,16 @@ local function make_close_button(api, parent, size, on_click, tooltip)
     Client.method(btn, "SetScript", "OnEnter", function(owner)
         glyph:set_color(CLOSE_HOVER)
         set_bg_color(hover, Client.channels(C.white, T.alpha.hover))
+        if border then set_border_color(border, unpack(C.mut)) end
         Client.strategy_tooltip(api, owner, title, line)
     end)
     Client.method(btn, "SetScript", "OnLeave", function()
         glyph:set_color(CLOSE_REST)
         set_bg_color(hover, Client.channels(C.white, 0))
+        if border then set_border_color(border, unpack(C.controlEdge)) end
         Client.hide_item_tooltip(api)
     end)
-    return {button = btn, glyph = glyph, hover = hover}
+    return {button = btn, glyph = glyph, bg = bg, border = border, hover = hover}
 end
 
 -- "segment" is a tab with a line under it. "row" is an entry of a list with a soft fill. Others are a boxed button.
@@ -2237,16 +2256,33 @@ end
 
 -- The one menu of the addon. It opens below or above an anchor. Rows are {text, action, header?, active?}.
 local menus = setmetatable({}, {__mode = "k"})
+function UI.menu_open(api)
+    local menu = menus[api]
+    return menu ~= nil and Client.method(menu.frame, "IsShown") == true
+end
 function UI.menu(api)
     if menus[api] then return menus[api] end
     local K = UI.kit
     local frame = Client.create_frame(api, "Frame", "TigerQuartermasterLeadMenu", api.UIParent)
     local catcher = Client.create_frame(api, "Button", nil, api.UIParent)
+    local hide_listeners = {}
+    local menu = {frame = frame, catcher = catcher}
+    local function notify_hide()
+        if Client.method(frame, "IsShown") == true or #hide_listeners == 0 then return end
+        local pending = hide_listeners
+        hide_listeners = {}
+        for i = 1, #pending do
+            pending[i]()
+        end
+    end
     Client.method(catcher, "SetAllPoints", api.UIParent)
     Client.method(catcher, "SetFrameStrata", "FULLSCREEN")
     Client.method(catcher, "RegisterForClicks", "LeftButtonUp", "RightButtonUp")
     Client.method(catcher, "SetScript", "OnClick", function() Client.method(frame, "Hide"); Client.method(catcher, "Hide") end)
-    Client.method(frame, "SetScript", "OnHide", function() Client.method(catcher, "Hide") end)
+    Client.method(frame, "SetScript", "OnHide", function()
+        Client.method(catcher, "Hide")
+        if not menu._picking then notify_hide() end
+    end)
     Client.method(catcher, "Hide")
     Client.method(frame, "SetFrameStrata", "FULLSCREEN_DIALOG")
     Client.method(frame, "SetToplevel", true)
@@ -2255,8 +2291,14 @@ function UI.menu(api)
     K.make_lift_surface(frame)
     local buttons = {}
     K.dismissible(api, frame, function() Client.method(frame, "Hide") end, true)
-    local menu = {frame = frame, catcher = catcher}
     local hooked = {}
+    function menu:after_hide(fn)
+        if type(fn) ~= "function" then return end
+        for i = 1, #hide_listeners do
+            if hide_listeners[i] == fn then return end
+        end
+        hide_listeners[#hide_listeners + 1] = fn
+    end
     function menu:open(anchor, rows, width, align, offset)
         local all = rows
         offset = math.max(0, math.min(offset or 0, #all - 12))
@@ -2295,9 +2337,12 @@ function UI.menu(api)
             else
                 K.style_menu_item(button, row.active, false)
                 Client.method(button.button, "SetScript", "OnClick", function()
+                    menu._picking = true
                     Client.method(frame, "Hide")
                     Client.method(catcher, "Hide")
+                    menu._picking = nil
                     if row.action then row.action() end
+                    notify_hide()
                 end)
             end
             Client.method(button.button, "Show")
@@ -2586,7 +2631,7 @@ local function build_settings_panel(api, parent, content_x, inner_w, on_action, 
     local page_adv = Client.create_frame(api, "Frame", nil, content)
     Client.method(page_main, "SetPoint", "TOPLEFT", content, "TOPLEFT", 1, -1)
     Client.method(page_main, "SetPoint", "BOTTOMRIGHT", content, "BOTTOMRIGHT", -1, 1)
-    local general_height = 172
+    local general_height = 284
     local windows_height = 472
     Client.method(page_pref, "SetPoint", "TOPLEFT", page_main, "TOPLEFT", 0, 0)
     Client.method(page_pref, "SetSize", inner_w, general_height)
@@ -2703,7 +2748,7 @@ local function build_settings_panel(api, parent, content_x, inner_w, on_action, 
     -- Group panel widgets in one table to stay well below Lua 5.1's 60-upvalue closure limit.
     local w = {}
 
-    -- Tab 1: General (Loot and interface + Guild sharing, zero scrolling).
+    -- Tab 1: General (Loot and interface + Guild sharing + Flight paths, zero scrolling).
     local pref_card = card(0, 166)
     section_title(pref_card, "Loot and interface")
     w.auto_open = toggle_row("Auto-open on boss loot", "toggle_auto_open", 34)
@@ -2712,12 +2757,17 @@ local function build_settings_panel(api, parent, content_x, inner_w, on_action, 
     w.alias = toggle_row("Use /tt if available", "toggle_tt", 130)
 
     local right_x = UI.PAGE.COLUMNS[2][1] + UI.PAGE.GAP
-    w.desk_card = card(0, 166, right_x)
+    w.desk_card = card(0, 134, right_x)
     section_title(w.desk_card, "Guild sharing")
     w.share_crafts = toggle_row("Share crafts with guild", "toggle_share_crafts", 34, nil, right_x + 8, 262)
     w.guild_wins = toggle_row("Announce loot wins in guild chat", "toggle_guild_wins", 66, nil, right_x + 8, 262)
     w.share_locks = toggle_row("Share lockouts with guild", "toggle_share_locks", 98, nil, right_x + 8, 262)
-    w.bank_owner = toggle_row("Use as guild bank", "toggle_bank_owner", 130, nil, right_x + 8, 262)
+
+    w.flight_card = card(146, 134, right_x)
+    section_title(w.flight_card, "Flight paths")
+    w.flight_timer = toggle_row("Show flight timer", "toggle_flight_timer", 180, nil, right_x + 8, 262)
+    w.flight_land_early = toggle_row("Show Land early button", "toggle_flight_land_early", 212, nil, right_x + 8, 262)
+    w.flight_news = toggle_row("Offer WoW news", "toggle_flight_news", 244, nil, right_x + 8, 262)
 
     -- Tab 2: Windows & HUD (Layout and scale, HUD appearance, Strategy window, Raid trackers).
     target = page_windows
@@ -3143,6 +3193,10 @@ local function build_settings_panel(api, parent, content_x, inner_w, on_action, 
         style_toggle(w.auto_open, prefs.auto_open and "On" or "Off")
         style_toggle(w.auto_close, prefs.auto_close and "On" or "Off")
         style_toggle(w.minimap, prefs.minimap.hide and "Off" or "On")
+        local flight_timer_on = prefs.flight_timer ~= false
+        style_toggle(w.flight_timer, flight_timer_on and "On" or "Off")
+        module_toggle(w.flight_land_early, flight_timer_on, prefs.flight_land_early ~= false, "Flight timer is off")
+        style_toggle(w.flight_news, prefs.flight_news == false and "Off" or "On")
         local sharing = extra.craft_session and extra.craft_session.own.share_crafts
         local craft_off = (extra.run_mode == "demo_lm" or extra.run_mode == "demo_raider") and "Off in demo"
             or (extra.run_mode == "live_test" and "Off in a test raid")
@@ -3156,14 +3210,6 @@ local function build_settings_panel(api, parent, content_x, inner_w, on_action, 
         Client.method(w.guild_wins.button, "SetAlpha", desk_live and 1 or 0.45)
         Client.method(w.share_locks.button, desk_live and "Enable" or "Disable")
         Client.method(w.share_locks.button, "SetAlpha", desk_live and 1 or 0.45)
-        local show_bank = desk_live and extra.desk_officer == true
-        Client.method(w.bank_owner.button, show_bank and "Show" or "Hide")
-        Client.method(w.desk_card, "SetHeight", show_bank and 166 or 134)
-        if show_bank then
-            style_toggle(w.bank_owner, extra.desk_bank_owner == true and "On" or "Off")
-            Client.method(w.bank_owner.button, "Enable")
-            Client.method(w.bank_owner.button, "SetAlpha", 1)
-        end
         style_toggle(w.practice, extra.practice_loot and "On" or "Off")
         Client.method(w.practice_hint, "SetText", demo and "Exit demo to use practice and testing." or extra.live_loot_busy or "Never changes real standings or saved data.")
         if demo then
@@ -6788,7 +6834,7 @@ function LP.build_history(api, parent, content_x, inner_w, ctx)
             Client.method(page.holder, (empty and not page.focused) and "Show" or "Hide")
             Client.method(page.clear.button, empty and "Hide" or "Show")
         end
-        page.clear = make_close_button(api, page.filters, 16, function() ctx.set_query("") end, "Clear")
+        page.clear = make_close_button(api, page.filters, 16, function() ctx.set_query("") end, "Clear", {flat = true})
         Client.method(page.clear.button, "SetPoint", "TOPLEFT", page.filters, "TOPLEFT", 268, -4)
         Client.method(page.clear.button, "SetFrameLevel", (Client.method(page.box, "GetFrameLevel") or 1) + 2)
         page.refresh_holder = holder
@@ -7618,7 +7664,7 @@ function UI.create_main(api, ui_prefs, on_action)
 
         local header_section = make_font(api, frame, "GameFontNormalLarge", "LEFT")
         Client.method(header_section, "SetPoint", "LEFT", frame, "TOPLEFT", content_x, -20)
-        Client.apply_font(header_section, T.type.display)
+        Client.apply_font(header_section, T.type.section)
         Client.method(header_section, "SetWidth", 220)
         Client.method(header_section, "SetText", "Drops")
         Client.safe_text_color(header_section, unpack(C.ink))
@@ -7689,20 +7735,22 @@ function UI.create_main(api, ui_prefs, on_action)
         Client.method(frame, "SetScript", "OnEvent", function() apply_scale() end)
         apply_scale()
 
-        local header_cfg_btn = make_flat_button(api, frame, 20, 24, "", function()
+        local header_cfg_btn = make_button(api, frame, 24, 24, "", "GameFontNormalSmall", function()
             on_action("open_section_settings")
         end)
+        style_choice_button(header_cfg_btn, "action", false)
         header_cfg_btn.button.qmDestination = "Page settings"
-        local cfg_icon = make_icon(header_cfg_btn.button, "settings", 16)
-        Client.method(header_cfg_btn.button, "HookScript", "OnEnter", function(self)
+        local cfg_icon = make_icon(header_cfg_btn.button, "settings", 14)
+        header_cfg_btn.icon = cfg_icon
+        Client.method(header_cfg_btn.button, "SetScript", "OnEnter", function(self)
             Client.method(cfg_icon, "SetVertexColor", unpack(C.ink))
             Client.strategy_tooltip(api, self, "Page settings")
         end)
-        Client.method(header_cfg_btn.button, "HookScript", "OnLeave", function()
+        Client.method(header_cfg_btn.button, "SetScript", "OnLeave", function()
             Client.method(cfg_icon, "SetVertexColor", unpack(C.mut))
             Client.hide_item_tooltip(api)
         end)
-        Client.method(header_cfg_btn.button, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -40, -UI.PAGE.HEAD_ACTION_Y)
+        Client.method(header_cfg_btn.button, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -42, -UI.PAGE.HEAD_ACTION_Y)
         Client.method(header_cfg_btn.button, "SetFrameLevel", header_level)
         Client.method(header_cfg_btn.button, "Hide")
 
@@ -8008,7 +8056,7 @@ function UI.create_main(api, ui_prefs, on_action)
             local any_raid_module = se or ce or re or ge
             local function route_shown(route)
                 if route.group == "Foot" then return false end
-                if route.page == "overview" then return any_raid_module end
+                if route.page == "overview" then return any_raid_module or UI.route_has_folded(route, lv, of) end
                 if route.page == "strategy" then return se or UI.route_has_folded(route, lv, of) end
                 if route.page == "checks" then return ce or UI.route_has_folded(route, lv, of) end
                 if route.page == "groups" then return ge or UI.route_has_folded(route, lv, of) end
@@ -8129,6 +8177,10 @@ function UI.create_main(api, ui_prefs, on_action)
                     local cv = v.calendar_view or (extra.ui_prefs and extra.ui_prefs.calendar_view) or "list"
                     active_key = cv == "month" and has_data and "month" or "list"
                 end
+            elseif active_page == "overview" then
+                local list = extra.overview_tabs
+                if list then for i = 1, #list do push("overview", list[i].key, list[i].label) end end
+                if not v.sub then active_key = extra.overview_active end
             elseif active_page == "strategy" then
                 local list = extra.strategy_tabs
                 if list then for i = 1, #list do push("strategy", list[i].key, list[i].label) end end
@@ -9382,6 +9434,8 @@ function UI.create_main(api, ui_prefs, on_action)
         Client.method(frame, "Hide")
 
         view = {
+            close_btn = close_btn,
+            header_cfg_btn = header_cfg_btn,
             end_raid_btn = end_raid_btn,
             frame = frame,
             proxy_open = false,
@@ -12430,6 +12484,630 @@ function UI.create_update_popup(api, on_dismiss)
     return built
 end
 
+local function utf8_cut_banner(str, cut)
+    if cut >= #str then return #str end
+    while cut > 0 do
+        local next_b = str:byte(cut + 1)
+        if not next_b or next_b < 128 or next_b >= 192 then break end
+        cut = cut - 1
+    end
+    return cut
+end
+
+local function trim_odd_pipe_banner(str)
+    local pipes, pos = 0, #str
+    while pos >= 1 and str:sub(pos, pos) == "|" do
+        pipes = pipes + 1
+        pos = pos - 1
+    end
+    return (pipes % 2 == 1) and str:sub(1, #str - 1) or str
+end
+
+local function fit_banner_subtitle(fs, text, max_w)
+    Client.method(fs, "SetText", text)
+    local measured = Client.method(fs, "GetUnboundedStringWidth") or Client.method(fs, "GetStringWidth")
+    local function fits(candidate)
+        Client.method(fs, "SetText", candidate)
+        local w = Client.method(fs, "GetUnboundedStringWidth") or Client.method(fs, "GetStringWidth")
+        if type(w) == "number" and w > 0 then
+            return (w * 1.07) <= max_w
+        end
+        return (#candidate * 6.5) <= max_w
+    end
+    if type(measured) == "number" and measured > 0 then
+        if (measured * 1.07) <= max_w then return text end
+    elseif (#text * 6.5) <= max_w then
+        return text
+    end
+    local lo, hi, best = 0, #text, "..."
+    while lo <= hi do
+        local mid = math.floor((lo + hi) / 2)
+        local cut = utf8_cut_banner(text, mid)
+        local prefix = trim_odd_pipe_banner((text:sub(1, cut):gsub("%s+$", "")))
+        local candidate = prefix .. "..."
+        if fits(candidate) then
+            best = candidate
+            lo = mid + 1
+        else
+            hi = mid - 1
+        end
+    end
+    Client.method(fs, "SetText", best)
+    return best
+end
+
+function UI.create_flight_news_banner(api, on_read, on_dismiss)
+    if not api.UIParent then return nil, "ui_parent_unavailable" end
+    local frame = Client.create_frame(api, "Frame", UI.FLIGHT_NEWS_NAME, api.UIParent)
+    if not frame then return nil, "flight_news_unavailable" end
+
+    local ok, built = Client.xcall(function()
+        local w, h, pad = UI.FLIGHT_NEWS_WIDTH, UI.FLIGHT_NEWS_HEIGHT, 14
+        local inner_w = w - (pad * 2)
+
+        Client.method(frame, "SetSize", w, h)
+        -- Stay below DIALOG so loot claims and claim retry always sit above this prompt.
+        Client.method(frame, "SetFrameStrata", "HIGH")
+        Client.method(frame, "EnableMouse", true)
+        Client.method(frame, "SetPoint", "TOP", api.UIParent, "TOP", 0, -150)
+
+        local bg = Client.safe_color_texture(frame, "BACKGROUND", unpack(C.panel))
+        if bg then Client.method(bg, "SetAllPoints", frame) end
+        local border = add_border(frame, Client.channels(C.bevel, 1))
+        local accent_stripe = Client.safe_color_texture(frame, "ARTWORK", unpack(C.brand))
+        if accent_stripe then
+            Client.method(accent_stripe, "SetPoint", "TOPLEFT", frame, "TOPLEFT", 1, -1)
+            Client.method(accent_stripe, "SetPoint", "BOTTOMLEFT", frame, "BOTTOMLEFT", 1, 1)
+            Client.method(accent_stripe, "SetWidth", 3)
+            if type(accent_stripe.SetSnapToPixelGrid) == "function" then Client.method(accent_stripe, "SetSnapToPixelGrid", true) end
+            if type(accent_stripe.SetTexelSnappingBias) == "function" then Client.method(accent_stripe, "SetTexelSnappingBias", 0) end
+        end
+
+        local title_fs = make_font(api, frame, "GameFontHighlight", "LEFT")
+        Client.apply_font(title_fs, T.type.body, true)
+        Client.method(title_fs, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -pad)
+        Client.method(title_fs, "SetWidth", 220)
+        Client.method(title_fs, "SetWordWrap", false)
+        Client.method(title_fs, "SetMaxLines", 1)
+        Client.method(title_fs, "SetText", "WoW News")
+        Client.safe_text_color(title_fs, unpack(C.ink))
+
+        local unread_fs = make_font(api, frame, "GameFontHighlightSmall", "RIGHT")
+        Client.apply_font(unread_fs, T.type.small)
+        Client.method(unread_fs, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -pad, -(pad + 1))
+        Client.method(unread_fs, "SetWidth", 116)
+        Client.method(unread_fs, "SetWordWrap", false)
+        Client.method(unread_fs, "SetMaxLines", 1)
+        Client.safe_text_color(unread_fs, unpack(C.brand))
+
+        local sub_fs = make_font(api, frame, "GameFontHighlightSmall", "LEFT")
+        Client.apply_font(sub_fs, T.type.small)
+        Client.method(sub_fs, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -38)
+        Client.method(sub_fs, "SetWidth", inner_w)
+        Client.method(sub_fs, "SetWordWrap", false)
+        Client.method(sub_fs, "SetMaxLines", 1)
+        Client.safe_text_color(sub_fs, unpack(C.mut))
+
+        local read_btn = make_button(api, frame, 96, UI.PAGE.ACTION_H, "Read news", "GameFontNormal", function()
+            if on_read then on_read() end
+        end)
+        Client.method(read_btn.button, "SetPoint", "BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, pad)
+        UI.set_primary(read_btn)
+
+        local dismiss_btn = make_button(api, frame, 84, UI.PAGE.ACTION_H, "Not now", "GameFontNormalSmall", function()
+            if on_dismiss then on_dismiss() end
+        end)
+        Client.method(dismiss_btn.button, "SetPoint", "RIGHT", read_btn.button, "LEFT", -8, 0)
+
+        Client.method(frame, "Hide")
+        UI.kit.dismissible(api, frame, on_dismiss)
+
+        local view = {
+            frame = frame,
+            bg = bg,
+            border = border,
+            accent_stripe = accent_stripe,
+            title_fs = title_fs,
+            unread_fs = unread_fs,
+            sub_fs = sub_fs,
+            read_btn = read_btn,
+            dismiss_btn = dismiss_btn,
+        }
+
+        function view:show() Client.method(frame, "Show") end
+        function view:hide() Client.method(frame, "Hide") end
+        function view:is_shown() return Client.method(frame, "IsShown") == true end
+        function view:render(unread, headline)
+            Client.method(unread_fs, "SetText", tostring(unread or 0) .. " unread")
+            local line = (type(headline) == "string" and headline ~= "") and headline or ""
+            fit_banner_subtitle(sub_fs, line, inner_w)
+        end
+
+        return view
+    end)
+
+    if not ok then
+        return nil, type(built) == "string" and built or "flight_news_build_failed"
+    end
+    return built
+end
+
+local function short_hub_name(name)
+    if type(name) ~= "string" then return "" end
+    local short = name:match("^([^,]+)") or name
+    return (short:gsub("%s+$", ""))
+end
+
+local function measure_flight_width(fs, text)
+    local measured = Client.method(fs, "GetUnboundedStringWidth") or Client.method(fs, "GetStringWidth")
+    if type(measured) == "number" and measured > 0 then return math.ceil(measured) end
+    return math.ceil(#(text or "") * 6.5)
+end
+
+local function format_flight_news_label(unread)
+    local n = type(unread) == "number" and math.floor(unread) or 0
+    if n > 9 then return "WoW News (9+)" end
+    if n > 0 then return "WoW News (" .. tostring(n) .. ")" end
+    return "WoW News"
+end
+
+function UI.create_flight_timer_bar(api, callbacks)
+    if not api.UIParent then return nil, "ui_parent_unavailable" end
+    local frame = Client.create_frame(api, "Frame", UI.FLIGHT_TIMER_NAME, api.UIParent)
+    if not frame then return nil, "flight_timer_unavailable" end
+
+    callbacks = type(callbacks) == "table" and callbacks or {}
+
+    local ok, built = Client.xcall(function()
+        local w, full_h, compact_h, pad = UI.FLIGHT_TIMER_WIDTH, UI.FLIGHT_TIMER_HEIGHT, UI.FLIGHT_TIMER_COMPACT_HEIGHT, 14
+        local inner_w = w - (pad * 2)
+
+        Client.method(frame, "SetSize", w, full_h)
+        -- Stay below DIALOG so loot claims and claim retry always sit above this bar.
+        Client.method(frame, "SetFrameStrata", "HIGH")
+        make_movable(frame)
+        Client.method(frame, "SetPoint", "TOP", api.UIParent, "TOP", 0, -150)
+        Client.method(frame, "SetScript", "OnDragStop", function(self)
+            Client.method(self, "StopMovingOrSizing")
+            local p, _, rel, x, y = Client.method(self, "GetPoint")
+            if p and x ~= nil and y ~= nil and callbacks.on_save_pos then
+                local raw = Store.clean_frame_pos({
+                    point = p,
+                    rel = rel or p,
+                    x = x,
+                    y = y,
+                })
+                if raw then
+                    local pos = Store.clean_frame_pos({
+                        point = raw.point,
+                        rel = raw.rel,
+                        x = Client.snap_pixel(self, raw.x),
+                        y = Client.snap_pixel(self, raw.y),
+                    })
+                    if pos then callbacks.on_save_pos(pos) end
+                end
+            end
+        end)
+
+        local bg = Client.safe_color_texture(frame, "BACKGROUND", unpack(C.rail))
+        if bg then Client.method(bg, "SetAllPoints", frame) end
+        local border = add_border(frame, Client.channels(C.bevel, 1))
+
+        local timer_fs = make_font(api, frame, "GameFontHighlight", "RIGHT")
+        Client.apply_font(timer_fs, T.type.body)
+        Client.method(timer_fs, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -pad, -10)
+        Client.method(timer_fs, "SetWidth", 68)
+        Client.method(timer_fs, "SetWordWrap", false)
+        Client.method(timer_fs, "SetMaxLines", 1)
+        Client.safe_text_color(timer_fs, unpack(C.mut))
+
+        local origin_fs = make_font(api, frame, "GameFontHighlight", "LEFT")
+        Client.apply_font(origin_fs, T.type.body)
+        Client.method(origin_fs, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -10)
+        Client.method(origin_fs, "SetWordWrap", false)
+        Client.method(origin_fs, "SetMaxLines", 1)
+        Client.safe_text_color(origin_fs, unpack(C.mut))
+
+        local arrow_fs = make_font(api, frame, "GameFontHighlight", "LEFT")
+        Client.apply_font(arrow_fs, T.type.body)
+        Client.method(arrow_fs, "SetPoint", "LEFT", origin_fs, "RIGHT", 0, 0)
+        Client.method(arrow_fs, "SetWordWrap", false)
+        Client.method(arrow_fs, "SetMaxLines", 1)
+        Client.method(arrow_fs, "SetText", " > ")
+        Client.safe_text_color(arrow_fs, unpack(C.dim))
+
+        local dest_fs = make_font(api, frame, "GameFontHighlight", "LEFT")
+        Client.apply_font(dest_fs, T.type.body, true)
+        Client.method(dest_fs, "SetPoint", "LEFT", arrow_fs, "RIGHT", 0, 0)
+        Client.method(dest_fs, "SetPoint", "RIGHT", timer_fs, "LEFT", -8, 0)
+        Client.method(dest_fs, "SetWordWrap", false)
+        Client.method(dest_fs, "SetMaxLines", 1)
+        Client.safe_text_color(dest_fs, unpack(C.ink))
+
+        local bar = UI.make_bar(api, frame, inner_w, 6, {track = C.lift, no_lead = true})
+        if bar then
+            bar:set_color(unpack(C.brand))
+            Client.method(bar.frame, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -37)
+            bar:set_fill_shown(false)
+            bar:set_ratio(0)
+        end
+
+        local badge = Client.create_frame(api, "Frame", nil, frame)
+        Client.method(badge, "SetSize", 20, 20)
+        Client.method(badge, "SetFrameLevel", ((bar and Client.method(bar.frame, "GetFrameLevel")) or 1) + 2)
+        if bar then
+            Client.method(badge, "SetPoint", "CENTER", bar.frame, "LEFT", 10, 0)
+        end
+        local badge_bg = Client.safe_color_texture(badge, "BACKGROUND", unpack(C.panel))
+        if badge_bg then Client.method(badge_bg, "SetAllPoints", badge) end
+        local badge_border = add_border(badge, unpack(C.brand))
+        local badge_icon = Client.safe_icon_texture(badge, "ARTWORK")
+        if badge_icon then
+            Client.method(badge_icon, "SetPoint", "TOPLEFT", badge, "TOPLEFT", 1, -1)
+            Client.method(badge_icon, "SetPoint", "BOTTOMRIGHT", badge, "BOTTOMRIGHT", -1, 1)
+            Client.method(badge_icon, "SetTexCoord", 0.08, 0.92, 0.08, 0.92)
+        end
+        Client.method(badge, "Hide")
+
+        local news_btn = make_button(api, frame, 112, UI.PAGE.ACTION_H, "WoW News", "GameFontNormalSmall", function()
+            if callbacks.on_news then callbacks.on_news() end
+        end)
+        Client.method(news_btn.button, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -58)
+
+        local land_btn = make_button(api, frame, UI.PAGE.ACTION_H, UI.PAGE.ACTION_H, "", "GameFontNormalSmall", function()
+            if callbacks.on_land_early then callbacks.on_land_early() end
+        end)
+        style_choice_button(land_btn, "action", false)
+        land_btn.icon = make_icon(land_btn.button, "land", 14)
+        if land_btn.icon then
+            Client.method(land_btn.icon, "SetVertexColor", unpack(C.brand))
+        end
+        Client.method(land_btn.button, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -pad, -58)
+        Client.method(land_btn.button, "SetMotionScriptsWhileDisabled", true)
+        local function show_land_tip(owner)
+            local title = land_btn._stopping and "Stopping..." or "Land early"
+            local body = land_btn._stopping
+                and "Landing at the next stop."
+                or "Come down at the next stop on the way."
+            Client.info_tooltip(api, owner, title, {
+                {left = body, color = C.dim, wrap = true},
+            })
+        end
+        land_btn.show_tip = show_land_tip
+        Client.method(land_btn.button, "SetScript", "OnEnter", show_land_tip)
+        Client.method(land_btn.button, "SetScript", "OnLeave", function()
+            Client.hide_item_tooltip(api)
+        end)
+        Client.method(land_btn.button, "Hide")
+
+        local st = {
+            active = nil,
+            last_flight = nil,
+            last_sec = nil,
+            last_badge_x = nil,
+            last_show_news = nil,
+            last_unread = nil,
+            last_can_land = nil,
+            last_stopping = nil,
+            last_h = full_h,
+            tick_active = false,
+            pos_applied = false,
+        }
+
+        local function stop_tick()
+            st.tick_active = false
+            Client.method(frame, "SetScript", "OnUpdate", nil)
+        end
+
+        local function position_badge(ratio)
+            if not badge or not bar then return end
+            local bx = math.max(10, math.min(inner_w - 10, ratio * inner_w))
+            if bx ~= st.last_badge_x then
+                st.last_badge_x = bx
+                Client.method(badge, "SetPoint", "CENTER", bar.frame, "LEFT", bx, 0)
+            end
+        end
+
+        local function update_display()
+            local f = st.active
+            if not f then return end
+            local elapsed_s = math.max(0, Client.uptime(api) - (f.started_at or 0))
+            local dur = f.duration
+            if dur and dur > 0 then
+                local rem = math.max(0, math.ceil(dur - elapsed_s))
+                local ratio = math.max(0, math.min(1, elapsed_s / dur))
+                if bar then bar:set_ratio(ratio) end
+                position_badge(ratio)
+                if rem ~= st.last_sec then
+                    st.last_sec = rem
+                    Client.method(timer_fs, "SetText", string.format("%d:%02d", math.floor(rem / 60), rem % 60))
+                end
+            else
+                local sec = math.floor(elapsed_s)
+                if sec ~= st.last_sec then
+                    st.last_sec = sec
+                    Client.method(timer_fs, "SetText", string.format("%d:%02d", math.floor(sec / 60), sec % 60))
+                end
+            end
+        end
+
+        local function on_flight_tick()
+            if Client.method(frame, "IsShown") ~= true or not st.active then
+                stop_tick()
+                return
+            end
+            local on_taxi, taxi_ok = Client.on_taxi(api)
+            if not taxi_ok then
+                update_display()
+                return
+            end
+            if not on_taxi then
+                stop_tick()
+                if callbacks.on_landed then callbacks.on_landed() end
+                return
+            end
+            update_display()
+        end
+
+        local function sync_height()
+            local target_h = (st.last_show_news or st.last_can_land) and full_h or compact_h
+            if target_h ~= st.last_h then
+                st.last_h = target_h
+                Client.method(frame, "SetHeight", target_h)
+            end
+        end
+
+        local function apply_news_button(show_news, unread)
+            local want_show = show_news ~= false
+            local n = type(unread) == "number" and math.max(0, math.floor(unread)) or 0
+            if want_show ~= st.last_show_news or n ~= st.last_unread then
+                st.last_show_news = want_show
+                st.last_unread = n
+                if want_show then
+                    Client.method(news_btn.label, "SetText", format_flight_news_label(n))
+                    if n > 0 then
+                        UI.set_primary(news_btn)
+                    else
+                        style_choice_button(news_btn, "action", false)
+                    end
+                    Client.method(news_btn.button, "Show")
+                else
+                    Client.method(news_btn.button, "Hide")
+                end
+                sync_height()
+            end
+        end
+
+        local function apply_land_button(can_land, stopping)
+            local want_show = can_land == true
+            local want_stop = stopping == true
+            if want_show ~= st.last_can_land or want_stop ~= st.last_stopping then
+                st.last_can_land = want_show
+                st.last_stopping = want_stop
+                land_btn._stopping = want_stop
+                if want_show then
+                    Client.method(land_btn.button, "Show")
+                    Client.method(land_btn.button, want_stop and "Disable" or "Enable")
+                    Client.method(land_btn.button, "SetAlpha", want_stop and 0.45 or 1)
+                    if land_btn.icon then
+                        Client.method(land_btn.icon, "SetVertexColor", unpack(want_stop and C.mut or C.brand))
+                    end
+                    if Client.tooltip_owned(api, land_btn.button) then
+                        show_land_tip(land_btn.button)
+                    end
+                else
+                    if Client.tooltip_owned(api, land_btn.button) then
+                        Client.hide_item_tooltip(api)
+                    end
+                    Client.method(land_btn.button, "Hide")
+                end
+                sync_height()
+            end
+        end
+
+        Client.method(frame, "HookScript", "OnHide", function()
+            Client.method(frame, "StopMovingOrSizing")
+            stop_tick()
+            if Client.tooltip_owned(api, land_btn.button) then
+                Client.hide_item_tooltip(api)
+            end
+        end)
+
+        Client.method(frame, "Hide")
+
+        local view = {
+            frame = frame,
+            bg = bg,
+            border = border,
+            origin_fs = origin_fs,
+            arrow_fs = arrow_fs,
+            dest_fs = dest_fs,
+            timer_fs = timer_fs,
+            bar = bar,
+            badge = badge,
+            badge_border = badge_border,
+            badge_icon = badge_icon,
+            news_btn = news_btn,
+            land_btn = land_btn,
+        }
+
+        function view:show() Client.method(frame, "Show") end
+        function view:hide()
+            stop_tick()
+            st.active = nil
+            st.last_flight = nil
+            st.last_sec = nil
+            st.last_badge_x = nil
+            if Client.tooltip_owned(api, land_btn.button) then
+                Client.hide_item_tooltip(api)
+            end
+            Client.method(badge, "Hide")
+            if bar then
+                bar:set_fill_shown(false)
+                bar:set_ratio(0)
+            end
+            Client.method(frame, "Hide")
+        end
+        function view:is_shown() return Client.method(frame, "IsShown") == true end
+        function view:restore_position(pos)
+            local valid = Store.clean_frame_pos(pos)
+            Client.method(frame, "ClearAllPoints")
+            if valid then
+                Client.method(frame, "SetPoint", valid.point, api.UIParent, valid.rel, valid.x, valid.y)
+            else
+                Client.method(frame, "SetPoint", "TOP", api.UIParent, "TOP", 0, -150)
+            end
+            st.pos_applied = true
+        end
+        function view:reset_position()
+            view:restore_position(nil)
+        end
+        function view:set_unread(unread, show_news)
+            apply_news_button(show_news ~= false, unread)
+        end
+        function view:sync(flight, opts)
+            if not flight then
+                view:hide()
+                return
+            end
+            opts = type(opts) == "table" and opts or {}
+            if not st.pos_applied then
+                view:restore_position(opts.pos)
+            end
+            st.active = flight
+            if flight ~= st.last_flight then
+                st.last_flight = flight
+                st.last_sec = nil
+                st.last_badge_x = nil
+                local has_route = type(flight.origin) == "string" and flight.origin ~= ""
+                    and type(flight.dest) == "string" and flight.dest ~= ""
+                Client.method(dest_fs, "ClearAllPoints")
+                if has_route then
+                    local short_o = short_hub_name(flight.origin)
+                    local short_d = short_hub_name(flight.dest)
+                    Client.method(origin_fs, "SetText", short_o)
+                    local ow = measure_flight_width(origin_fs, short_o)
+                    Client.method(origin_fs, "SetWidth", math.min(132, math.max(12, ow + 2)))
+                    Client.method(origin_fs, "Show")
+                    Client.method(arrow_fs, "Show")
+                    Client.method(dest_fs, "SetPoint", "LEFT", arrow_fs, "RIGHT", 0, 0)
+                    Client.method(dest_fs, "SetPoint", "RIGHT", timer_fs, "LEFT", -8, 0)
+                    Client.method(dest_fs, "SetText", short_d)
+                else
+                    Client.method(origin_fs, "Hide")
+                    Client.method(arrow_fs, "Hide")
+                    Client.method(dest_fs, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -10)
+                    Client.method(dest_fs, "SetPoint", "RIGHT", timer_fs, "LEFT", -8, 0)
+                    Client.method(dest_fs, "SetText", "On a flight path")
+                end
+                local has_dur = type(flight.duration) == "number" and flight.duration > 0
+                Client.method(timer_fs, "ClearAllPoints")
+                if has_dur then
+                    Client.apply_font(timer_fs, T.type.title, false, true)
+                    Client.method(timer_fs, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -pad, -7)
+                    Client.safe_text_color(timer_fs, unpack(C.brand))
+                else
+                    Client.apply_font(timer_fs, T.type.body, false, true)
+                    Client.method(timer_fs, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -pad, -10)
+                    Client.safe_text_color(timer_fs, unpack(C.mut))
+                end
+                if bar then
+                    bar:set_fill_shown(has_dur)
+                    if not has_dur then bar:set_ratio(0) end
+                end
+                if has_dur then
+                    local faction = flight.faction or Client.player_faction(api)
+                    local icon_path = faction == "Horde"
+                        and "Interface\\Icons\\Ability_Mount_Wyvern_01"
+                        or "Interface\\Icons\\Ability_Mount_Gryphon_01"
+                    if badge_icon then Client.method(badge_icon, "SetTexture", icon_path) end
+                    Client.method(badge, "Show")
+                else
+                    Client.method(badge, "Hide")
+                end
+            end
+            apply_news_button(opts.show_news ~= false, opts.unread)
+            local can_land = opts.show_land_early ~= false and Client.can_request_early_landing(api)
+            apply_land_button(can_land, flight.early_landing == true)
+            if Client.method(frame, "IsShown") ~= true then
+                Client.method(frame, "Show")
+            end
+            update_display()
+            if not st.tick_active then
+                st.tick_active = true
+                Client.method(frame, "SetScript", "OnUpdate", on_flight_tick)
+            end
+        end
+
+        return view
+    end)
+
+    if not ok then
+        return nil, type(built) == "string" and built or "flight_timer_build_failed"
+    end
+    return built
+end
+
+function UI.create_flight_news_reader(api, on_close)
+    if not api.UIParent then return nil, "ui_parent_unavailable" end
+    local frame = Client.create_frame(api, "Frame", UI.FLIGHT_NEWS_READER_NAME, api.UIParent)
+    if not frame then return nil, "flight_news_reader_unavailable" end
+
+    local ok, built = Client.xcall(function()
+        local w, h, pad = UI.FLIGHT_NEWS_READER_WIDTH, UI.FLIGHT_NEWS_READER_HEIGHT, 14
+        local body_top = UI.HEAD_H + 8
+        local body_h = h - body_top - 44
+
+        Client.method(frame, "SetSize", w, h)
+        -- Stay below DIALOG so loot claims and claim retry always sit above this reader.
+        Client.method(frame, "SetFrameStrata", "HIGH")
+        make_movable(frame)
+        Client.method(frame, "SetPoint", "CENTER", api.UIParent, "CENTER", 0, -10)
+
+        local title_fs, close_btn = UI.make_head(api, frame, "WoW News", on_close)
+        if frame.qmBorder then set_border_color(frame.qmBorder, unpack(C.bevel)) end
+
+        local body = Client.create_frame(api, "Frame", nil, frame)
+        Client.method(body, "SetPoint", "TOPLEFT", frame, "TOPLEFT", pad, -body_top)
+        Client.method(body, "SetSize", UI.PAGE.W, body_h)
+
+        local status = make_font(api, frame, "GameFontHighlightSmall", "LEFT")
+        Client.apply_font(status, T.type.small)
+        Client.method(status, "SetPoint", "BOTTOMLEFT", frame, "BOTTOMLEFT", pad, 18)
+        Client.method(status, "SetWidth", UI.PAGE.W - 88)
+        Client.method(status, "SetWordWrap", false)
+        Client.safe_text_color(status, unpack(C.mut))
+
+        local prev_btn = make_button(api, frame, 32, UI.PAGE.ACTION_H, "<", nil, nil)
+        Client.method(prev_btn.button, "SetPoint", "BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(pad + 36), 12)
+        local next_btn = make_button(api, frame, 32, UI.PAGE.ACTION_H, ">", nil, nil)
+        Client.method(next_btn.button, "SetPoint", "BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, 12)
+
+        Client.method(frame, "Hide")
+        UI.kit.dismissible(api, frame, on_close)
+
+        return {
+            frame = frame,
+            border = frame.qmBorder,
+            title_fs = title_fs,
+            close_btn = close_btn,
+            body = body,
+            status = status,
+            prev_btn = prev_btn,
+            next_btn = next_btn,
+            width = UI.PAGE.W,
+            body_top = body_top,
+            body_h = body_h,
+            pad = pad,
+        }
+    end)
+
+    if not ok then
+        return nil, type(built) == "string" and built or "flight_news_reader_build_failed"
+    end
+    return built
+end
+
 -- Plain frames keep strategy text available during combat.
 local STRATEGY_MUTED = LP.CODE.dim
 UI.STRATEGY_EDIT_HINT = "Type { for a marker, @ for a player, / for a line type."
@@ -12971,19 +13649,21 @@ function UI.create_strategy(api, prefs, source, send)
     -- Controls on the right of the header. They show on mouse-over (and stay visible while menus are open or unlocked).
     local close = make_close_button(api, frame, 20, function() Client.method(frame, "Hide") end,
         {"Hide", "Type /qm strategy to show the window again."})
+    view.close = close
     local gear = make_button(api, frame, 20, 20, "", nil, function()
         if source.open_window_settings then source.open_window_settings("strategy") end
     end)
-    make_icon(gear.button, "gear")
+    style_choice_button(gear, "action", false)
+    local gear_icon = make_icon(gear.button, "gear")
+    gear.icon = gear_icon
     view.gear = gear
     local lock_btn = make_button(api, frame, 20, 20, "", nil, function()
         view:set_locked(not view.locked)
     end)
+    style_choice_button(lock_btn, "action", false)
     local lock_icon = make_icon(lock_btn.button, "lock")
-    for _, control in ipairs({gear, lock_btn}) do
-        for _, part in ipairs({control.border, control.glow}) do set_border_color(part, Client.channels(C.black, 0)) end
-        set_bg_color(control.bg, Client.channels(C.black, 0))
-    end
+    lock_btn.icon = lock_icon
+    view.lock_btn = lock_btn
     local edit = make_button(api, frame, 36, 20, "Edit", nil, function()
         if view.selected and source.open_editor then source.open_editor(view.selected) end
     end)
@@ -13046,12 +13726,19 @@ function UI.create_strategy(api, prefs, source, send)
         if control_wait >= 0.15 then control_wait = 0; view:update_controls() end
     end)
     for _, spec in ipairs({{edit.button, "Edit the strategy", "Opens the editor in the hub. Only the raid lead and assistants can edit."},
-        {gear.button, "Window settings", "Open opacity, font, and layout settings."},
         {chip.button, "Lines to show", "Choose the lines that this window shows. The full plan stays in the hub."},
         {done.button, "Lock all Quartermaster windows"}}) do
         Client.method(spec[1], "SetScript", "OnEnter", function(owner) Client.strategy_tooltip(api, owner, spec[2], spec[3]) end)
         Client.method(spec[1], "SetScript", "OnLeave", function() Client.hide_item_tooltip(api) end)
     end
+    Client.method(gear.button, "SetScript", "OnEnter", function(owner)
+        if gear_icon then Client.method(gear_icon, "SetVertexColor", unpack(C.ink)) end
+        Client.strategy_tooltip(api, owner, "Window settings", "Open opacity, font, and layout settings.")
+    end)
+    Client.method(gear.button, "SetScript", "OnLeave", function()
+        if gear_icon then Client.method(gear_icon, "SetVertexColor", unpack(C.mut)) end
+        Client.hide_item_tooltip(api)
+    end)
     local lock_hovered = false
     local function paint_lock()
         local color = not view.locked and C.brandHover or lock_hovered and C.ink or C.mut
@@ -13135,8 +13822,9 @@ function UI.create_strategy(api, prefs, source, send)
         local over = Client.method(frame, "IsMouseOver") == true or menu_open
         local moving = not self.locked
         local on_lock = moving or over
-        local can_edit = not moving and over and self.selected ~= nil
+        local has_edit_slot = not moving and self.selected ~= nil
             and source.can_edit ~= nil and source.can_edit() == true
+        local can_edit = over and has_edit_slot
         local on_close = not moving and over
         local on_gear = moving or over
         local on_chip = not moving and (over or self.filter ~= "all")
@@ -13145,7 +13833,7 @@ function UI.create_strategy(api, prefs, source, send)
         local plain_title = (Client.method(title, "GetText") or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
         local st = self._ctrl_state
         if st and st.w == width and st.moving == moving and st.l == on_lock and st.c == on_close
-            and st.g == on_gear and st.e == can_edit and st.ch == on_chip
+            and st.g == on_gear and st.he == has_edit_slot and st.e == can_edit and st.ch == on_chip
             and st.gr == on_grip and st.t == plain_title
         then
             return
@@ -13168,8 +13856,8 @@ function UI.create_strategy(api, prefs, source, send)
             end
         end
         if not st then st = {}; self._ctrl_state = st end
-        st.w, st.moving, st.l, st.c, st.g, st.e, st.ch, st.gr, st.t =
-            width, moving, on_lock, on_close, on_gear, can_edit, on_chip, on_grip, plain_title
+        st.w, st.moving, st.l, st.c, st.g, st.he, st.e, st.ch, st.gr, st.t =
+            width, moving, on_lock, on_close, on_gear, has_edit_slot, can_edit, on_chip, on_grip, plain_title
         local function place_right(control, rx, on)
             if on then
                 local was = Client.method(control.button, "IsShown") == true
@@ -13192,20 +13880,39 @@ function UI.create_strategy(api, prefs, source, send)
         place_right(gear, -52, on_gear)
         place_right(done, -76, moving)
         place_right(edit, -76, can_edit)
-        -- Reserve full right-hand hover chrome width so title and filter chip stay completely stationary on hover.
+        -- Reserve full right-hand hover chrome width and the locked filter chip slot so title and filter chip stay completely stationary on hover.
         local title_x = moving and 26 or 10
-        local right_reserved = 128
-        local chip_w = 82
-        local max_title_w = math.max(40, width - title_x - right_reserved - (on_chip and (chip_w + 14) or 8))
+        local right_reserved = moving and 128 or (has_edit_slot and 116 or 76)
+        local avail = math.max(24, width - title_x - right_reserved)
         local measured_title = Client.method(title, "GetUnboundedStringWidth") or Client.method(title, "GetStringWidth")
         if not measured_title or measured_title <= 0 then measured_title = #plain_title * 8 end
-        local title_w = math.max(24, math.min(math.ceil(measured_title) + 2, max_title_w))
+        local raw_title_w = math.max(24, math.ceil(measured_title) + 2)
+        local reserve_chip = not moving
+        local title_w, chip_w, chip_gap
+        if reserve_chip then
+            chip_gap = avail >= 132 and 10 or 6
+            local budget = math.max(36, avail - chip_gap)
+            local min_chip_w = math.min(64, math.floor(budget * 0.58))
+            local max_title_w = math.max(24, budget - 82)
+            if raw_title_w <= max_title_w then
+                title_w = raw_title_w
+                chip_w = 82
+            else
+                local target_title_w = math.min(raw_title_w, math.max(max_title_w, math.min(40, budget - min_chip_w)))
+                title_w = math.max(24, math.min(target_title_w, budget - min_chip_w))
+                chip_w = math.max(min_chip_w, math.min(82, budget - title_w))
+            end
+        else
+            title_w = math.min(raw_title_w, avail)
+        end
         Client.method(title, "SetWidth", title_w)
         if on_chip then
             local was = Client.method(chip.button, "IsShown") == true
+            Client.method(chip.button, "SetWidth", chip_w)
+            Client.method(chip.label, "SetWidth", math.max(16, chip_w - 24))
             Client.method(chip.button, "Show")
             Client.method(chip.button, "ClearAllPoints")
-            Client.method(chip.button, "SetPoint", "TOPLEFT", frame, "TOPLEFT", title_x + title_w + 10, -4)
+            Client.method(chip.button, "SetPoint", "TOPLEFT", frame, "TOPLEFT", title_x + title_w + chip_gap, -4)
             if not moving and not was then
                 Client.play_fade_in(api, chip.button, 0.08)
             else

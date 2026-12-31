@@ -2,8 +2,10 @@ local _, ns = ...
 local Ops, Client, UI = ns.GuildOps, ns.ClientAdapter, ns.UI
 local K, call = UI.kit, Client.method
 local C, T = K.tokens.color, K.tokens
-local PRICE_X = {26, 214, 246, 278, 341, 404, 448}
-local PRICE_W = {185, 29, 29, 60, 60, 41, 112}
+local PRICE_X = {21, 208, 240, 272, 335, 398, 442}
+local PRICE_W = {184, 29, 29, 60, 60, 41, 112}
+local ENCHANT = {slot_w = 72, pip_x = 84, pip_w = 4, pip_h = 10, item_off = 84, gap = 5}
+local MENU_TOGGLED = {}
 
 local ICONS = {
     Closeout = "checks", Bench = "groups", Summons = "timer", Duties = "strategy", Autopsy = "recap", Survival = "recap",
@@ -24,7 +26,7 @@ local EMPTY_SPEC = {
     Bounties = {title = "Nobody has posted a goal", body = "Post the first one. Guildmates can join your run.", cta = "Add a goal"},
     Coach = {title = "No coach goals yet", body = "Your 28-day goals and your last three raids show here."},
     Market = {title = "No prices yet", body = "Prices arrive after the next guild data update."},
-    Bank = {title = "No shared stock", body = "A bank officer shares stock from Settings."},
+    Bank = {title = "No shared stock", body = "An officer scans the guild bank in game to share stock."},
     Lockouts = {title = "Nobody has shared a lockout", body = "Share yours, and the guild can plan a run around it.", cta = "Share my lockouts"},
     Directory = {title = "No directory yet", body = "Mains and alts arrive after the next guild data update."},
     News = {title = "Nothing new", body = "Class changes and guild news show here."},
@@ -58,6 +60,118 @@ local function tone_color(name)
     if name == "brand" or name == "accent" then return C.accent end
     if name == "info" then return C.info end
     return C.ink
+end
+
+local NO_TOOLTIP_KIND = {
+    controls = true, section = true, swap_bar = true, sim_bar = true, sim_cards = true,
+    empty_row = true, quiet_link = true, timeline = true, passport_resist = true,
+    passport_metrics = true, news_card = true, news_bar = true, news_head = true,
+    news_h2 = true, news_h3 = true, news_bullet = true, news_body = true,
+    news_read_toggle = true,
+}
+
+local function resolve_tip_lines(raw, with_header)
+    if type(raw) ~= "table" or #raw == 0 then return nil end
+    local out = {}
+    if with_header then
+        out[1] = {left = " "}
+        out[2] = {left = "Quartermaster", color = tone_color("brand")}
+    end
+    for i = 1, #raw do
+        local e = raw[i]
+        if type(e) == "table" then
+            local c = type(e.color) == "table" and e.color or (e.tone and tone_color(e.tone) or C.ink)
+            local rc = type(e.right_color) == "table" and e.right_color or (e.right_tone and tone_color(e.right_tone) or nil)
+            out[#out + 1] = {left = e.left, right = e.right, color = c, right_color = rc, wrap = e.wrap == true}
+        elseif type(e) == "string" then
+            out[#out + 1] = {left = e, color = C.ink}
+        end
+    end
+    return out
+end
+
+local function enchant_tooltip(api, hover_frame)
+    local item = hover_frame and hover_frame._enchant
+    if not item or not item.item_id then return end
+    Client.show_item_tooltip(api, hover_frame, item.item_id)
+    Client.append_tooltip(api, {
+        {left = " "},
+        {left = "Quartermaster", color = tone_color("brand")},
+        {left = tostring(item.slot or "Slot") .. " has no enchant", color = tone_color("warn")},
+    })
+end
+
+local function row_tooltip(api, slot)
+    local row = slot and slot.row
+    if not row then return end
+    local m = row.meta or {}
+    local k = m.kind or "default"
+    if m.header == true or NO_TOOLTIP_KIND[k] then return end
+
+    if ((k == "table_row" or k == "catalog_row" or k == "checklist") and m.item_id) then
+        Client.show_item_tooltip(api, slot.frame, m.item_id)
+        local extra = resolve_tip_lines(m.tip, true)
+        if extra then Client.append_tooltip(api, extra) end
+        return
+    end
+
+    if type(m.tip) == "table" and #m.tip > 0 then
+        local title = m.tip_title or m.p_name or m.run_title or m.label or row.title or ""
+        Client.info_tooltip(api, slot.frame, title, resolve_tip_lines(m.tip, false))
+        return
+    end
+
+    local truncated = {}
+    local function check_fs(fs)
+        if not fs or call(fs, "IsShown") ~= true or call(fs, "IsTruncated") ~= true then return end
+        local txt = call(fs, "GetText")
+        if type(txt) == "string" and txt ~= "" then
+            truncated[#truncated + 1] = txt
+        end
+    end
+    check_fs(slot.title)
+    check_fs(slot.body)
+    check_fs(slot.hero)
+    check_fs(slot.right_fs)
+    check_fs(slot.tag)
+    for i = 1, #slot.cols do check_fs(slot.cols[i]) end
+    for i = 1, #slot.sub_cols do check_fs(slot.sub_cols[i]) end
+    if #truncated == 0 then return end
+
+    local title
+    if slot.title and call(slot.title, "IsShown") == true then
+        local t = call(slot.title, "GetText")
+        if type(t) == "string" and t ~= "" then title = t end
+    end
+    if not title and slot.cols[1] and call(slot.cols[1], "IsShown") == true then
+        local t = call(slot.cols[1], "GetText")
+        if type(t) == "string" and t ~= "" then title = t end
+    end
+    if not title then
+        title = (type(row.title) == "string" and row.title ~= "" and row.title) or truncated[1]
+    end
+    local seen = {[title] = true}
+    local lines = {}
+    for i = 1, #truncated do
+        local txt = truncated[i]
+        if not seen[txt] then
+            seen[txt] = true
+            lines[#lines + 1] = {left = txt, color = C.dim, wrap = true}
+        end
+    end
+    Client.info_tooltip(api, slot.frame, title, #lines > 0 and lines or nil)
+end
+
+local function slot_tooltip_owner(api, slot)
+    if not slot then return nil end
+    if Client.tooltip_owned(api, slot.frame) then return "slot" end
+    local hovers = slot.cards and slot.cards[2] and slot.cards[2].enchant_hovers
+    if hovers then
+        for i = 1, #hovers do
+            if Client.tooltip_owned(api, hovers[i]) then return i end
+        end
+    end
+    return nil
 end
 
 local function make_btn(api, parent, w, h, text, click)
@@ -205,20 +319,17 @@ local function passport_metrics_card_height(m)
     local list = (m and m.enchants) or {}
     if #list == 0 then return 110 end
     local inner_w = math.floor((UI.PAGE.W - 8) / 2) - 20
+    local item_w = math.max(80, inner_w - ENCHANT.item_off)
     local ly = 52
     for i = 1, #list do
-        local line_txt = (list[i].slot or "") .. ": " .. (list[i].name or "")
-        local lh = math.max(14, wrap_lines(line_txt, inner_w, 5.4) * 14)
-        ly = ly + lh + 2
+        local lh = math.max(14, wrap_lines(list[i].name or "", item_w, 5.4) * 14)
+        ly = ly + lh + ENCHANT.gap
     end
-    return math.max(110, (ly - 2) + 14)
+    return math.max(110, (ly - ENCHANT.gap) + 14)
 end
 
 local function news_badge_text(m)
-    local date = type(m and m.date) == "string" and m.date or ""
-    if m and m.mine and date ~= "" then return "Your class · " .. date end
-    if m and m.mine then return "Your class" end
-    return date
+    return type(m and m.date) == "string" and m.date or ""
 end
 
 local function trim_odd_pipe(str)
@@ -259,19 +370,34 @@ local function truncate_for_lines(text, width_px, char_px, max_lines)
     return trimmed .. "..."
 end
 
-local function news_card_layout(row, width, title_fs, body_fs, tag_fs)
+local function news_card_layout(row, width, title_fs, body_fs, tag_fs, chip_fs)
     local m = row and row.meta or {}
-    local badge = news_badge_text(m)
-    local tag_w = 0
-    if badge ~= "" then
-        if tag_fs then
-            call(tag_fs, "SetText", badge)
-            tag_w = math.min(144, math.max(46, math.ceil(measure_width(tag_fs, badge, 5.8) * 1.07) + 4))
+    local is_read = m.read == true
+    local is_mine = m.mine == true
+    local title_x = is_read and 12 or 26
+    local date = news_badge_text(m)
+    local chip_w = 0
+    if is_mine then
+        if chip_fs then
+            Client.apply_font(chip_fs, T.type.smallBold, false, true)
+            call(chip_fs, "SetText", "Your class")
+            chip_w = math.min(112, math.max(68, math.ceil(measure_width(chip_fs, "Your class", 6.2) * 1.07) + 12))
         else
-            tag_w = math.min(144, math.max(46, math.ceil(#badge * 6.2) + 4))
+            chip_w = 68
         end
     end
-    local title_w = tag_w > 0 and math.max(120, width - 24 - tag_w - 8) or (width - 24)
+    local tag_w = 0
+    if date ~= "" then
+        if tag_fs then
+            Client.apply_font(tag_fs, T.type.small, false, true)
+            call(tag_fs, "SetText", date)
+            tag_w = math.min(96, math.max(46, math.ceil(measure_width(tag_fs, date, 5.8) * 1.07) + 4))
+        else
+            tag_w = math.min(96, math.max(46, math.ceil(#date * 6.2) + 4))
+        end
+    end
+    local right_reserved = (tag_w > 0 and (tag_w + 8) or 0) + (chip_w > 0 and (chip_w + 8) or 0)
+    local title_w = right_reserved > 0 and math.max(120, width - title_x - 12 - right_reserved) or (width - title_x - 12)
     local headline = truncate_for_lines(m.headline or (row and row.title) or "", title_w, 8.0, 2)
     local summary = m.summary or (row and row.text) or ""
     local title_lines
@@ -290,6 +416,7 @@ local function news_card_layout(row, width, title_fs, body_fs, tag_fs)
     local summary_h = 0
     if summary ~= "" then
         if body_fs then
+            Client.apply_font(body_fs, T.type.small, false, true)
             call(body_fs, "SetWidth", width - 24)
             call(body_fs, "SetWordWrap", true)
             call(body_fs, "SetText", summary)
@@ -303,14 +430,17 @@ local function news_card_layout(row, width, title_fs, body_fs, tag_fs)
     local card_h = math.max(summary_h > 0 and 68 or 52, content_h + 24)
     local top_y = math.max(10, math.floor((card_h - content_h) / 2 + 2))
     local body_y = top_y + title_h + 4
-    return card_h, top_y, body_y, title_w, tag_w, badge, headline, summary
+    return card_h, top_y, body_y, title_x, title_w, tag_w, chip_w, date, headline, summary
 end
 
-local function news_head_layout(row, width, title_fs, body_fs)
+local function news_head_layout(row, width, title_fs, body_fs, tag_fs)
     local m = row and row.meta or {}
     local inner_w = width - 24
     local headline = m.headline or (row and row.title) or ""
-    local meta_text = m.meta_text or (row and row.text) or ""
+    local meta_text = m.meta_text ~= nil and m.meta_text or (row and row.text) or ""
+    local meta_tag = type(m.meta_tag) == "string" and m.meta_tag or ""
+    local top_pad = m.cont and 2 or 12
+    local bottom_pad = m.more and 2 or 12
     local title_h
     if title_fs then
         Client.apply_font(title_fs, T.type.title, false, true)
@@ -323,27 +453,118 @@ local function news_head_layout(row, width, title_fs, body_fs)
     else
         title_h = wrap_lines(headline, inner_w, 8.0) * 20
     end
-    local meta_h = 0
-    if meta_text ~= "" then
+    local left_w, tag_w = 0, 0
+    local left_h, tag_h = 0, 0
+    if meta_text ~= "" and meta_tag ~= "" then
         if body_fs then
-            call(body_fs, "SetWidth", inner_w)
+            Client.apply_font(body_fs, T.type.small, false, true)
+            call(body_fs, "SetWordWrap", false)
+            call(body_fs, "SetText", meta_text)
+            left_w = math.min(140, math.max(46, math.ceil(measure_width(body_fs, meta_text, 5.8) * 1.07) + 4))
+        else
+            left_w = math.min(140, math.max(46, math.ceil(#meta_text * 6.2) + 4))
+        end
+        tag_w = math.max(120, inner_w - left_w - 12)
+    elseif meta_text ~= "" then
+        left_w = inner_w
+    elseif meta_tag ~= "" then
+        tag_w = inner_w
+    end
+    if meta_text ~= "" and left_w > 0 then
+        if body_fs then
+            Client.apply_font(body_fs, T.type.small, false, true)
+            call(body_fs, "SetWidth", left_w)
             call(body_fs, "SetWordWrap", true)
             call(body_fs, "SetText", meta_text)
-            local raw_mh = measure_wrapped_height(body_fs, meta_text, inner_w, 14, 5.4)
-            meta_h = math.max(1, math.ceil(raw_mh / 14)) * 14
+            local raw_mh = measure_wrapped_height(body_fs, meta_text, left_w, 14, 5.4)
+            left_h = math.max(1, math.ceil(raw_mh / 14)) * 14
         else
-            meta_h = wrap_lines(meta_text, inner_w, 5.4) * 14
+            left_h = wrap_lines(meta_text, left_w, 5.4) * 14
         end
     end
-    local meta_y = 12 + title_h + 4
-    local head_h = meta_h > 0 and (meta_y + meta_h + 12) or (12 + title_h + 12)
-    return head_h, meta_y, headline, meta_text
+    if meta_tag ~= "" and tag_w > 0 then
+        local tfs = tag_fs or body_fs
+        if tfs then
+            Client.apply_font(tfs, T.type.small, false, true)
+            call(tfs, "SetWidth", tag_w)
+            call(tfs, "SetWordWrap", true)
+            call(tfs, "SetText", meta_tag)
+            local raw_th = measure_wrapped_height(tfs, meta_tag, tag_w, 14, 5.4)
+            tag_h = math.max(1, math.ceil(raw_th / 14)) * 14
+        else
+            tag_h = wrap_lines(meta_tag, tag_w, 5.4) * 14
+        end
+    end
+    local meta_h = math.max(left_h, tag_h)
+    local meta_y = top_pad + title_h + 4
+    local head_h = meta_h > 0 and (meta_y + meta_h + bottom_pad) or (top_pad + title_h + bottom_pad)
+    return head_h, top_pad, meta_y, headline, meta_text, meta_tag, left_w, tag_w
 end
 
-local function news_body_layout(row, width, body_fs)
+local function news_h2_layout(row, width, title_fs)
     local m = row and row.meta or {}
     local inner_w = width - 24
-    local para = m.text or (row and row.text) or ""
+    local text = m.text or (row and row.text) or ""
+    local top_pad = m.cont and 2 or (m.first and 8 or 12)
+    local bottom_pad = m.more and 2 or 7
+    local text_h
+    if title_fs then
+        Client.apply_font(title_fs, T.type.title, false, true)
+        call(title_fs, "SetWidth", inner_w)
+        call(title_fs, "SetWordWrap", true)
+        call(title_fs, "SetMaxLines", 0)
+        call(title_fs, "SetText", text)
+        local raw_h = measure_wrapped_height(title_fs, text, inner_w, 20, 8.0)
+        text_h = math.max(1, math.ceil(raw_h / 20)) * 20
+    else
+        text_h = wrap_lines(text, inner_w, 8.0) * 20
+    end
+    return math.max(m.cont and 24 or 32, top_pad + text_h + bottom_pad), top_pad, text
+end
+
+local function news_h3_layout(row, width, title_fs)
+    local m = row and row.meta or {}
+    local inner_w = width - 24
+    local text = m.text or (row and row.text) or ""
+    local top_pad = m.cont and 2 or (m.first and 6 or 8)
+    local bottom_pad = m.more and 2 or 4
+    local text_h
+    if title_fs then
+        Client.apply_font(title_fs, T.type.body, true, true)
+        call(title_fs, "SetWidth", inner_w)
+        call(title_fs, "SetWordWrap", true)
+        call(title_fs, "SetMaxLines", 0)
+        call(title_fs, "SetText", text)
+        local raw_h = measure_wrapped_height(title_fs, text, inner_w, 16, 6.2)
+        text_h = math.max(1, math.ceil(raw_h / 16)) * 16
+    else
+        text_h = wrap_lines(text, inner_w, 6.2) * 16
+    end
+    return math.max(m.cont and 20 or 26, top_pad + text_h + bottom_pad), top_pad, text
+end
+
+local function news_bullet_layout(row, width, body_fs)
+    local m = row and row.meta or {}
+    local inner_w = width - 32
+    local text = m.text or (row and row.text) or ""
+    local body_h
+    if body_fs then
+        Client.apply_font(body_fs, T.type.body, false, true)
+        call(body_fs, "SetWidth", inner_w)
+        call(body_fs, "SetWordWrap", true)
+        call(body_fs, "SetText", text)
+        local raw_h = measure_wrapped_height(body_fs, text, inner_w, 16, 6.0)
+        body_h = math.max(1, math.ceil(raw_h / 16)) * 16
+    else
+        body_h = wrap_lines(text, inner_w, 6.0) * 16
+    end
+    return math.max(24, 4 + body_h + 4), text
+end
+
+local function measure_news_body_text(para, width, body_fs, cont, more)
+    local inner_w = width - 24
+    local top_pad = cont and 0 or 6
+    local bottom_pad = more and 0 or 8
     local body_h
     if body_fs then
         Client.apply_font(body_fs, T.type.body, false, true)
@@ -355,7 +576,136 @@ local function news_body_layout(row, width, body_fs)
     else
         body_h = wrap_lines(para, inner_w, 6.0) * 16
     end
-    return math.max(28, 6 + body_h + 8), para
+    return math.max((cont or more) and 16 or 28, top_pad + body_h + bottom_pad), top_pad
+end
+
+local function news_body_layout(row, width, body_fs)
+    local m = row and row.meta or {}
+    local para = m.text or (row and row.text) or ""
+    local h, top_pad = measure_news_body_text(para, width, body_fs, m.cont, m.more)
+    return h, para, top_pad
+end
+
+local function normalize_news_body_rows(vp, rows, width, max_h)
+    local has_body = false
+    for i = 1, #rows do
+        local m = rows[i] and rows[i].meta
+        if m and m.kind == "news_body" then
+            has_body = true
+            break
+        end
+    end
+    if not has_body then return rows end
+    local body_fs = vp._measurer and vp._measurer.body or nil
+    local function first_atom(str)
+        local len = #str
+        if len == 0 then return 0 end
+        if str:sub(1, 2) == "||" then return 2 end
+        local b = str:byte(1)
+        local n = (b >= 240 and b <= 244) and 4 or (b >= 224 and b <= 239) and 3 or (b >= 192 and b <= 223) and 2 or 1
+        if n > 1 and len >= n then
+            for j = 2, n do
+                local cb = str:byte(j)
+                if not cb or cb < 128 or cb >= 192 then return 1 end
+            end
+            return n
+        end
+        return 1
+    end
+    local function split_chunk(seg, cont)
+        local min_cut = first_atom(seg)
+        local function safe_prefix(limit)
+            local cut = utf8_safe_cut(seg, limit)
+            if cut < min_cut then cut = min_cut end
+            local raw = seg:sub(1, cut)
+            local trimmed = trim_odd_pipe(raw:gsub("%s+$", ""))
+            if trimmed == "" then trimmed = raw end
+            return trimmed
+        end
+        local lo, hi, best = min_cut, #seg - 1, min_cut
+        while lo <= hi do
+            local mid = math.floor((lo + hi) / 2)
+            local cand = safe_prefix(mid)
+            if measure_news_body_text(cand, width, body_fs, cont, true) <= max_h then
+                best = #cand
+                lo = mid + 1
+            else
+                hi = mid - 1
+            end
+        end
+        local window = seg:sub(1, math.min(#seg, best + 1))
+        local sp = window:match("^.*()%s")
+        if sp and sp > 1 then
+            local w_chunk = trim_odd_pipe(seg:sub(1, sp - 1):gsub("%s+$", ""))
+            if #w_chunk >= min_cut and measure_news_body_text(w_chunk, width, body_fs, cont, true) <= max_h then
+                return w_chunk
+            end
+        end
+        return safe_prefix(best)
+    end
+    local out
+    for i = 1, #rows do
+        local row = rows[i]
+        local m = row and row.meta
+        if m and m.kind == "news_body" then
+            local para = m.text or row.text or ""
+            if measure_news_body_text(para, width, body_fs, m.cont, m.more) > max_h then
+                if not out then
+                    out = {}
+                    for k = 1, i - 1 do out[k] = rows[k] end
+                end
+                local seg = para:match("^%s*(.-)%s*$")
+                local orig_cont, orig_more = m.cont == true, m.more == true
+                local ci = 0
+                while seg ~= "" do
+                    ci = ci + 1
+                    local cur_cont = orig_cont or ci > 1
+                    if measure_news_body_text(seg, width, body_fs, cur_cont, orig_more) <= max_h then
+                        out[#out + 1] = {
+                            title = row.title, text = seg, caption = row.caption, action = row.action,
+                            highlight = row.highlight, target = row.target,
+                            meta = {
+                                kind = "news_body", text = seg, muted = m.muted,
+                                first = m.first and ci == 1 or false,
+                                cont = cur_cont, more = orig_more,
+                            },
+                        }
+                        break
+                    end
+                    local chunk = split_chunk(seg, cur_cont)
+                    if #chunk >= #seg then
+                        out[#out + 1] = {
+                            title = row.title, text = seg, caption = row.caption, action = row.action,
+                            highlight = row.highlight, target = row.target,
+                            meta = {
+                                kind = "news_body", text = seg, muted = m.muted,
+                                first = m.first and ci == 1 or false,
+                                cont = cur_cont, more = orig_more,
+                            },
+                        }
+                        break
+                    end
+                    local rest = seg:sub(#chunk + 1):match("^%s*(.-)%s*$")
+                    local has_more = rest ~= ""
+                    out[#out + 1] = {
+                        title = row.title, text = chunk, caption = row.caption, action = row.action,
+                        highlight = row.highlight, target = row.target,
+                        meta = {
+                            kind = "news_body", text = chunk, muted = m.muted,
+                            first = m.first and ci == 1 or false,
+                            cont = cur_cont, more = has_more or orig_more,
+                        },
+                    }
+                    seg = rest
+                end
+            elseif out then
+                out[#out + 1] = row
+            end
+        elseif out then
+            out[#out + 1] = row
+        end
+    end
+    return out or rows
 end
 
 local function row_height(row)
@@ -383,14 +733,25 @@ local function row_height(row)
     if k == "passport_resist" then return 58 end
     if k == "duty" then return math.max(74, 28 + duty_body_height(row) + 8 + 16 + 8) end
     if k == "news_card" then local h = news_card_layout(row, UI.PAGE.W); return h end
+    if k == "news_read_toggle" then return 28 end
     if k == "news_bar" then return 34 end
     if k == "news_head" then local h = news_head_layout(row, UI.PAGE.W); return h end
+    if k == "news_h2" then local h = news_h2_layout(row, UI.PAGE.W); return h end
+    if k == "news_h3" then local h = news_h3_layout(row, UI.PAGE.W); return h end
+    if k == "news_bullet" then local h = news_bullet_layout(row, UI.PAGE.W); return h end
     if k == "news_body" then local h = news_body_layout(row, UI.PAGE.W); return h end
     if k == "goal_bar" then return 38 end
     if k == "quiet_link" then return 28 end
     if k == "empty_row" then return 110 end
     if k == "notice" then return 44 end
     return 44
+end
+
+local function row_gap(row)
+    local m = row and row.meta
+    local k = m and m.kind
+    if k == "news_head" and m.more then return 0 end
+    return (k == "hero" or k == "swap_bar" or k == "bounty_card" or k == "news_card" or k == "news_read_toggle" or k == "news_head" or k == "passport_alert") and 6 or 0
 end
 
 local function set_bar(bar, w, h, ratio, color)
@@ -423,7 +784,7 @@ local function create_slot(api, parent, width, run_action)
         _width = width, _base_level = base_level, _clean = false,
         _d_title = true, _d_body = true, _d_hero = true, _d_status = true,
         _d_right = true, _d_tag = true, _d_step = true, _d_icons = true,
-        _d_bar = true, _d_btns = true, _d_card_btn = true, _d_search = true, _d_cols = true,
+        _d_bar = true, _d_btns = true, _d_card_btn = true, _d_unread = true, _d_chip = true, _d_search = true, _d_cols = true,
         _d_sub_cols = true, _d_pips = true, _d_att = true, _d_seats = true,
         _d_cards = true, _d_nodes = true, _d_resist = true, _d_frame = true,
         title = fs("GameFontNormal", "LEFT"),
@@ -435,6 +796,8 @@ local function create_slot(api, parent, width, run_action)
         step_fs = fs("GameFontNormal", "CENTER"),
         icon = Client.safe_icon_texture(f, "ARTWORK"),
         check_icon = K.make_icon(f, "ready", 14),
+        row_caret = K.make_caret(f, 10),
+        unread_dot = Client.safe_color_texture(f, "ARTWORK", unpack(C.brand)),
         bar = UI.make_bar(api, f, 200, 12),
         btn1 = make_btn(api, f, 96, 24, "", function()
             if slot._act1 then run_action(slot._act1) end
@@ -448,6 +811,9 @@ local function create_slot(api, parent, width, run_action)
         btn4 = make_btn(api, f, 80, 24, "", function()
             if slot._act4 then run_action(slot._act4) end
         end),
+        btn5 = make_btn(api, f, 80, 24, "", function()
+            if slot._act5 then run_action(slot._act5) end
+        end),
         cols = {},
         sub_cols = {},
         pips = {},
@@ -457,7 +823,8 @@ local function create_slot(api, parent, width, run_action)
         nodes = {},
         resist = {},
     }
-    slot._btns = {slot.btn1, slot.btn2, slot.btn3, slot.btn4}
+    slot._btns = {slot.btn1, slot.btn2, slot.btn3, slot.btn4, slot.btn5}
+    if slot.row_caret then call(slot.row_caret, "Hide") end
     for _, b in ipairs(slot._btns) do
         -- Pre-create primary overlay frame and hover underline so slot frame trees stay identical across all pages.
         if not b.above then
@@ -481,6 +848,10 @@ local function create_slot(api, parent, width, run_action)
     end
     Client.apply_font(slot.hero, T.type.figure)
     Client.apply_font(slot.status_word, T.type.figure)
+    if slot.unread_dot then
+        call(slot.unread_dot, "SetSize", 6, 6)
+        call(slot.unread_dot, "Hide")
+    end
     call(slot.bar.frame, "SetFrameLevel", base_level + 1)
     for i = 1, 7 do
         slot.cols[i] = fs("GameFontHighlight", "LEFT")
@@ -533,16 +904,43 @@ local function create_slot(api, parent, width, run_action)
         call(cextra, "SetPoint", "TOPLEFT", cf, "TOPLEFT", 10, -84)
         call(cextra, "SetWidth", 160)
         call(cextra, "Hide")
-        local cmore = {}
+        local cmore, cslot_labels, cpips, cenchant_hovers = {}, nil, nil, nil
         if i == 2 then
+            cslot_labels, cpips, cenchant_hovers = {}, {}, {}
             for mi = 1, 10 do
                 local mfs = K.make_font(api, cf, "GameFontHighlightSmall", "LEFT")
                 call(mfs, "SetWidth", 160)
                 call(mfs, "Hide")
                 cmore[mi] = mfs
             end
+            for ei = 1, 13 do
+                local sfs = K.make_font(api, cf, "GameFontHighlightSmall", "LEFT")
+                Client.apply_font(sfs, T.type.smallBold, false, true)
+                call(sfs, "SetWidth", ENCHANT.slot_w)
+                call(sfs, "SetWordWrap", false)
+                call(sfs, "Hide")
+                cslot_labels[ei] = sfs
+                local pip = Client.safe_color_texture(cf, "ARTWORK", unpack(C.track))
+                if pip then
+                    call(pip, "SetSize", ENCHANT.pip_w, ENCHANT.pip_h)
+                    if type(pip.SetSnapToPixelGrid) == "function" then call(pip, "SetSnapToPixelGrid", true) end
+                    if type(pip.SetTexelSnappingBias) == "function" then call(pip, "SetTexelSnappingBias", 0) end
+                    call(pip, "Hide")
+                end
+                cpips[ei] = pip
+                local hf = Client.create_frame(api, "Frame", nil, cf)
+                if hf then
+                    call(hf, "EnableMouse", true)
+                    call(hf, "SetFrameLevel", base_level + 3)
+                    call(hf, "SetScript", "OnEnter", function(self) enchant_tooltip(api, self) end)
+                    call(hf, "SetScript", "OnLeave", function() Client.hide_item_tooltip(api) end)
+                    call(hf, "Hide")
+                end
+                cenchant_hovers[ei] = hf
+            end
         end
-        slot.cards[i] = {frame = cf, label = clbl, rank = crank, diff = cdiff, credit = ccred, extra = cextra, more = cmore, _d_layout = true}
+        slot.cards[i] = {frame = cf, label = clbl, rank = crank, diff = cdiff, credit = ccred, extra = cextra,
+            more = cmore, slot_labels = cslot_labels, pips = cpips, enchant_hovers = cenchant_hovers, _d_layout = true}
     end
     -- Parent attendance progress segments to card[1] above its opaque panel background.
     local att_bar = Client.create_frame(api, "Frame", nil, slot.cards[1].frame)
@@ -604,6 +1002,26 @@ local function create_slot(api, parent, width, run_action)
         slot.search_hint = shint
     end
 
+    -- Pooled Framed Carved Stone chip for News "Your class" highlight.
+    local chip_f = Client.create_frame(api, "Frame", nil, f)
+    if chip_f then
+        call(chip_f, "SetSize", 68, 18)
+        call(chip_f, "SetFrameLevel", base_level)
+        call(chip_f, "EnableMouse", false)
+        local chip_bg = Client.safe_color_texture(chip_f, "BACKGROUND", unpack(C.sel))
+        if chip_bg then call(chip_bg, "SetAllPoints", chip_f) end
+        local chip_bd = K.add_border(chip_f, unpack(C.brand))
+        local chip_lbl = K.make_font(api, chip_f, "GameFontHighlightSmall", "CENTER")
+        Client.apply_font(chip_lbl, T.type.smallBold, false, true)
+        call(chip_lbl, "SetPoint", "CENTER", chip_f, "CENTER", 0, K.label_drop(chip_lbl, true))
+        call(chip_lbl, "SetWidth", 60)
+        call(chip_lbl, "SetWordWrap", false)
+        call(chip_lbl, "SetText", "Your class")
+        Client.safe_text_color(chip_lbl, unpack(C.selInk))
+        call(chip_f, "Hide")
+        slot.class_chip = {frame = chip_f, bg = chip_bg, border = chip_bd, label = chip_lbl}
+    end
+
     -- Pooled clickable card button (fill-only hover) for interactive card rows such as News.
     local card_btn = Client.create_frame(api, "Button", nil, f)
     if card_btn then
@@ -616,17 +1034,13 @@ local function create_slot(api, parent, width, run_action)
         call(card_btn, "SetScript", "OnClick", function()
             if slot._card_act then run_action(slot._card_act) end
         end)
-        call(card_btn, "SetScript", "OnEnter", function(self)
-            if slot.row then Client.strategy_tooltip(api, self, slot.row.title, slot.row.text) end
-        end)
-        call(card_btn, "SetScript", "OnLeave", function() Client.hide_item_tooltip(api) end)
         call(card_btn, "Hide")
         slot.card_btn = card_btn
     end
 
     call(f, "EnableMouse", true)
-    call(f, "SetScript", "OnEnter", function(self)
-        if slot.row then Client.strategy_tooltip(api, self, slot.row.title, slot.row.text) end
+    call(f, "SetScript", "OnEnter", function()
+        row_tooltip(api, slot)
     end)
     call(f, "SetScript", "OnLeave", function() Client.hide_item_tooltip(api) end)
     call(f, "Hide")
@@ -648,8 +1062,11 @@ local function reset_fs(fs, font_token, bold, justify_h, color)
 end
 
 local function reset_slot(slot)
+    if slot_tooltip_owner(slot.api, slot) then
+        Client.hide_item_tooltip(slot.api)
+    end
     if slot._clean then return end
-    slot._act1, slot._act2, slot._act3, slot._act4, slot._on_search = nil, nil, nil, nil, nil
+    slot._act1, slot._act2, slot._act3, slot._act4, slot._act5, slot._on_search = nil, nil, nil, nil, nil, nil
     slot.row = nil
     if slot.target_active then
         slot.target_active = nil
@@ -674,6 +1091,10 @@ local function reset_slot(slot)
             call(slot.check_icon, "Hide")
             call(slot.check_icon, "ClearAllPoints")
             call(slot.check_icon, "SetVertexColor", unpack(C.white))
+        end
+        if slot.row_caret then
+            call(slot.row_caret, "Hide")
+            call(slot.row_caret, "ClearAllPoints")
         end
     end
     if slot._d_bar then
@@ -719,6 +1140,20 @@ local function reset_slot(slot)
         if slot.card_btn then
             slot.card_btn.qmAction = nil
             call(slot.card_btn, "Hide")
+        end
+    end
+    if slot._d_unread then
+        slot._d_unread = false
+        if slot.unread_dot then
+            call(slot.unread_dot, "Hide")
+            call(slot.unread_dot, "ClearAllPoints")
+        end
+    end
+    if slot._d_chip then
+        slot._d_chip = false
+        if slot.class_chip and slot.class_chip.frame then
+            call(slot.class_chip.frame, "Hide")
+            call(slot.class_chip.frame, "ClearAllPoints")
         end
     end
     if slot._d_search then
@@ -803,6 +1238,26 @@ local function reset_slot(slot)
                     reset_fs(c.more[mi], T.type.small, false, "LEFT", C.dim)
                     call(c.more[mi], "SetWidth", 160)
                 end
+                for si = 1, #(c.slot_labels or {}) do
+                    reset_fs(c.slot_labels[si], T.type.smallBold, false, "LEFT", C.ink)
+                    call(c.slot_labels[si], "SetWidth", ENCHANT.slot_w)
+                end
+                for pi = 1, #(c.pips or {}) do
+                    local pip = c.pips[pi]
+                    if pip then
+                        call(pip, "Hide")
+                        call(pip, "ClearAllPoints")
+                        K.set_bg_color(pip, unpack(C.track))
+                    end
+                end
+                for hi = 1, #(c.enchant_hovers or {}) do
+                    local hf = c.enchant_hovers[hi]
+                    if hf then
+                        hf._enchant = nil
+                        call(hf, "Hide")
+                        call(hf, "ClearAllPoints")
+                    end
+                end
             end
         end
     end
@@ -836,6 +1291,7 @@ local function reset_slot(slot)
 end
 
 local function paint_slot(api, slot, row, width, desk_render)
+    local prev_tip = slot_tooltip_owner(api, slot)
     reset_slot(slot)
     slot._clean = false
     slot._d_frame = true
@@ -889,7 +1345,10 @@ local function paint_slot(api, slot, row, width, desk_render)
             K.set_caret_color(btn.caret, Client.channels(C.mut))
             call(btn.caret, "Show")
         end
-        return act
+        return function()
+            if act then act() end
+            return MENU_TOGGLED
+        end
     end
 
     if k == "hero" then
@@ -974,12 +1433,26 @@ local function paint_slot(api, slot, row, width, desk_render)
         K.set_bg_color(slot.bg, unpack(C.base))
         call(slot.div, "Hide")
         local x = 0
+        local btn_w = m.button and (m.button.width or 104) or 0
+        local drop_w = m.dropdown and (m.dropdown.width or 134) or 0
         if m.search and slot.search then
             slot._d_search = true
-            local sw = (m.filters or m.dropdown or m.button) and 204 or width
+            local sw
+            if m.filters then
+                sw = 204
+            elseif m.dropdown and m.button then
+                sw = math.max(120, width - drop_w - 8 - btn_w - 8)
+            elseif m.dropdown then
+                sw = math.max(120, width - drop_w - 8)
+            elseif m.button then
+                sw = math.max(120, width - btn_w - 8)
+            else
+                sw = width
+            end
             call(slot.search, "ClearAllPoints")
             call(slot.search, "SetPoint", "TOPLEFT", slot.frame, "TOPLEFT", x, -4)
             call(slot.search, "SetSize", sw, 24)
+            call(slot.search_hint, "SetWidth", math.max(80, sw - 16))
             call(slot.search_hint, "SetText", m.search.placeholder or "Search")
             slot._syncing_search = true
             if (call(slot.search, "GetText") or "") ~= (m.search.value or "") then
@@ -1018,13 +1491,14 @@ local function paint_slot(api, slot, row, width, desk_render)
             end
         end
         if m.dropdown then
-            local bw = math.max(96, width - x)
-            slot._act4 = place_dropdown(slot.btn4, width - bw, 4, bw, m.dropdown.label, function()
-                UI.menu(api):toggle(slot.btn4.button, m.dropdown.items(), 160)
+            local dw = m.button and drop_w or math.max(96, width - x)
+            local dx = m.button and (width - btn_w - 8 - dw) or (width - dw)
+            slot._act4 = place_dropdown(slot.btn4, dx, 4, dw, m.dropdown.label, function()
+                UI.menu(api):toggle(slot.btn4.button, m.dropdown.items(), math.max(160, dw))
             end)
-        elseif m.button then
-            local bw = 104
-            slot._act1 = place_btn(slot.btn1, width - bw, 4, bw, m.button.label, m.button.action, m.button.primary, false)
+        end
+        if m.button and not m.filters then
+            slot._act1 = place_btn(slot.btn1, width - btn_w, 4, btn_w, m.button.label, m.button.action, m.button.primary == true, false)
         end
 
     elseif k == "swap_bar" then
@@ -1071,8 +1545,9 @@ local function paint_slot(api, slot, row, width, desk_render)
         if m.item_id or m.price then
             slot._d_icons = true
             call(slot.icon, "ClearAllPoints")
-            call(slot.icon, "SetPoint", "LEFT", slot.frame, "LEFT", 6, 0)
-            call(slot.icon, "SetSize", 18, 18)
+            call(slot.icon, "SetPoint", "LEFT", slot.frame, "LEFT", m.price and 3 or 6, 0)
+            local icon_sz = m.price and T.icon.inline or 18
+            call(slot.icon, "SetSize", icon_sz, icon_sz)
             set_item_icon(api, slot.icon, m.item_id, "loot", m.p_name)
             call(slot.icon, "Show")
         end
@@ -1542,12 +2017,13 @@ local function paint_slot(api, slot, row, width, desk_render)
         slot._d_cards = true
         K.set_bg_color(slot.bg, unpack(C.base))
         call(slot.div, "Hide")
+        local card_gap = math.max(4, math.floor((width - 540) / 2))
         for i = 1, 3 do
             local c = m.cards and m.cards[i]
             local card = slot.cards[i]
             if c and card then
                 call(card.frame, "ClearAllPoints")
-                call(card.frame, "SetPoint", "TOPLEFT", slot.frame, "TOPLEFT", (i - 1) * 192, -4)
+                call(card.frame, "SetPoint", "TOPLEFT", slot.frame, "TOPLEFT", (i - 1) * (180 + card_gap), -4)
                 call(card.label, "SetText", c.label)
                 Client.safe_text_color(card.label, unpack(C.mut))
                 call(card.rank, "SetText", "#" .. tostring(c.rank) .. " of " .. tostring(c.total))
@@ -1615,7 +2091,42 @@ local function paint_slot(api, slot, row, width, desk_render)
         else
             call(right.credit, "Hide")
             call(right.extra, "Hide")
+            local item_w = math.max(80, inner_w - ENCHANT.item_off)
+            right.slot_labels = right.slot_labels or {}
+            right.pips = right.pips or {}
             for i = 1, #list do
+                local sfs = right.slot_labels[i]
+                if not sfs then
+                    sfs = K.make_font(api, right.frame, "GameFontHighlightSmall", "LEFT")
+                    right.slot_labels[i] = sfs
+                end
+                call(sfs, "ClearAllPoints")
+                call(sfs, "SetPoint", "TOPLEFT", right.frame, "TOPLEFT", 10, -ly)
+                call(sfs, "SetWidth", ENCHANT.slot_w)
+                call(sfs, "SetWordWrap", false)
+                Client.apply_font(sfs, T.type.smallBold, false, true)
+                call(sfs, "SetText", list[i].slot or "")
+                Client.safe_text_color(sfs, unpack(C.ink))
+                call(sfs, "Show")
+
+                local pip = right.pips[i]
+                if not pip then
+                    pip = Client.safe_color_texture(right.frame, "ARTWORK", unpack(C.track))
+                    if pip then
+                        call(pip, "SetSize", ENCHANT.pip_w, ENCHANT.pip_h)
+                        if type(pip.SetSnapToPixelGrid) == "function" then call(pip, "SetSnapToPixelGrid", true) end
+                        if type(pip.SetTexelSnappingBias) == "function" then call(pip, "SetTexelSnappingBias", 0) end
+                    end
+                    right.pips[i] = pip
+                end
+                if pip then
+                    call(pip, "ClearAllPoints")
+                    call(pip, "SetPoint", "TOPLEFT", right.frame, "TOPLEFT", ENCHANT.pip_x, -(ly + 2))
+                    call(pip, "SetSize", ENCHANT.pip_w, ENCHANT.pip_h)
+                    K.set_bg_color(pip, unpack(K.quality_color(list[i].quality or 4)))
+                    call(pip, "Show")
+                end
+
                 local fs
                 if i == 1 then fs = right.diff
                 elseif i == 2 then fs = right.credit
@@ -1629,21 +2140,41 @@ local function paint_slot(api, slot, row, width, desk_render)
                         right.more[mi] = fs
                     end
                 end
-                local line_txt = (list[i].slot or "") .. ": " .. (list[i].name or "")
+                local item_txt = list[i].name or ""
                 call(fs, "ClearAllPoints")
-                call(fs, "SetPoint", "TOPLEFT", right.frame, "TOPLEFT", 10, -ly)
-                call(fs, "SetWidth", inner_w)
+                call(fs, "SetPoint", "TOPLEFT", right.frame, "TOPLEFT", 10 + ENCHANT.item_off, -ly)
+                call(fs, "SetWidth", item_w)
                 call(fs, "SetWordWrap", true)
-                call(fs, "SetText", line_txt)
-                Client.safe_text_color(fs, unpack(K.quality_color(list[i].quality or 4)))
+                Client.apply_font(fs, T.type.small, false, true)
+                call(fs, "SetText", item_txt)
+                Client.safe_text_color(fs, unpack(C.dim))
                 call(fs, "Show")
-                local raw_h = measure_wrapped_height(fs, line_txt, inner_w, 14, 5.4)
+                local raw_h = measure_wrapped_height(fs, item_txt, item_w, 14, 5.4)
                 local line_count = math.max(1, math.ceil(raw_h / 14))
                 local item_h = line_count * 14
-                ly = ly + item_h + 2
+                right.enchant_hovers = right.enchant_hovers or {}
+                local hf = right.enchant_hovers[i]
+                if not hf then
+                    hf = Client.create_frame(api, "Frame", nil, right.frame)
+                    if hf then
+                        call(hf, "EnableMouse", true)
+                        call(hf, "SetScript", "OnEnter", function(self) enchant_tooltip(api, self) end)
+                        call(hf, "SetScript", "OnLeave", function() Client.hide_item_tooltip(api) end)
+                    end
+                    right.enchant_hovers[i] = hf
+                end
+                if hf then
+                    hf._enchant = list[i]
+                    call(hf, "SetFrameLevel", (call(right.frame, "GetFrameLevel") or (slot._base_level + 1)) + 2)
+                    call(hf, "ClearAllPoints")
+                    call(hf, "SetPoint", "TOPLEFT", right.frame, "TOPLEFT", 10, -ly)
+                    call(hf, "SetSize", inner_w, item_h)
+                    call(hf, "Show")
+                end
+                ly = ly + item_h + ENCHANT.gap
             end
         end
-        local card_h = math.max(110, (ly - 2) + 14)
+        local card_h = math.max(110, (#list > 0 and (ly - ENCHANT.gap) or ly) + 14)
         call(right.frame, "SetSize", cw, card_h)
         call(right.frame, "Show")
         call(slot.frame, "SetSize", width, card_h + 8)
@@ -1731,23 +2262,41 @@ local function paint_slot(api, slot, row, width, desk_render)
         end
 
     elseif k == "news_card" then
+        local is_read = m.read == true
         if m.mine then K.set_bg_color(slot.bg, unpack(C.sel)) end
         K.set_border_color(slot.border, unpack(C.stroke))
         call(slot.div, "Hide")
-        local card_h, top_y, body_y, title_w, tag_w, badge, headline, summary = news_card_layout(
-            row, width, slot.title, slot.body, slot.tag
+        local card_h, top_y, body_y, title_x, title_w, tag_w, chip_w, date, headline, summary = news_card_layout(
+            row, width, slot.title, slot.body, slot.tag, slot.class_chip and slot.class_chip.label
         )
         call(slot.frame, "SetSize", width, card_h)
-        place(slot.title, 12, top_y, title_w)
+        if not is_read and slot.unread_dot then
+            slot._d_unread = true
+            call(slot.unread_dot, "ClearAllPoints")
+            call(slot.unread_dot, "SetPoint", "TOPLEFT", slot.frame, "TOPLEFT", 12, -(top_y + 7))
+            call(slot.unread_dot, "Show")
+        end
+        place(slot.title, title_x, top_y, title_w)
         Client.apply_font(slot.title, T.type.title, false, true)
         call(slot.title, "SetWordWrap", true)
         call(slot.title, "SetMaxLines", 2)
         call(slot.title, "SetText", headline)
-        Client.safe_text_color(slot.title, unpack(C.ink))
-        if badge ~= "" and tag_w > 0 then
+        Client.safe_text_color(slot.title, unpack(is_read and C.mut or C.ink))
+        if date ~= "" and tag_w > 0 then
             place(slot.tag, width - 12 - tag_w, top_y + 2, tag_w)
-            call(slot.tag, "SetText", badge)
-            Client.safe_text_color(slot.tag, unpack(m.mine and C.ink or C.mut))
+            call(slot.tag, "SetText", date)
+            Client.safe_text_color(slot.tag, unpack(C.mut))
+        end
+        if m.mine and chip_w > 0 and slot.class_chip then
+            slot._d_chip = true
+            local chip_x = (tag_w > 0 and (width - 12 - tag_w - 8) or (width - 12)) - chip_w
+            call(slot.class_chip.frame, "ClearAllPoints")
+            call(slot.class_chip.frame, "SetPoint", "TOPLEFT", slot.frame, "TOPLEFT", chip_x, -top_y)
+            call(slot.class_chip.frame, "SetSize", chip_w, 18)
+            call(slot.class_chip.label, "SetWidth", math.max(16, chip_w - 8))
+            call(slot.class_chip.label, "SetText", "Your class")
+            Client.safe_text_color(slot.class_chip.label, unpack(is_read and C.mut or C.selInk))
+            call(slot.class_chip.frame, "Show")
         end
         if summary ~= "" then
             place(slot.body, 12, body_y, width - 24)
@@ -1763,42 +2312,144 @@ local function paint_slot(api, slot, row, width, desk_render)
             call(slot.card_btn, "Show")
         end
 
+    elseif k == "news_read_toggle" then
+        K.set_bg_color(slot.bg, unpack(C.head))
+        K.set_border_color(slot.border, unpack(C.stroke))
+        call(slot.div, "Hide")
+        local lbl = "Read (" .. tostring(m.count or 0) .. ")"
+        slot._d_title = true
+        Client.apply_font(slot.title, T.type.section, false, true)
+        call(slot.title, "ClearAllPoints")
+        call(slot.title, "SetPoint", "LEFT", slot.frame, "LEFT", 12, K.label_drop(slot.title))
+        call(slot.title, "SetWidth", math.max(80, width - 40))
+        call(slot.title, "SetJustifyH", "LEFT")
+        call(slot.title, "SetJustifyV", "MIDDLE")
+        call(slot.title, "SetText", lbl)
+        Client.safe_text_color(slot.title, unpack(C.mut))
+        call(slot.title, "Show")
+        if slot.row_caret then
+            slot._d_icons = true
+            local tw = measure_width(slot.title, lbl, 6.4)
+            call(slot.row_caret, "ClearAllPoints")
+            call(slot.row_caret, "SetPoint", "LEFT", slot.frame, "LEFT", 12 + tw + 6, 0)
+            if m.expanded then
+                K.set_caret(slot.row_caret, false)
+            else
+                call(slot.row_caret, "SetTexCoord", 1, 0, 0, 0, 1, 1, 0, 1)
+            end
+            K.set_caret_color(slot.row_caret, Client.channels(C.mut))
+            call(slot.row_caret, "Show")
+        end
+        if row.action and slot.card_btn then
+            slot._d_card_btn = true
+            slot._card_act = row.action
+            slot.card_btn.qmAction = lbl
+            call(slot.card_btn, "SetFrameLevel", slot._base_level + 1)
+            call(slot.card_btn, "Show")
+        end
+
     elseif k == "news_bar" then
         K.set_bg_color(slot.bg, unpack(C.base))
         call(slot.div, "Hide")
         if row.action then
-            slot._act1 = place_btn(slot.btn1, 0, 4, 84, row.caption or "All news", row.action, false, false)
+            slot._act1 = place_btn(slot.btn1, 0, 4, 74, row.caption or "All news", row.action, false, false)
         end
+        slot._act3 = place_btn(slot.btn3, 80, 4, 62, "< Prev", m.prev_action, false, not m.prev_action)
+        slot._act4 = place_btn(slot.btn4, 148, 4, 62, "Next >", m.next_action, false, not m.next_action)
         if m.copy_action then
-            slot._act2 = place_btn(slot.btn2, width - 92, 4, 92, "Copy link", m.copy_action, false, false)
+            slot._act2 = place_btn(slot.btn2, width - 78, 4, 78, "Copy link", m.copy_action, false, false)
+            if m.copy_text_action then
+                slot._act5 = place_btn(slot.btn5, width - 162, 4, 78, "Copy text", m.copy_text_action, false, false)
+            end
+        elseif m.copy_text_action then
+            slot._act5 = place_btn(slot.btn5, width - 78, 4, 78, "Copy text", m.copy_text_action, false, false)
         end
 
     elseif k == "news_head" then
         if m.mine then K.set_bg_color(slot.bg, unpack(C.sel)) end
         K.set_border_color(slot.border, unpack(C.stroke))
         call(slot.div, "Hide")
-        local head_h, meta_y, headline, meta_text = news_head_layout(row, width, slot.title, slot.body)
+        local head_h, top_pad, meta_y, headline, meta_text, meta_tag, left_w, tag_w = news_head_layout(
+            row, width, slot.title, slot.body, slot.tag
+        )
         call(slot.frame, "SetSize", width, head_h)
-        place(slot.title, 12, 12, width - 24)
+        place(slot.title, 12, top_pad, width - 24)
         Client.apply_font(slot.title, T.type.title, false, true)
         call(slot.title, "SetWordWrap", true)
         call(slot.title, "SetMaxLines", 0)
         call(slot.title, "SetText", headline)
         Client.safe_text_color(slot.title, unpack(C.ink))
-        if meta_text ~= "" then
-            place(slot.body, 12, meta_y, width - 24)
+        if meta_text ~= "" and left_w > 0 then
+            place(slot.body, 12, meta_y, left_w)
+            call(slot.body, "SetJustifyH", "LEFT")
+            call(slot.body, "SetJustifyV", "TOP")
             call(slot.body, "SetWordWrap", true)
             call(slot.body, "SetText", meta_text)
             Client.safe_text_color(slot.body, unpack(C.mut))
         end
+        if meta_tag ~= "" and tag_w > 0 then
+            place(slot.tag, width - 12 - tag_w, meta_y, tag_w)
+            call(slot.tag, "SetJustifyH", "RIGHT")
+            call(slot.tag, "SetJustifyV", "TOP")
+            call(slot.tag, "SetWordWrap", true)
+            call(slot.tag, "SetText", meta_tag)
+            Client.safe_text_color(slot.tag, unpack(m.mine and C.ink or C.mut))
+        end
+
+    elseif k == "news_h2" then
+        K.set_bg_color(slot.bg, unpack(C.panel))
+        K.set_border_color(slot.border, Client.channels(C.black, 0))
+        call(slot.div, m.more and "Hide" or "Show")
+        local h2_h, top_pad, text = news_h2_layout(row, width, slot.title)
+        call(slot.frame, "SetSize", width, h2_h)
+        place(slot.title, 12, top_pad, width - 24)
+        Client.apply_font(slot.title, T.type.title, false, true)
+        call(slot.title, "SetWordWrap", true)
+        call(slot.title, "SetMaxLines", 0)
+        call(slot.title, "SetText", text)
+        Client.safe_text_color(slot.title, unpack(C.accent))
+
+    elseif k == "news_h3" then
+        K.set_bg_color(slot.bg, unpack(C.panel))
+        K.set_border_color(slot.border, Client.channels(C.black, 0))
+        call(slot.div, "Hide")
+        local h3_h, top_pad, text = news_h3_layout(row, width, slot.title)
+        call(slot.frame, "SetSize", width, h3_h)
+        place(slot.title, 12, top_pad, width - 24)
+        Client.apply_font(slot.title, T.type.body, true, true)
+        call(slot.title, "SetWordWrap", true)
+        call(slot.title, "SetMaxLines", 0)
+        call(slot.title, "SetText", text)
+        Client.safe_text_color(slot.title, unpack(C.ink))
+
+    elseif k == "news_bullet" then
+        K.set_bg_color(slot.bg, unpack(C.panel))
+        K.set_border_color(slot.border, Client.channels(C.black, 0))
+        call(slot.div, "Hide")
+        local bullet_h, text = news_bullet_layout(row, width, slot.body)
+        call(slot.frame, "SetSize", width, bullet_h)
+        if not m.cont then
+            place(slot.step_fs, 10, 4, 8)
+            Client.apply_font(slot.step_fs, T.type.body, false, true)
+            call(slot.step_fs, "SetJustifyH", "CENTER")
+            call(slot.step_fs, "SetJustifyV", "TOP")
+            call(slot.step_fs, "SetText", "•")
+            Client.safe_text_color(slot.step_fs, unpack(C.accent))
+        end
+        place(slot.body, 20, 4, width - 32)
+        Client.apply_font(slot.body, T.type.body, false, true)
+        call(slot.body, "SetJustifyV", "TOP")
+        call(slot.body, "SetWordWrap", true)
+        call(slot.body, "SetText", text)
+        Client.safe_text_color(slot.body, unpack(C.ink))
 
     elseif k == "news_body" then
         K.set_bg_color(slot.bg, unpack(C.panel))
         K.set_border_color(slot.border, Client.channels(C.black, 0))
         call(slot.div, "Hide")
-        local body_h, para = news_body_layout(row, width, slot.body)
+        local body_h, para, top_pad = news_body_layout(row, width, slot.body)
         call(slot.frame, "SetSize", width, body_h)
-        place(slot.body, 12, 6, width - 24)
+        place(slot.body, 12, top_pad, width - 24)
         Client.apply_font(slot.body, T.type.body, false, true)
         call(slot.body, "SetWordWrap", true)
         call(slot.body, "SetText", para)
@@ -1879,6 +2530,489 @@ local function paint_slot(api, slot, row, width, desk_render)
         end
     end
     call(slot.frame, "Show")
+    if prev_tip == "slot" then
+        row_tooltip(api, slot)
+    elseif type(prev_tip) == "number" then
+        local hovers = slot.cards[2] and slot.cards[2].enchant_hovers
+        local hf = hovers and hovers[prev_tip]
+        if hf and call(hf, "IsShown") == true and hf._enchant then
+            enchant_tooltip(api, hf)
+        end
+    end
+end
+
+-- Hidden FontStrings on list_area measure unrendered variable-height rows without frame allocations.
+local function create_measurer(api, parent)
+    local function fs(role, token)
+        local t = K.make_font(api, parent, role, "LEFT")
+        Client.apply_font(t, token, false, true)
+        call(t, "SetWordWrap", false)
+        call(t, "Hide")
+        return t
+    end
+    return {
+        title = fs("GameFontNormal", T.type.section),
+        body = fs("GameFontHighlightSmall", T.type.small),
+        tag = fs("GameFontHighlightSmall", T.type.small),
+        chip = fs("GameFontHighlightSmall", T.type.smallBold),
+    }
+end
+
+local function measure_row_height(vp, idx, row, width)
+    local cached = vp._measured_h and vp._measured_h[idx]
+    if cached then return cached end
+    local m = row and row.meta or {}
+    local k = m.kind or "default"
+    local ms = vp._measurer
+    local h
+    if ms then
+        if k == "news_card" then
+            h = news_card_layout(row, width, ms.title, ms.body, ms.tag, ms.chip)
+        elseif k == "news_head" then
+            h = news_head_layout(row, width, ms.title, ms.body, ms.tag)
+        elseif k == "news_h2" then
+            h = news_h2_layout(row, width, ms.title)
+        elseif k == "news_h3" then
+            h = news_h3_layout(row, width, ms.title)
+        elseif k == "news_bullet" then
+            h = news_bullet_layout(row, width, ms.body)
+        elseif k == "news_body" then
+            h = news_body_layout(row, width, ms.body)
+        elseif k == "duty" then
+            local text_w = width - 132
+            Client.apply_font(ms.body, T.type.small, false, true)
+            call(ms.body, "SetWidth", text_w)
+            call(ms.body, "SetWordWrap", true)
+            local body_txt = m.body or row.text or ""
+            call(ms.body, "SetText", body_txt)
+            local body_h = measure_wrapped_height(ms.body, body_txt, text_w, 14, 5.4)
+            h = math.max(74, 28 + body_h + 8 + 24)
+        elseif k == "passport_metrics" then
+            local list = m.enchants or {}
+            local ly = 68
+            if #list > 0 then
+                local inner_w = math.floor((width - 8) / 2) - 20
+                local item_w = math.max(80, inner_w - ENCHANT.item_off)
+                Client.apply_font(ms.body, T.type.small, false, true)
+                call(ms.body, "SetWidth", item_w)
+                call(ms.body, "SetWordWrap", true)
+                ly = 52
+                for i = 1, #list do
+                    local item_txt = list[i].name or ""
+                    call(ms.body, "SetText", item_txt)
+                    local raw_h = measure_wrapped_height(ms.body, item_txt, item_w, 14, 5.4)
+                    ly = ly + math.max(1, math.ceil(raw_h / 14)) * 14 + ENCHANT.gap
+                end
+            end
+            h = math.max(110, (#list > 0 and (ly - ENCHANT.gap) or ly) + 14) + 8
+        end
+    end
+    h = h or row_height(row)
+    if not vp._measured_h then vp._measured_h = {} end
+    vp._measured_h[idx] = h
+    return h
+end
+
+local function scroll_paged(vp, delta)
+    local data = vp.data_rows or vp.rows or {}
+    local total = #data
+    local cur = vp.offset or 0
+    if delta > 0 and cur + (vp.shown_data or 0) >= total then return end
+    local next_off = math.max(0, math.min(math.max(0, total - 1), cur + delta))
+    if next_off == cur then return end
+    vp.offset = next_off
+    vp._page_stack = {}
+    vp.note = nil
+    vp.render()
+end
+
+local function page_back_offset_paged(vp, fallback_h)
+    local cur = vp.offset or 0
+    if cur <= 0 then return 0 end
+    local stack = vp._page_stack
+    if stack and #stack > 0 then
+        while #stack > 0 and stack[#stack] >= cur do
+            stack[#stack] = nil
+        end
+        if #stack > 0 then
+            local prev = stack[#stack]
+            stack[#stack] = nil
+            return prev
+        end
+    end
+    local data = vp.data_rows or {}
+    local avail = vp.data_avail_h or vp.body_h or fallback_h
+    local row_w = vp._row_w or vp._width or UI.PAGE.W
+    local used, count = 0, 0
+    for idx = cur, 1, -1 do
+        local r = data[idx]
+        if not r then break end
+        local h = measure_row_height(vp, idx, r, row_w)
+        local gap = count > 0 and row_gap(r) or 0
+        if count > 0 and used + h + gap > avail then break end
+        used = used + h + gap
+        count = count + 1
+    end
+    return math.max(0, cur - math.max(1, count))
+end
+
+local function page_step_paged(vp, dir, fallback_h)
+    local total = #(vp.data_rows or {})
+    if total == 0 then return end
+    if dir > 0 then
+        local cur = vp.offset or 0
+        local next_off = cur + math.max(1, vp.shown_data or 1)
+        if next_off < total then
+            vp._page_stack = vp._page_stack or {}
+            vp._page_stack[#vp._page_stack + 1] = cur
+            vp.offset = next_off
+        end
+    else
+        vp.offset = page_back_offset_paged(vp, fallback_h)
+    end
+    vp.note = nil
+    vp.render()
+end
+
+local function max_scroll_offset(vp)
+    local data = vp.data_rows or {}
+    local total = #data
+    if total <= 1 then return 0 end
+    local avail = vp.data_avail_h or vp.body_h or 400
+    local row_w = vp._row_w or vp._width or UI.PAGE.W
+    local used, count = 0, 0
+    for idx = total, 1, -1 do
+        local r = data[idx]
+        local h = measure_row_height(vp, idx, r, row_w)
+        local gap = count > 0 and row_gap(r) or 0
+        if count > 0 and used + h + gap > avail then break end
+        used = used + h + gap
+        count = count + 1
+    end
+    return math.max(0, total - math.max(1, count))
+end
+
+local function create_paged_scrollbar(api, parent, vp)
+    local track = Client.create_frame(api, "Frame", nil, parent)
+    call(track, "SetPoint", "TOPRIGHT", parent, "TOPRIGHT", -2, 0)
+    call(track, "SetSize", 4, 24)
+    call(track, "SetFrameLevel", (call(parent, "GetFrameLevel") or 1) + 6)
+    call(track, "EnableMouse", true)
+    local tbg = Client.safe_color_texture(track, "BACKGROUND", unpack(C.lift))
+    if tbg then call(tbg, "SetAllPoints", track) end
+    local thumb = Client.safe_color_texture(track, "ARTWORK", unpack(C.bevel))
+    if thumb then
+        call(thumb, "SetPoint", "TOPLEFT", track, "TOPLEFT", 0, 0)
+        call(thumb, "SetSize", 4, 24)
+    end
+    call(track, "Hide")
+
+    local sb = {
+        parent = parent,
+        track = track,
+        tbg = tbg,
+        thumb = thumb,
+        top_y = 0,
+        track_h = 24,
+        thumb_h = 24,
+        thumb_y = 0,
+        max_offset = 0,
+        hovered = false,
+        dragging = false,
+        drag_grab = 0,
+    }
+
+    local function paint_thumb()
+        if sb.thumb then
+            K.set_bg_color(sb.thumb, unpack((sb.hovered or sb.dragging) and C.brand or C.bevel))
+        end
+    end
+
+    function sb:stop_drag()
+        if sb.dragging then
+            sb.dragging = false
+            call(track, "SetScript", "OnUpdate", nil)
+            paint_thumb()
+        end
+    end
+
+    function sb:hide()
+        sb:stop_drag()
+        sb.hovered = false
+        paint_thumb()
+        call(track, "Hide")
+    end
+
+    local function scroll_to_cursor(is_down)
+        if sb.max_offset <= 0 or sb.track_h <= 16 then return end
+        local _, cy = Client.cursor_position(api, track)
+        local top = call(track, "GetTop")
+        if type(cy) ~= "number" or type(top) ~= "number" then return end
+        local rel_y = top - cy
+        if is_down then
+            if rel_y >= sb.thumb_y and rel_y <= sb.thumb_y + sb.thumb_h then
+                sb.drag_grab = rel_y - sb.thumb_y
+            else
+                sb.drag_grab = sb.thumb_h * 0.5
+            end
+        end
+        local travel = math.max(1, sb.track_h - sb.thumb_h)
+        local thumb_top = math.max(0, math.min(travel, rel_y - sb.drag_grab))
+        local ratio = thumb_top / travel
+        local next_off = math.max(0, math.min(sb.max_offset, math.floor(ratio * sb.max_offset + 0.5)))
+        if next_off ~= (vp.offset or 0) then
+            vp.offset = next_off
+            vp._page_stack = {}
+            vp.note = nil
+            vp.render()
+        end
+    end
+
+    local function on_drag_update()
+        if not sb.dragging
+            or Client.in_combat(api)
+            or call(track, "IsShown") ~= true
+            or call(track, "IsVisible") == false
+            or (vp.frame and call(vp.frame, "IsShown") ~= true)
+            or Client.left_mouse_down(api) == false
+        then
+            sb:stop_drag()
+            return
+        end
+        scroll_to_cursor(false)
+    end
+
+    call(track, "SetScript", "OnEnter", function()
+        sb.hovered = true
+        paint_thumb()
+    end)
+    call(track, "SetScript", "OnLeave", function()
+        sb.hovered = false
+        paint_thumb()
+    end)
+    call(track, "SetScript", "OnMouseDown", function(_, button)
+        if button ~= "LeftButton" or sb.max_offset <= 0 or Client.in_combat(api) then return end
+        sb.dragging = true
+        paint_thumb()
+        scroll_to_cursor(true)
+        if sb.dragging then
+            call(track, "SetScript", "OnUpdate", on_drag_update)
+        end
+    end)
+    call(track, "SetScript", "OnMouseUp", function(_, button)
+        if button == "LeftButton" then sb:stop_drag() end
+    end)
+    call(track, "SetScript", "OnHide", function()
+        sb:stop_drag()
+    end)
+    return sb
+end
+
+local function update_paged_scrollbar(vp, sb, top_y, track_h, shown, total)
+    if not sb then return end
+    track_h = math.max(0, math.floor(track_h or 0))
+    top_y = math.max(0, math.floor(top_y or 0))
+    local overflowing = total > 0 and ((vp.offset or 0) > 0 or (vp.offset or 0) + shown < total)
+    if not overflowing or track_h <= 16 then
+        sb.max_offset = 0
+        sb:hide()
+        return
+    end
+    if top_y ~= sb.top_y or track_h ~= sb.track_h then
+        sb.top_y, sb.track_h = top_y, track_h
+        call(sb.track, "ClearAllPoints")
+        call(sb.track, "SetPoint", "TOPRIGHT", sb.parent, "TOPRIGHT", -2, -top_y)
+        call(sb.track, "SetHeight", track_h)
+    end
+    local max_off = max_scroll_offset(vp)
+    if (vp.offset or 0) > max_off then max_off = vp.offset or 0 end
+    sb.max_offset = max_off
+    local thumb_h = math.min(track_h, math.max(24, math.floor(track_h * (math.max(1, shown) / total))))
+    local ratio = max_off > 0 and math.max(0, math.min(1, (vp.offset or 0) / max_off)) or 0
+    local thumb_y = math.floor((track_h - thumb_h) * ratio + 0.5)
+    sb.thumb_h, sb.thumb_y = thumb_h, thumb_y
+    if sb.thumb then
+        call(sb.thumb, "ClearAllPoints")
+        call(sb.thumb, "SetPoint", "TOPLEFT", sb.track, "TOPLEFT", 0, -thumb_y)
+        call(sb.thumb, "SetHeight", thumb_h)
+    end
+    call(sb.track, "Show")
+end
+
+local function render_paged_rows(vp, api, list_area, width, avail_h, page_key, ensure_slot, prev_btn, next_btn, status_fs)
+    local pinned_rows, raw_data_rows = {}, {}
+    local pinning = true
+    for i = 1, #vp.rows do
+        local r = vp.rows[i]
+        if pinning and r.meta and r.meta.pinned then
+            pinned_rows[#pinned_rows + 1] = r
+        else
+            pinning = false
+            raw_data_rows[#raw_data_rows + 1] = r
+        end
+    end
+    vp.pinned_rows = pinned_rows
+
+    local y, pinned_used = 0, 0
+    for i = 1, #pinned_rows do
+        local row = pinned_rows[i]
+        pinned_used = pinned_used + 1
+        local slot = ensure_slot(pinned_used)
+        call(slot.frame, "ClearAllPoints")
+        call(slot.frame, "SetPoint", "TOPLEFT", list_area, "TOPLEFT", 0, -y)
+        paint_slot(api, slot, row, width, vp.render)
+        local actual_h = call(slot.frame, "GetHeight") or row_height(row)
+        y = y + actual_h + row_gap(row)
+    end
+    local sb_top = y
+    vp._width = width
+    vp.data_avail_h = math.max(20, avail_h - sb_top)
+
+    local est_overflow = (vp.offset or 0) > 0
+    if not est_overflow and #raw_data_rows > 0 then
+        local est = 0
+        local body_fs = vp._measurer and vp._measurer.body or nil
+        local same_len = vp.data_rows and #vp.data_rows == #raw_data_rows
+        for i = 1, #raw_data_rows do
+            local r = raw_data_rows[i]
+            local m = r and r.meta
+            local rh
+            if m and m.kind == "news_body" then
+                rh = news_body_layout(r, width, body_fs)
+                if rh > vp.data_avail_h then
+                    est_overflow = true
+                    break
+                end
+            else
+                rh = (same_len and vp._measured_h and vp._measured_h[i]) or row_height(r)
+            end
+            if i > 1 and est + rh > vp.data_avail_h then
+                est_overflow = true
+                break
+            end
+            est = est + rh + row_gap(r)
+        end
+    end
+    local row_w = (vp.scrollbar and est_overflow) and (width - 10) or width
+    local data_rows = normalize_news_body_rows(vp, raw_data_rows, row_w, vp.data_avail_h)
+    vp.data_rows = data_rows
+
+    local total = #data_rows
+    local key = page_key .. ":" .. tostring(total)
+    local key_changed = vp._page_key ~= key
+    if key_changed then
+        vp._page_key = key
+        vp._measured_h = {}
+        vp._page_stack = {}
+        vp._page_stack_avail = vp.data_avail_h
+    elseif vp._page_stack_avail ~= vp.data_avail_h then
+        vp._measured_h = {}
+        vp._page_stack = {}
+        vp._page_stack_avail = vp.data_avail_h
+    end
+
+    if vp._row_w ~= row_w then
+        vp._row_w = row_w
+        vp._measured_h = {}
+        vp._page_stack = {}
+    end
+
+    if total == 0 then
+        vp.offset = 0
+        vp._page_stack = {}
+    elseif vp.offset >= total then
+        local page_start, idx = 0, 1
+        while idx <= total do
+            page_start = idx - 1
+            local used, count = 0, 0
+            while idx <= total do
+                local r = data_rows[idx]
+                local rh = measure_row_height(vp, idx, r, row_w)
+                if count > 0 and used + rh > vp.data_avail_h then break end
+                used = used + rh + row_gap(r)
+                count = count + 1
+                idx = idx + 1
+            end
+        end
+        vp.offset = page_start
+        vp._page_stack = {}
+    elseif key_changed and (vp.offset or 0) > 0 then
+        local mo = max_scroll_offset(vp)
+        if vp.offset > mo then vp.offset = mo end
+        vp._page_stack = {}
+    elseif vp.offset == 0 then
+        vp._page_stack = {}
+    end
+
+    local function paint_data(w)
+        local cur_y, used_slots, count = sb_top, pinned_used, 0
+        local max_visible = math.max(1, math.ceil(vp.data_avail_h / 20))
+        for i = 1, max_visible do
+            local idx = vp.offset + i
+            local row = data_rows[idx]
+            if not row then break end
+            local rh = (vp._measured_h and vp._measured_h[idx]) or row_height(row)
+            if count > 0 and cur_y + rh > avail_h then break end
+            used_slots = used_slots + 1
+            local slot = ensure_slot(used_slots)
+            call(slot.frame, "ClearAllPoints")
+            call(slot.frame, "SetPoint", "TOPLEFT", list_area, "TOPLEFT", 0, -cur_y)
+            paint_slot(api, slot, row, w, vp.render)
+            local actual_h = call(slot.frame, "GetHeight") or rh
+            vp._measured_h[idx] = actual_h
+            if count > 0 and cur_y + actual_h > avail_h then
+                reset_slot(slot)
+                call(slot.frame, "Hide")
+                used_slots = used_slots - 1
+                break
+            end
+            cur_y = cur_y + actual_h + row_gap(row)
+            count = count + 1
+        end
+        return used_slots, count
+    end
+
+    local slot_used, shown = paint_data(row_w)
+    if vp.scrollbar and row_w == width and (vp.offset > 0 or vp.offset + shown < total) then
+        row_w = width - 10
+        vp._row_w = row_w
+        data_rows = normalize_news_body_rows(vp, raw_data_rows, row_w, vp.data_avail_h)
+        vp.data_rows = data_rows
+        total = #data_rows
+        vp._page_key = page_key .. ":" .. tostring(total)
+        vp._measured_h = {}
+        vp._page_stack = {}
+        slot_used, shown = paint_data(row_w)
+    end
+    vp.shown_data = shown
+    for i = slot_used + 1, #vp.slots do
+        reset_slot(vp.slots[i])
+        call(vp.slots[i].frame, "Hide")
+    end
+
+    local can_prev = vp.offset > 0
+    local can_next = vp.offset + shown < total
+    if can_prev or can_next then
+        call(prev_btn.button, "Show"); style_btn(prev_btn, false, not can_prev)
+        call(next_btn.button, "Show"); style_btn(next_btn, false, not can_next)
+    else
+        call(prev_btn.button, "Hide")
+        call(next_btn.button, "Hide")
+    end
+    update_paged_scrollbar(vp, vp.scrollbar, sb_top, avail_h - sb_top, shown, total)
+    local range_text = (can_prev or can_next)
+        and string.format("%d to %d of %d", vp.offset + 1, math.min(total, vp.offset + shown), total)
+        or ""
+    call(status_fs, "SetText", vp.note or range_text)
+end
+
+local function size_input_bar(bar, box, width, tall)
+    if bar then call(bar, "SetSize", width, tall and 136 or 54) end
+    if box then call(box, "SetSize", width - 16, tall and 110 or 28) end
+end
+
+local function is_tall_copy(text)
+    return type(text) == "string" and (text:find("\n", 1, true) ~= nil or #text > 140)
 end
 
 -- Shared hub row viewport for folded MemberPages / RaidPages views.
@@ -1908,7 +3042,11 @@ local function mount(s, hub, hub_view)
     call(hub, "HookScript", "OnShow", align_targets)
     call(frame, "HookScript", "OnHide", function()
         s.news_selected_id = nil
-        if desk.input_bar then call(desk.input_bar, "Hide") end
+        s.news_order = nil
+        s.news_read_open = nil
+        if desk.scrollbar then desk.scrollbar:stop_drag() end
+        if desk.close_input then desk.close_input()
+        elseif desk.input_bar then call(desk.input_bar, "Hide") end
         for _, slot in ipairs(desk.slots) do
             slot.target_active = nil
             call(slot.btn1.button, "SetScript", "OnUpdate", nil)
@@ -1916,9 +3054,9 @@ local function mount(s, hub, hub_view)
         end
     end)
 
-    local SUBTITLE_Y = 30
+    local SUBTITLE_Y = 35
     local BODY_TOP_PLAIN = UI.PAGE.HEAD_UP
-    local BODY_TOP_SUB = 46
+    local BODY_TOP_SUB = 55
     local foot_y = UI.PAGE.H - UI.PAGE.ACTION_H
 
     local subtitle = K.make_font(api, frame, "GameFontHighlightSmall", "LEFT")
@@ -1936,16 +3074,22 @@ local function mount(s, hub, hub_view)
     call(body, "SetPoint", "TOPLEFT", frame, "TOPLEFT", 0, -BODY_TOP_PLAIN)
     call(body, "SetSize", width, BODY_H)
 
-    -- Row viewport + centered empty/sync card.
+    -- Row viewport + centered empty/sync card + pooled Carved Stone 4px scrollbar.
     local list_area = Client.create_frame(api, "Frame", nil, body)
     call(list_area, "SetAllPoints", body)
     local empty_card = K.make_empty_state(api, list_area, width, 160)
     call(empty_card.frame, "SetPoint", "TOP", list_area, "TOP", 0, 0)
     desk.empty_card = empty_card
+    desk._measurer = create_measurer(api, list_area)
+    desk.scrollbar = create_paged_scrollbar(api, list_area, desk)
+    function desk:stop_drag()
+        if desk.scrollbar then desk.scrollbar:stop_drag() end
+    end
 
     local function run_action(fn)
         if not fn or not s:live() or Client.reload_blocked(api) then return end
-        local _, note = fn()
+        local res, note = fn()
+        if res == MENU_TOGGLED then return end
         desk.note = note
         if s:live() and call(frame, "IsShown") then desk.render() end
     end
@@ -1972,22 +3116,28 @@ local function mount(s, hub, hub_view)
     call(input_prompt, "SetWidth", width - 16)
     Client.safe_text_color(input_prompt, unpack(C.dim))
     desk.box = Client.create_orders_paste_box(api, input_bar)
+    desk.close_input = function()
+        size_input_bar(input_bar, desk.box, width, false)
+        call(input_bar, "Hide")
+    end
     if desk.box then
         call(desk.box, "SetPoint", "TOPLEFT", input_bar, "TOPLEFT", 8, -20)
         call(desk.box, "SetSize", width - 16, 28)
         K.make_lift_surface(desk.box)
         call(desk.box, "SetScript", "OnEscapePressed", function(box)
             call(box, "ClearFocus")
-            call(input_bar, "Hide")
+            desk.close_input()
             desk.render()
         end)
         call(desk.box, "SetScript", "OnEnterPressed", function(box)
             local text = call(box, "GetText")
             call(box, "ClearFocus")
-            call(input_bar, "Hide")
+            desk.close_input()
             if desk.submit and Client.readable_string(api, text) and s:live() and not Client.reload_blocked(api) then
                 local _, note = desk.submit(text)
                 desk.note = note
+                desk.render()
+            else
                 desk.render()
             end
         end)
@@ -2003,70 +3153,9 @@ local function mount(s, hub, hub_view)
     call(desk.status, "SetWordWrap", false)
     Client.safe_text_color(desk.status, unpack(C.mut))
 
-    local function row_gap(row)
-        local k = row and row.meta and row.meta.kind
-        return (k == "hero" or k == "swap_bar" or k == "bounty_card" or k == "news_card" or k == "news_head" or k == "passport_alert") and 6 or 0
-    end
-    local function scroll(delta)
-        local data = desk.data_rows or desk.rows or {}
-        local total = #data
-        local cur = desk.offset or 0
-        if delta > 0 and cur + (desk.shown_data or 0) >= total then return end
-        local next_off = math.max(0, math.min(math.max(0, total - 1), cur + delta))
-        if next_off == cur then return end
-        desk.offset = next_off
-        desk._page_stack = {}
-        desk.note = nil
-        desk.render()
-    end
-    local function page_back_offset()
-        local cur = desk.offset or 0
-        if cur <= 0 then return 0 end
-        local stack = desk._page_stack
-        if stack and #stack > 0 then
-            while #stack > 0 and stack[#stack] >= cur do
-                stack[#stack] = nil
-            end
-            if #stack > 0 then
-                local prev = stack[#stack]
-                stack[#stack] = nil
-                return prev
-            end
-        end
-        local data = desk.data_rows or {}
-        local avail = desk.data_avail_h or desk.body_h or BODY_H
-        local used, count = 0, 0
-        for idx = cur, 1, -1 do
-            local r = data[idx]
-            if not r then break end
-            local h = (desk._measured_h and desk._measured_h[idx]) or row_height(r)
-            local gap = count > 0 and row_gap(r) or 0
-            if count > 0 and used + h + gap > avail then break end
-            used = used + h + gap
-            count = count + 1
-        end
-        return math.max(0, cur - math.max(1, count))
-    end
-    local function page_step(dir)
-        local total = #(desk.data_rows or {})
-        if total == 0 then return end
-        if dir > 0 then
-            local cur = desk.offset or 0
-            local next_off = cur + math.max(1, desk.shown_data or 1)
-            if next_off < total then
-                desk._page_stack = desk._page_stack or {}
-                desk._page_stack[#desk._page_stack + 1] = cur
-                desk.offset = next_off
-            end
-        else
-            desk.offset = page_back_offset()
-        end
-        desk.note = nil
-        desk.render()
-    end
-    local prev_btn = make_btn(api, frame, 32, UI.PAGE.ACTION_H, "<", function() page_step(-1) end)
+    local prev_btn = make_btn(api, frame, 32, UI.PAGE.ACTION_H, "<", function() page_step_paged(desk, -1, BODY_H) end)
     call(prev_btn.button, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -124, -foot_y)
-    local next_btn = make_btn(api, frame, 32, UI.PAGE.ACTION_H, ">", function() page_step(1) end)
+    local next_btn = make_btn(api, frame, 32, UI.PAGE.ACTION_H, ">", function() page_step_paged(desk, 1, BODY_H) end)
     call(next_btn.button, "SetPoint", "TOPRIGHT", frame, "TOPRIGHT", -88, -foot_y)
     desk.prev_btn, desk.next_btn = prev_btn, next_btn
     local refresh_btn = make_btn(api, frame, 80, UI.PAGE.ACTION_H, "Refresh", function()
@@ -2082,7 +3171,7 @@ local function mount(s, hub, hub_view)
     desk.refresh_btn = refresh_btn
     call(frame, "EnableMouseWheel", true)
     call(frame, "SetScript", "OnMouseWheel", function(_, delta)
-        if desk.page then scroll(delta > 0 and -1 or 1) end
+        if desk.page then scroll_paged(desk, delta > 0 and -1 or 1) end
     end)
 
     function desk.add(title, text, caption, action, highlight, target, meta)
@@ -2093,6 +3182,10 @@ local function mount(s, hub, hub_view)
     end
 
     function desk.render()
+        if s.app then
+            s.app.desk_item_repaint_deferred = false
+            s.app.desk_render_seq = (s.app.desk_render_seq or 0) + 1
+        end
         local active = (hub_view and hub_view.sub) or desk.page
         if not active then
             call(frame, "Hide")
@@ -2129,13 +3222,15 @@ local function mount(s, hub, hub_view)
         end
 
         local input_open = call(input_bar, "IsShown") == true
-        local avail_h = body_h - (input_open and 72 or 0)
+        local input_pad = input_open and ((call(input_bar, "GetHeight") or 54) + 18) or 0
+        local avail_h = body_h - input_pad
         if not roster_ok then
             for _, slot in ipairs(desk.slots) do reset_slot(slot); call(slot.frame, "Hide") end
             empty_card:set({
                 sync = true,
                 body = "Waiting for the guild roster. Try again after combat ends.",
             })
+            if desk.scrollbar then desk.scrollbar:hide() end
             call(prev_btn.button, "Hide")
             call(next_btn.button, "Hide")
             call(desk.status, "SetText", desk.note or "")
@@ -2144,8 +3239,9 @@ local function mount(s, hub, hub_view)
 
         if #desk.rows == 0 then
             for _, slot in ipairs(desk.slots) do reset_slot(slot); call(slot.frame, "Hide") end
+            if desk.scrollbar then desk.scrollbar:hide() end
             local spec = desk.empty_override or EMPTY_SPEC[active] or {title = "Nothing here yet", body = "Data arrives after the next guild data update."}
-            local cta_action
+            local cta_label, cta_action = spec.cta, nil
             if not desk.empty_override and active == "Bounties" then
                 cta_action = function()
                     s:input("Type your goal and press Enter.", function(goal)
@@ -2157,6 +3253,7 @@ local function mount(s, hub, hub_view)
                     end)
                 end
             elseif not desk.empty_override and active == "Lockouts" then
+                if s:lockouts_shared() then cta_label = "Check lockouts" end
                 cta_action = function()
                     local _, note = s:locks(true)
                     desk.note = note
@@ -2167,7 +3264,7 @@ local function mount(s, hub, hub_view)
                 icon = ICONS[active] or "records",
                 title = spec.title,
                 body = spec.body,
-                cta = spec.cta,
+                cta = cta_label,
                 action = cta_action,
             })
             call(prev_btn.button, "Hide")
@@ -2177,113 +3274,19 @@ local function mount(s, hub, hub_view)
         end
 
         empty_card:set(nil)
-        local pinned_rows, data_rows = {}, {}
-        for i = 1, #desk.rows do
-            local r = desk.rows[i]
-            if r.meta and r.meta.pinned then
-                pinned_rows[#pinned_rows + 1] = r
-            else
-                data_rows[#data_rows + 1] = r
-            end
-        end
-        desk.pinned_rows, desk.data_rows = pinned_rows, data_rows
-
-        local y, slot_used = 0, 0
-        for i = 1, #pinned_rows do
-            local row = pinned_rows[i]
-            slot_used = slot_used + 1
-            local slot = ensure_slot(slot_used)
-            call(slot.frame, "ClearAllPoints")
-            call(slot.frame, "SetPoint", "TOPLEFT", list_area, "TOPLEFT", 0, -y)
-            paint_slot(api, slot, row, width, desk.render)
-            local actual_h = call(slot.frame, "GetHeight") or row_height(row)
-            y = y + actual_h + row_gap(row)
-        end
-        desk.data_avail_h = math.max(20, avail_h - y)
-
-        local total = #data_rows
-        local page_key = active .. ":" .. tostring(s.news_selected_id or "") .. ":" .. tostring(total)
-        if desk._page_key ~= page_key then
-            desk._page_key = page_key
-            desk._measured_h = {}
-            desk._page_stack = {}
-            desk._page_stack_avail = desk.data_avail_h
-        elseif desk._page_stack_avail ~= desk.data_avail_h then
-            desk._page_stack = {}
-            desk._page_stack_avail = desk.data_avail_h
-        end
-        if total == 0 then
-            desk.offset = 0
-            desk._page_stack = {}
-        elseif desk.offset >= total then
-            local page_start, idx = 0, 1
-            while idx <= total do
-                page_start = idx - 1
-                local used, count = 0, 0
-                while idx <= total do
-                    local r = data_rows[idx]
-                    local rh = (desk._measured_h and desk._measured_h[idx]) or row_height(r)
-                    if count > 0 and used + rh > desk.data_avail_h then break end
-                    used = used + rh + row_gap(r)
-                    count = count + 1
-                    idx = idx + 1
-                end
-            end
-            desk.offset = page_start
-            desk._page_stack = {}
-        elseif desk.offset == 0 then
-            desk._page_stack = {}
-        end
-        local shown = 0
-        local max_visible = math.max(1, math.ceil(desk.data_avail_h / 20))
-        for i = 1, max_visible do
-            local idx = desk.offset + i
-            local row = data_rows[idx]
-            if not row then break end
-            local rh = row_height(row)
-            if shown > 0 and y + rh > avail_h then break end
-            slot_used = slot_used + 1
-            local slot = ensure_slot(slot_used)
-            call(slot.frame, "ClearAllPoints")
-            call(slot.frame, "SetPoint", "TOPLEFT", list_area, "TOPLEFT", 0, -y)
-            paint_slot(api, slot, row, width, desk.render)
-            local actual_h = call(slot.frame, "GetHeight") or rh
-            desk._measured_h[idx] = actual_h
-            if shown > 0 and y + actual_h > avail_h then
-                reset_slot(slot)
-                call(slot.frame, "Hide")
-                slot_used = slot_used - 1
-                break
-            end
-            y = y + actual_h + row_gap(row)
-            shown = shown + 1
-        end
-        desk.shown_data = shown
-        for i = slot_used + 1, #desk.slots do
-            reset_slot(desk.slots[i])
-            call(desk.slots[i].frame, "Hide")
-        end
-        local can_prev = desk.offset > 0
-        local can_next = desk.offset + shown < total
-        if can_prev or can_next then
-            call(prev_btn.button, "Show"); style_btn(prev_btn, false, not can_prev)
-            call(next_btn.button, "Show"); style_btn(next_btn, false, not can_next)
-        else
-            call(prev_btn.button, "Hide")
-            call(next_btn.button, "Hide")
-        end
-        local range_text = (can_prev or can_next)
-            and string.format("%d to %d of %d", desk.offset + 1, math.min(total, desk.offset + shown), total)
-            or ""
-        call(desk.status, "SetText", desk.note or range_text)
+        render_paged_rows(desk, api, list_area, width, avail_h, active .. ":" .. tostring(s.news_selected_id or ""),
+            ensure_slot, prev_btn, next_btn, desk.status)
     end
 
     function desk.open(name)
         if not s:live() or not name then return false end
         s.news_selected_id = nil
+        s.news_order = nil
+        s.news_read_open = nil
+        desk:stop_drag()
         desk.page, desk.offset, desk.note = name, 0, nil
         desk._page_key, desk._measured_h, desk._page_stack = nil, {}, {}
-        call(input_bar, "Hide")
+        desk.close_input()
         call(frame, "Show")
         desk.render()
         return true
@@ -2296,6 +3299,7 @@ function Ops:input(prompt, submit, initial)
     local desk = self.desk
     if not desk or not desk.box then return nil, "Text entry unavailable." end
     desk.submit = submit
+    size_input_bar(desk.input_bar, desk.box, UI.PAGE.W, submit == nil and is_tall_copy(initial))
     call(desk.input_prompt, "SetText", prompt or "")
     call(desk.box, "SetMultiLine", initial ~= nil)
     call(desk.box, "SetText", initial or "")
@@ -2316,6 +3320,8 @@ function Ops:hub(v, open)
     local sub = open or v.sub
     if not self:live() or not sub then
         self.news_selected_id = nil
+        self.news_order = nil
+        self.news_read_open = nil
         if self.desk then call(self.desk.frame, "Hide") end
         return false
     end
@@ -2326,6 +3332,213 @@ function Ops:hub(v, open)
     end
     self.desk.render()
     return true
+end
+
+local function mount_flight_news_reader(s)
+    local api = s.api
+    local reader
+    local shell, err = UI.create_flight_news_reader(api, function()
+        if reader then reader:hide() end
+    end)
+    if not shell then return nil, err end
+
+    local frame, width = shell.frame, shell.width
+    local list_area = Client.create_frame(api, "Frame", nil, shell.body)
+    call(list_area, "SetAllPoints", shell.body)
+    local empty_card = K.make_empty_state(api, list_area, width, 160)
+    call(empty_card.frame, "SetPoint", "TOP", list_area, "TOP", 0, 0)
+
+    reader = {
+        api = api,
+        frame = frame,
+        border = shell.border,
+        title_fs = shell.title_fs,
+        close_btn = shell.close_btn,
+        status = shell.status,
+        prev_btn = shell.prev_btn,
+        next_btn = shell.next_btn,
+        empty_card = empty_card,
+        body_h = shell.body_h,
+        offset = 0,
+        rows = {},
+        slots = {},
+        _page_key = nil,
+        _measured_h = {},
+        _page_stack = {},
+    }
+    reader._measurer = create_measurer(api, list_area)
+    reader.scrollbar = create_paged_scrollbar(api, list_area, reader)
+    function reader:stop_drag()
+        if reader.scrollbar then reader.scrollbar:stop_drag() end
+    end
+
+    local ctx = {
+        api = api,
+        db = s.db,
+        app = s.app,
+        desk = reader,
+        news_selected_id = nil,
+    }
+    reader.ctx = ctx
+
+    local input_bar = Client.create_frame(api, "Frame", nil, frame)
+    call(input_bar, "SetPoint", "BOTTOMLEFT", frame, "BOTTOMLEFT", shell.pad, 42)
+    call(input_bar, "SetSize", width, 54)
+    K.make_panel_surface(input_bar)
+    local input_prompt = K.make_font(api, input_bar, "GameFontHighlightSmall", "LEFT")
+    call(input_prompt, "SetPoint", "TOPLEFT", input_bar, "TOPLEFT", 8, -4)
+    call(input_prompt, "SetWidth", width - 16)
+    Client.safe_text_color(input_prompt, unpack(C.dim))
+    local box = Client.create_orders_paste_box(api, input_bar)
+    reader.close_input = function()
+        size_input_bar(input_bar, box, width, false)
+        call(input_bar, "Hide")
+    end
+    if box then
+        call(box, "SetPoint", "TOPLEFT", input_bar, "TOPLEFT", 8, -20)
+        call(box, "SetSize", width - 16, 28)
+        K.make_lift_surface(box)
+        call(box, "SetScript", "OnEscapePressed", function(b)
+            call(b, "ClearFocus")
+            reader.close_input()
+            reader.render()
+        end)
+        call(box, "SetScript", "OnEnterPressed", function(b)
+            call(b, "ClearFocus")
+            reader.close_input()
+            reader.render()
+        end)
+    end
+    call(input_bar, "Hide")
+    reader.input_bar = input_bar
+    reader.input_prompt = input_prompt
+    reader.box = box
+
+    function ctx:copy(text)
+        if not reader.box then return nil, "Text entry unavailable." end
+        size_input_bar(reader.input_bar, reader.box, width, is_tall_copy(text))
+        call(reader.input_prompt, "SetText", "Press Ctrl+C to copy. Press Esc to close.")
+        call(reader.box, "SetMultiLine", true)
+        call(reader.box, "SetText", text or "")
+        call(reader.input_bar, "Show")
+        call(reader.box, "Show")
+        call(reader.box, "SetFocus")
+        call(reader.box, "HighlightText")
+        reader.render()
+        return true, "Press Ctrl+C to copy. Press Esc to close."
+    end
+
+    local function run_action(fn)
+        if not fn or not s:live() or Client.reload_blocked(api) then return end
+        local _, note = fn()
+        reader.note = note
+        if s:live() and call(frame, "IsShown") then reader.render() end
+    end
+
+    local function ensure_slot(index)
+        local slot = reader.slots[index]
+        if not slot then
+            slot = create_slot(api, list_area, width, run_action)
+            reset_slot(slot)
+            reader.slots[index] = slot
+        end
+        return slot
+    end
+    for i = 1, 16 do
+        ensure_slot(i)
+    end
+
+    call(shell.prev_btn.button, "SetScript", "OnClick", function()
+        local input_open = call(input_bar, "IsShown") == true
+        local input_pad = input_open and ((call(input_bar, "GetHeight") or 54) + 10) or 0
+        page_step_paged(reader, -1, reader.body_h - input_pad)
+    end)
+    call(shell.next_btn.button, "SetScript", "OnClick", function()
+        local input_open = call(input_bar, "IsShown") == true
+        local input_pad = input_open and ((call(input_bar, "GetHeight") or 54) + 10) or 0
+        page_step_paged(reader, 1, reader.body_h - input_pad)
+    end)
+    call(frame, "EnableMouseWheel", true)
+    call(frame, "SetScript", "OnMouseWheel", function(_, delta)
+        scroll_paged(reader, delta > 0 and -1 or 1)
+    end)
+    call(frame, "HookScript", "OnHide", function()
+        if reader.scrollbar then reader.scrollbar:stop_drag() end
+        reader.close_input()
+    end)
+
+    function reader.add(title, text, caption, action, highlight, target, meta)
+        reader.rows[#reader.rows + 1] = {
+            title = title, text = text, caption = caption, action = action,
+            highlight = highlight, target = target, meta = meta,
+        }
+    end
+
+    function reader.render()
+        ctx.db = s.db
+        reader.rows = {}
+        local fn = ns.MemberPages and ns.MemberPages.News
+        if fn then
+            reader._rendering = true
+            fn(ctx, reader.add)
+            reader._rendering = nil
+        end
+
+        local input_open = call(input_bar, "IsShown") == true
+        local input_pad = input_open and ((call(input_bar, "GetHeight") or 54) + 10) or 0
+        local avail_h = reader.body_h - input_pad
+        if #reader.rows == 0 then
+            for _, slot in ipairs(reader.slots) do reset_slot(slot); call(slot.frame, "Hide") end
+            if reader.scrollbar then reader.scrollbar:hide() end
+            local spec = EMPTY_SPEC.News
+            empty_card:set({icon = ICONS.News, title = spec.title, body = spec.body})
+            call(shell.prev_btn.button, "Hide")
+            call(shell.next_btn.button, "Hide")
+            call(shell.status, "SetText", reader.note or "")
+            return
+        end
+
+        empty_card:set(nil)
+        render_paged_rows(reader, api, list_area, width, avail_h, tostring(ctx.news_selected_id or ""),
+            ensure_slot, shell.prev_btn, shell.next_btn, shell.status)
+    end
+
+    function reader:show() call(frame, "Show") end
+    function reader:hide()
+        reader:stop_drag()
+        call(frame, "Hide")
+    end
+    function reader:is_shown() return call(frame, "IsShown") == true end
+    function reader:open(article_id)
+        ctx.news_selected_id = article_id
+        ctx.news_order = nil
+        ctx.news_read_open = nil
+        reader:stop_drag()
+        reader.offset, reader.note = 0, nil
+        reader._page_key, reader._measured_h, reader._page_stack = nil, {}, {}
+        reader.close_input()
+        call(frame, "Show")
+        reader.render()
+        return true
+    end
+
+    return reader
+end
+
+function Ops:stop_scroll_drags()
+    if self.desk and self.desk.stop_drag then self.desk:stop_drag() end
+    if self.flight_reader and self.flight_reader.stop_drag then self.flight_reader:stop_drag() end
+end
+
+function Ops:open_flight_news(article_id)
+    if not self:live() then return nil end
+    if not self.flight_reader then
+        local built, err = mount_flight_news_reader(self)
+        if not built then return nil, err end
+        self.flight_reader = built
+    end
+    self.flight_reader:open(article_id)
+    return self.flight_reader
 end
 
 -- Dynamic-height Mail & Trade side panels with red C.O.D. scam warning frame and material progress bars.

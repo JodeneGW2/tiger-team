@@ -11,7 +11,7 @@ local Store = (type(ns) == "table" and ns.Store) or assert(dofile("addon/TigerQu
 local Client = {}
 local type, pcall, pairs, ipairs, select, math_floor, math_max = type, pcall, pairs, ipairs, select, math.floor, math.max
 local sfind, slower = string.find, string.lower
-Client.ADDON_VERSION = "0.16.0"
+Client.ADDON_VERSION = "0.16.1"
 Client.UPDATE_VERSION = nil
 Client.PREFIX = "TigerQM"
 Client.CHAT_MARK = "|TInterface\\AddOns\\TigerQuartermaster\\Media\\crest:0|t"
@@ -524,6 +524,10 @@ function Client.monotonic(api)
         local ok, value = pcall(api.GetTime)
         if ok and Client.readable_number(api, value) then return value end
     end
+end
+
+function Client.uptime(api)
+    return Client.monotonic(api) or Client.now(api)
 end
 
 -- True when the game shows a 24-hour clock (the "timeMgrUseMilitaryTime" setting). A client without the setting gets 24 h.
@@ -1045,6 +1049,14 @@ function Client.mouse_over(frame)
     return Client.method(frame, "IsMouseOver") == true
 end
 
+-- Whether the left mouse button is held down, or nil when the client lacks IsMouseButtonDown.
+function Client.left_mouse_down(api)
+    if type(api.IsMouseButtonDown) ~= "function" then return nil end
+    local ok, down = pcall(api.IsMouseButtonDown, "LeftButton")
+    if not ok or not accessible_value(api, down) then return false end
+    return down == true or down == 1
+end
+
 function Client.before_lockdown(api)
     if type(api.InCombatLockdown) ~= "function" then return false end
     local ok, locked = pcall(api.InCombatLockdown)
@@ -1512,6 +1524,56 @@ function Client.strategy_tooltip(api, owner, label, line)
     Client.method(tip, "SetText", label)
     if line then Client.method(tip, "AddLine", line, 0.68, 0.72, 0.78, true) end
     Client.method(tip, "Show")
+end
+
+function Client.append_tooltip(api, lines)
+    local tip = api.GameTooltip
+    if type(tip) ~= "table" or type(lines) ~= "table" then return end
+    for i = 1, #lines do
+        local entry = lines[i]
+        if type(entry) == "table" then
+            local left = entry.left
+            local right = entry.right
+            local c = type(entry.color) == "table" and entry.color or nil
+            local lr, lg, lb = c and c[1] or 1, c and c[2] or 1, c and c[3] or 1
+            if right ~= nil then
+                local rc = type(entry.right_color) == "table" and entry.right_color or c
+                local rr, rg, rb = rc and rc[1] or lr, rc and rc[2] or lg, rc and rc[3] or lb
+                Client.method(tip, "AddDoubleLine", tostring(left or ""), tostring(right), lr, lg, lb, rr, rg, rb)
+            elseif left ~= nil then
+                Client.method(tip, "AddLine", tostring(left), lr, lg, lb, entry.wrap == true)
+            end
+        elseif type(entry) == "string" then
+            Client.method(tip, "AddLine", entry, 1, 1, 1, false)
+        end
+    end
+    Client.method(tip, "Show")
+end
+
+function Client.info_tooltip(api, owner, title, lines)
+    local tip = api.GameTooltip
+    if type(tip) ~= "table" or type(tip.SetOwner) ~= "function" then return end
+    Client.method(tip, "SetOwner", owner, "ANCHOR_RIGHT")
+    Client.method(tip, "SetText", tostring(title or ""), 1, 1, 1)
+    if type(lines) == "table" and #lines > 0 then
+        Client.append_tooltip(api, lines)
+    else
+        Client.method(tip, "Show")
+    end
+end
+
+function Client.tooltip_owned(api, owner)
+    local tip = type(api) == "table" and api.GameTooltip or nil
+    if type(tip) ~= "table" or not owner then return false end
+    if type(tip.IsOwned) == "function" then
+        local ok, owned = pcall(tip.IsOwned, tip, owner)
+        if ok and accessible_value(api, owned) then return owned == true end
+    end
+    if type(tip.GetOwner) == "function" then
+        local ok, cur = pcall(tip.GetOwner, tip)
+        if ok and accessible_value(api, cur) then return cur == owner end
+    end
+    return false
 end
 
 -- The game draws shaman blue too dark for small text on black, so the guild site uses a lighter one. So does the addon.
@@ -3881,6 +3943,386 @@ function Client.container_counts(api, bank)
     return totals
 end
 
+function Client.guild_bank_enabled(api)
+    if type(api.GetNumGuildBankTabs) ~= "function"
+        or type(api.GetGuildBankItemInfo) ~= "function"
+        or type(api.GetGuildBankItemLink) ~= "function" then
+        return false
+    end
+    if type(api.C_GuildBank) == "table" and type(api.C_GuildBank.IsGuildBankEnabled) == "function" then
+        local ok, enabled = pcall(api.C_GuildBank.IsGuildBankEnabled)
+        if not ok or not accessible_value(api, enabled) or (enabled ~= true and enabled ~= 1) then
+            return false
+        end
+    end
+    return true
+end
+
+function Client.is_guild_bank_interaction(api, interaction_type)
+    if not readable_number(api, interaction_type) then return false end
+    local gb_type = type(api.Enum) == "table" and type(api.Enum.PlayerInteractionType) == "table"
+        and api.Enum.PlayerInteractionType.GuildBanker or 10
+    return interaction_type == gb_type
+end
+
+function Client.guild_bank_viewable_tabs(api)
+    if not Client.guild_bank_enabled(api) then return nil end
+    local tabs = checked(api, api.GetNumGuildBankTabs)
+    if not Crafts.integer(tabs, 1, 16) then return nil end
+    local out = {}
+    for tab = 1, tabs do
+        local viewable = true
+        if type(api.GetGuildBankTabInfo) == "function" then
+            local ok, _, _, is_viewable = pcall(api.GetGuildBankTabInfo, tab)
+            if not ok or not accessible_value(api, is_viewable) then return nil end
+            if is_viewable == false then viewable = false end
+        end
+        if viewable then out[#out + 1] = tab end
+    end
+    return #out > 0 and out or nil
+end
+
+function Client.current_guild_bank_tab(api)
+    if type(api.GetCurrentGuildBankTab) ~= "function" then return nil end
+    local tab = checked(api, api.GetCurrentGuildBankTab)
+    return Crafts.integer(tab, 1, 16) and tab or nil
+end
+
+function Client.query_guild_bank_tab(api, tab)
+    if not Client.guild_bank_enabled(api) or type(api.QueryGuildBankTab) ~= "function" then return false end
+    if not Crafts.integer(tab, 1, 16) then return false end
+    local ok = pcall(api.QueryGuildBankTab, tab)
+    return ok == true
+end
+
+function Client.guild_bank_tab_snapshot(api, tab)
+    if not Client.guild_bank_enabled(api) or not Crafts.integer(tab, 1, 16) then return nil, false end
+    local raw_slots = api.MAX_GUILDBANK_SLOTS_PER_TAB
+    local slots = (accessible_value(api, raw_slots) and Crafts.integer(raw_slots, 1, 200)) and raw_slots or 98
+    local parts, complete = {}, true
+    for slot = 1, slots do
+        local ok_info, texture, item_count, locked = pcall(api.GetGuildBankItemInfo, tab, slot)
+        if not ok_info or not accessible_value(api, texture) or not accessible_value(api, item_count) or not accessible_value(api, locked) then
+            return nil, false
+        end
+        local has_texture = texture ~= nil and texture ~= false and texture ~= "" and texture ~= 0
+        local occupied = has_texture or (type(item_count) == "number" and item_count > 0)
+        if occupied then
+            local ok_link, link = pcall(api.GetGuildBankItemLink, tab, slot)
+            if not ok_link or not accessible_value(api, link) then return nil, false end
+            local id = readable_string(api, link) and tonumber(link:match("item:(%d+)")) or nil
+            local lock_mark = locked and ":L" or ""
+            local raw_link = readable_string(api, link) and link or ""
+            local raw_tex = tostring(texture or "")
+            if not Crafts.integer(id, 1, 2147483647) or not Crafts.integer(item_count, 1, 2147483647) then
+                complete = false
+                parts[#parts + 1] = tostring(slot) .. ":?:" .. raw_tex .. ":" .. tostring(item_count or 0) .. ":" .. raw_link .. lock_mark
+            else
+                parts[#parts + 1] = tostring(slot) .. ":" .. tostring(id) .. ":" .. raw_tex .. ":" .. tostring(item_count) .. ":" .. raw_link .. lock_mark
+            end
+        end
+    end
+    return table.concat(parts, ","), complete
+end
+
+function Client.query_guild_bank_tabs(api, queried)
+    if not Client.guild_bank_enabled(api) or type(api.QueryGuildBankTab) ~= "function" then return nil, 0 end
+    local tabs = checked(api, api.GetNumGuildBankTabs)
+    if not Crafts.integer(tabs, 1, 16) then return nil, 0 end
+    local to_query, viewable_total = {}, 0
+    for tab = 1, tabs do
+        local viewable = true
+        if type(api.GetGuildBankTabInfo) == "function" then
+            local ok, _, _, is_viewable = pcall(api.GetGuildBankTabInfo, tab)
+            if not ok or not accessible_value(api, is_viewable) then return nil, 0 end
+            if is_viewable == false then viewable = false end
+        end
+        if viewable then
+            viewable_total = viewable_total + 1
+            if not queried or not queried[tab] then
+                to_query[#to_query + 1] = tab
+            end
+        end
+    end
+    for i = 1, #to_query do
+        local tab = to_query[i]
+        pcall(api.QueryGuildBankTab, tab)
+        if queried then queried[tab] = true end
+    end
+    return #to_query, viewable_total
+end
+
+function Client.guild_bank_counts(api)
+    if not Client.guild_bank_enabled(api) then return nil, false end
+    local tabs = checked(api, api.GetNumGuildBankTabs)
+    if not Crafts.integer(tabs, 1, 16) then return nil, false end
+    local raw_slots = api.MAX_GUILDBANK_SLOTS_PER_TAB
+    local slots = (accessible_value(api, raw_slots) and Crafts.integer(raw_slots, 1, 200)) and raw_slots or 98
+    local totals, viewable_tabs, complete = {}, 0, true
+    for tab = 1, tabs do
+        local viewable = true
+        if type(api.GetGuildBankTabInfo) == "function" then
+            local ok, _, _, is_viewable = pcall(api.GetGuildBankTabInfo, tab)
+            if not ok or not accessible_value(api, is_viewable) then return nil, false end
+            if is_viewable == false then viewable = false end
+        end
+        if viewable then
+            viewable_tabs = viewable_tabs + 1
+            for slot = 1, slots do
+                local ok_info, texture, item_count = pcall(api.GetGuildBankItemInfo, tab, slot)
+                if not ok_info or not accessible_value(api, texture) or not accessible_value(api, item_count) then
+                    return nil, false
+                end
+                local has_texture = texture ~= nil and texture ~= false and texture ~= "" and texture ~= 0
+                local occupied = has_texture or (type(item_count) == "number" and item_count > 0)
+                if occupied then
+                    local ok_link, link = pcall(api.GetGuildBankItemLink, tab, slot)
+                    if not ok_link or not accessible_value(api, link) then return nil, false end
+                    local id = readable_string(api, link) and tonumber(link:match("item:(%d+)")) or nil
+                    if not Crafts.integer(id, 1, 2147483647) or not Crafts.integer(item_count, 1, 2147483647) then
+                        complete = false
+                    else
+                        totals[id] = (totals[id] or 0) + item_count
+                    end
+                end
+            end
+        end
+    end
+    if viewable_tabs == 0 then return nil, false end
+    return totals, complete
+end
+
+function Client.on_taxi(api)
+    if type(api.UnitOnTaxi) ~= "function" then return false, false end
+    local ok, value = pcall(api.UnitOnTaxi, "player")
+    if not ok or not accessible_value(api, value) then return false, false end
+    if value ~= nil and type(value) ~= "boolean" and value ~= 0 and value ~= 1 then
+        return false, false
+    end
+    return value == true or value == 1, true
+end
+
+function Client.player_faction(api)
+    if type(api.UnitFactionGroup) ~= "function" then return nil end
+    local ok, faction = pcall(api.UnitFactionGroup, "player")
+    if not ok or not readable_string(api, faction) then return nil end
+    if faction == "Horde" or faction == "Alliance" then return faction end
+    return nil
+end
+
+function Client.flight_speed_mult(api)
+    local traits = type(api) == "table" and type(api.C_Traits) == "table" and api.C_Traits or nil
+    if not traits or type(traits.GetNodeInfo) ~= "function" then return 1.0 end
+    local function node_active(cid)
+        if not readable_number(api, cid) or cid <= 0 then return false end
+        local ok, info = pcall(traits.GetNodeInfo, cid, 110300)
+        if not ok or not accessible_value(api, info) or type(info) ~= "table" then return false end
+        return readable_number(api, info.activeRank) and info.activeRank > 0
+    end
+    local seen = {}
+    local function try_cid(cid)
+        if not readable_number(api, cid) or cid <= 0 or seen[cid] then return false end
+        seen[cid] = true
+        return node_active(cid)
+    end
+    if type(traits.GetConfigIDByTreeID) == "function" then
+        local ok, cid = pcall(traits.GetConfigIDByTreeID, 1188)
+        if ok and try_cid(cid) then return 1.2 end
+    end
+    if type(traits.GetConfigIDBySystemID) == "function" then
+        local ok, cid = pcall(traits.GetConfigIDBySystemID, 1188)
+        if ok and try_cid(cid) then return 1.2 end
+        local systems = type(api.Enum) == "table" and type(api.Enum.TraitSystem) == "table" and api.Enum.TraitSystem or nil
+        if systems then
+            for _, sid in pairs(systems) do
+                if readable_number(api, sid) then
+                    local ok_s, cid_s = pcall(traits.GetConfigIDBySystemID, sid)
+                    if ok_s and try_cid(cid_s) then return 1.2 end
+                end
+            end
+        end
+    end
+    if type(traits.GetConfigsByType) == "function" and type(traits.GetConfigInfo) == "function" then
+        local cfg_types = type(api.Enum) == "table" and type(api.Enum.TraitConfigType) == "table"
+            and api.Enum.TraitConfigType or nil
+        local generic = cfg_types and readable_number(api, cfg_types.Generic) and cfg_types.Generic or 3
+        local ok_l, list = pcall(traits.GetConfigsByType, generic)
+        if ok_l and accessible_value(api, list) and type(list) == "table" then
+            for i = 1, #list do
+                local cid = list[i]
+                if readable_number(api, cid) and cid > 0 and not seen[cid] then
+                    local ok_c, cfg = pcall(traits.GetConfigInfo, cid)
+                    if ok_c and accessible_value(api, cfg) and type(cfg) == "table" and type(cfg.treeIDs) == "table" then
+                        for ti = 1, #cfg.treeIDs do
+                            if readable_number(api, cfg.treeIDs[ti]) and cfg.treeIDs[ti] == 1188 then
+                                if try_cid(cid) then return 1.2 end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return 1.0
+end
+
+local function taxi_map_node_ids(api)
+    if type(api) ~= "table" or type(api.GetTaxiMapID) ~= "function"
+        or type(api.C_TaxiMap) ~= "table" or type(api.C_TaxiMap.GetAllTaxiNodes) ~= "function" then
+        return nil, nil
+    end
+    local ok_m, map_id = pcall(api.GetTaxiMapID)
+    if not ok_m or not readable_number(api, map_id) or map_id <= 0 then return nil, nil end
+    local ok_n, raw = pcall(api.C_TaxiMap.GetAllTaxiNodes, map_id)
+    if not ok_n or not accessible_value(api, raw) or type(raw) ~= "table" then return nil, nil end
+    local by_slot, by_name = {}, {}
+    for i = 1, #raw do
+        local entry = raw[i]
+        if accessible_value(api, entry) and type(entry) == "table"
+            and readable_number(api, entry.nodeID) and entry.nodeID > 0 then
+            local nid = math.floor(entry.nodeID)
+            if readable_number(api, entry.slotIndex) then
+                by_slot[math.floor(entry.slotIndex)] = nid
+            end
+            if readable_string(api, entry.name) and entry.name ~= "" then
+                by_name[entry.name] = nid
+            end
+        end
+    end
+    return by_slot, by_name
+end
+
+function Client.taxi_map_snapshot(api)
+    if type(api.NumTaxiNodes) ~= "function" or type(api.TaxiNodeGetType) ~= "function"
+        or type(api.TaxiNodeName) ~= "function" then
+        return nil
+    end
+    local ok_n, count = pcall(api.NumTaxiNodes)
+    if not ok_n or not readable_number(api, count) then return nil end
+    count = math.floor(count)
+    if count < 0 or count > 200 then return nil end
+    local by_slot, by_name = taxi_map_node_ids(api)
+    local origin, nodes = nil, {}
+    for i = 1, count do
+        local ok_k, kind = pcall(api.TaxiNodeGetType, i)
+        local ok_name, node_name = pcall(api.TaxiNodeName, i)
+        if ok_k and readable_string(api, kind) and ok_name and readable_string(api, node_name) and node_name ~= "" then
+            local nid = (by_slot and by_slot[i]) or (by_name and by_name[node_name]) or nil
+            nodes[i] = {name = node_name, kind = kind, node_id = nid}
+            if kind == "CURRENT" and not origin then origin = node_name end
+        end
+    end
+    return {origin = origin, nodes = nodes, node_ids_by_name = by_name}
+end
+
+function Client.taxi_node_info(api, slot)
+    if not readable_number(api, slot) then return nil, nil end
+    slot = math.floor(slot)
+    if slot < 1 or slot > 200 then return nil, nil end
+    local name, kind = nil, nil
+    if type(api.TaxiNodeName) == "function" then
+        local ok_n, raw_name = pcall(api.TaxiNodeName, slot)
+        if ok_n and readable_string(api, raw_name) and raw_name ~= "" then name = raw_name end
+    end
+    if type(api.TaxiNodeGetType) == "function" then
+        local ok_k, raw_kind = pcall(api.TaxiNodeGetType, slot)
+        if ok_k and readable_string(api, raw_kind) and raw_kind ~= "" then kind = raw_kind end
+    end
+    return name, kind
+end
+
+function Client.taxi_route_legs(api, slot, snapshot)
+    if type(api) ~= "table" or not readable_number(api, slot) then return nil end
+    if type(api.GetNumRoutes) ~= "function" or type(api.TaxiGetNodeSlot) ~= "function" then return nil end
+    slot = math.floor(slot)
+    if slot < 1 or slot > 200 then return nil end
+    local ok_r, num_routes = pcall(api.GetNumRoutes, slot)
+    if not ok_r or not readable_number(api, num_routes) then return nil end
+    num_routes = math.floor(num_routes)
+    if num_routes < 1 or num_routes > 50 then return nil end
+    local snap_nodes = type(snapshot) == "table" and type(snapshot.nodes) == "table" and snapshot.nodes or nil
+    local by_slot, by_name
+    local function resolve_slot(s)
+        if not readable_number(api, s) then return nil, nil end
+        s = math.floor(s)
+        if s < 1 or s > 200 then return nil, nil end
+        local entry = snap_nodes and snap_nodes[s] or nil
+        if entry and type(entry.name) == "string" and entry.name ~= "" then
+            return entry.name, entry.node_id
+        end
+        local name = Client.taxi_node_info(api, s)
+        if not name or name == "" then return nil, nil end
+        if by_slot == nil and by_name == nil then
+            by_slot, by_name = taxi_map_node_ids(api)
+        end
+        local nid = (by_slot and by_slot[s]) or (by_name and by_name[name])
+            or (type(snapshot) == "table" and type(snapshot.node_ids_by_name) == "table" and snapshot.node_ids_by_name[name])
+            or nil
+        return name, nid
+    end
+    local legs = {}
+    for hop = 1, num_routes do
+        local ok_s, src_slot = pcall(api.TaxiGetNodeSlot, slot, hop, true)
+        local ok_d, dst_slot = pcall(api.TaxiGetNodeSlot, slot, hop, false)
+        if not ok_s or not ok_d then return nil end
+        local from_name, from_id = resolve_slot(src_slot)
+        local to_name, to_id = resolve_slot(dst_slot)
+        if not from_name or not to_name or from_name == to_name then return nil end
+        legs[hop] = {from = from_name, to = to_name, from_id = from_id, to_id = to_id}
+    end
+    return legs
+end
+
+local taxi_hooks = setmetatable({}, {__mode = "k"})
+
+function Client.hook_taxi(api, on_take, on_early_landing)
+    if type(api) ~= "table" then return false, false end
+    local rec = taxi_hooks[api]
+    if not rec then
+        rec = {hooked_take = false, hooked_early = false}
+        taxi_hooks[api] = rec
+    end
+    rec.on_take = on_take
+    rec.on_early = on_early_landing
+    if type(api.hooksecurefunc) == "function" then
+        if not rec.hooked_take and type(api.TakeTaxiNode) == "function" then
+            local ok = pcall(api.hooksecurefunc, "TakeTaxiNode", function(slot)
+                if Client.is_active(api) and rec.on_take and readable_number(api, slot) then
+                    rec.on_take(slot)
+                end
+            end)
+            if ok then rec.hooked_take = true end
+        end
+        if not rec.hooked_early and type(api.TaxiRequestEarlyLanding) == "function" then
+            local ok = pcall(api.hooksecurefunc, "TaxiRequestEarlyLanding", function()
+                if Client.is_active(api) and rec.on_early then
+                    rec.on_early()
+                end
+            end)
+            if ok then rec.hooked_early = true end
+        end
+    end
+    return rec.hooked_take, rec.hooked_early
+end
+
+function Client.can_request_early_landing(api)
+    return type(api) == "table" and type(api.TaxiRequestEarlyLanding) == "function"
+end
+
+function Client.request_early_landing(api)
+    if not Client.can_request_early_landing(api) then return false end
+    local ok = pcall(api.TaxiRequestEarlyLanding)
+    return ok == true
+end
+
+function Client.after(api, seconds, fn)
+    if type(api.C_Timer) == "table" and type(api.C_Timer.After) == "function" then
+        return pcall(api.C_Timer.After, seconds, fn) == true
+    end
+    return false
+end
+
 function Client.order_items(api, side)
     local totals = {}
     for i = 1, side == "mail" and 12 or 6 do
@@ -3954,7 +4396,7 @@ function Client.loot_tooltip(api, lookup)
     local function append(tip, id)
         if Client.reload_blocked(api) or not readable_number(api, id) or not Client.is_active(api) then return end
         local line = lookup(id)
-        if line then Client.method(tip, "AddLine", line) end
+        if line then Client.method(tip, "AddLine", line, 0.72, 0.71, 0.67) end
     end
     local processor, kinds = api.TooltipDataProcessor, (api.Enum or {}).TooltipDataType
     if processor and kinds and kinds.Item and pcall(processor.AddTooltipPostCall, kinds.Item, function(tip, data)
@@ -3970,6 +4412,9 @@ end
 local WATCHED_EVENTS = {
     "TRADE_TARGET_ITEM_CHANGED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_SEND_INFO_UPDATE", "MAIL_INBOX_UPDATE",
     "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "UPDATE_INSTANCE_INFO",
+    "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", "GUILDBANKBAGSLOTS_CHANGED", "GUILDBANK_UPDATE_TABS",
+    "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
+    "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "BOSS_KILL", "ENCOUNTER_START", "ENCOUNTER_END",
     "ADDON_LOADED",
     "PLAYER_LOGIN",

@@ -14,7 +14,7 @@ local type, pairs, ipairs, math_max, math_ceil = type, pairs, ipairs, math.max, 
 
 Store.DB_SCHEMA = 2
 Store.DATA_SCHEMA = 3
-Store.ADDON_VERSION = "0.16.0"
+Store.ADDON_VERSION = "0.16.1"
 Store.DEFAULT_MAX_OUTBOX = 450
 Store.DEFAULT_ROSTER_DEBOUNCE = 2
 Store.ROSTER_PERIOD_SECONDS = 300
@@ -27,6 +27,10 @@ Store.GIVEN_DEDUP_SECONDS = 5
 Store.CLAIM_WINDOW_SECONDS = 30
 Store.ITEM_INFO_WAIT_SECONDS = 1.5
 Store.OUTBOX_RETENTION_SECONDS = 30 * 86400 -- Rule 24: keep acked events for 30 days after acknowledgement.
+Store.MAX_FLIGHT_TIMES = 200
+Store.MIN_FLIGHT_SECONDS = 5
+Store.MAX_FLIGHT_SECONDS = 1800
+Store.MAX_FLIGHT_BASE_SECONDS = 2200
 
 local ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -130,6 +134,23 @@ Store.HUD_WINDOWS = {"strategy", "cooldowns", "timers", "totems", "lead_bar"}
 Store.HUD_BG_DEFAULT = 75
 Store.HUD_OUTLINES = {auto = true, always = true, none = true}
 
+local VALID_FRAME_POINTS = {
+    CENTER = true, TOP = true, BOTTOM = true, LEFT = true, RIGHT = true,
+    TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true,
+}
+
+local function clean_frame_pos(raw)
+    if type(raw) ~= "table" then return nil end
+    if not VALID_FRAME_POINTS[raw.point] then return nil end
+    local rel = raw.rel == nil and raw.point or raw.rel
+    if not VALID_FRAME_POINTS[rel] then return nil end
+    if not finite_number(raw.x) or not finite_number(raw.y) then return nil end
+    if math.abs(raw.x) > 10000 or math.abs(raw.y) > 10000 then return nil end
+    return {point = raw.point, rel = rel, x = raw.x, y = raw.y}
+end
+
+Store.clean_frame_pos = clean_frame_pos
+
 local function clamp_bg(value)
     return math.max(0, math.min(100, math.floor(value / 5 + 0.5) * 5))
 end
@@ -179,6 +200,10 @@ local function default_ui(existing)
         sf.look = 4
     end
     if type(ui.disable_tt) ~= "boolean" then ui.disable_tt = nil end
+    if type(ui.flight_news) ~= "boolean" then ui.flight_news = true end
+    if type(ui.flight_timer) ~= "boolean" then ui.flight_timer = true end
+    if type(ui.flight_land_early) ~= "boolean" then ui.flight_land_early = true end
+    ui.flight_bar_pos = clean_frame_pos(ui.flight_bar_pos)
     if type(ui.auto_open) ~= "boolean" then ui.auto_open = true end
     if type(ui.auto_close) ~= "boolean" then ui.auto_close = true end
     -- LibDBIcon's saved table. The old minimap_angle and minimap_hidden move into it once.
@@ -1639,6 +1664,394 @@ local function record_chain_pass(db, key)
     prune_chain_passes(db, key)
 end
 
+local function valid_flight_key(key)
+    if type(key) ~= "string" or key == "" or #key > 160 then return false end
+    local sep = key:find(">", 1, true)
+    return sep ~= nil and sep > 1 and sep < #key
+end
+
+local function valid_flight_seconds(value, max_sec)
+    return finite_number(value) and value == math.floor(value)
+        and value >= Store.MIN_FLIGHT_SECONDS and value <= (max_sec or Store.MAX_FLIGHT_SECONDS)
+end
+
+function Store.clean_flight_times(raw, keep_key, max_sec)
+    if type(raw) ~= "table" then return nil end
+    local keys, vals = {}, {}
+    for k, v in pairs(raw) do
+        if valid_flight_key(k) and valid_flight_seconds(v, max_sec) then
+            keys[#keys + 1] = k
+            vals[k] = v
+        end
+    end
+    if #keys == 0 then return nil end
+    if #keys <= Store.MAX_FLIGHT_TIMES then return vals end
+    table.sort(keys)
+    local kept, n = {}, 0
+    if keep_key and vals[keep_key] ~= nil then
+        kept[keep_key] = vals[keep_key]
+        n = 1
+    end
+    for i = #keys, 1, -1 do
+        if n >= Store.MAX_FLIGHT_TIMES then break end
+        local k = keys[i]
+        if kept[k] == nil then
+            kept[k] = vals[k]
+            n = n + 1
+        end
+    end
+    return kept
+end
+
+function Store.clean_flight_base_times(raw, keep_key)
+    return Store.clean_flight_times(raw, keep_key, Store.MAX_FLIGHT_BASE_SECONDS)
+end
+
+function Store.save_flight_time(db, key, seconds)
+    if type(db) ~= "table" or not valid_flight_key(key) or not valid_flight_seconds(seconds) then return false end
+    local map = type(db.flight_times) == "table" and db.flight_times or {}
+    map[key] = seconds
+    db.flight_times = Store.clean_flight_times(map, key)
+    return true
+end
+
+function Store.save_flight_base_time(db, key, elapsed, speed_mult)
+    if type(db) ~= "table" or not valid_flight_key(key) or not finite_number(elapsed) or elapsed <= 0 then
+        return false
+    end
+    local mult = (finite_number(speed_mult) and speed_mult > 0 and speed_mult <= 10) and speed_mult or 1.0
+    local base = math.floor(elapsed * mult + 0.5)
+    if not valid_flight_seconds(base, Store.MAX_FLIGHT_BASE_SECONDS) then return false end
+    local map = type(db.flight_base_times) == "table" and db.flight_base_times or {}
+    map[key] = base
+    db.flight_base_times = Store.clean_flight_base_times(map, key)
+    return true
+end
+
+local function valid_flight_label(value)
+    return type(value) == "string" and value ~= "" and #value <= 80
+end
+
+local function optional_boolean(value)
+    return value == nil or type(value) == "boolean"
+end
+
+function Store.flight_route_key(origin, dest)
+    if not valid_flight_label(origin) or not valid_flight_label(dest) or origin == dest then return nil end
+    if origin:find(">", 1, true) or dest:find(">", 1, true) then return nil end
+    local key = origin .. ">" .. dest
+    return valid_flight_key(key) and key or nil
+end
+
+function Store.clean_active_flight(raw)
+    if type(raw) ~= "table" then return nil end
+    if not valid_flight_label(raw.char_key) then return nil end
+    if not finite_number(raw.started_at) or raw.started_at < 0 then return nil end
+    if not finite_number(raw.started_epoch) or raw.started_epoch <= 0 then return nil end
+    if not finite_number(raw.speed_mult) or raw.speed_mult <= 0 or raw.speed_mult > 10 then return nil end
+    if not optional_boolean(raw.early_landing)
+        or not optional_boolean(raw.unknown_start)
+        or not optional_boolean(raw.check_failed)
+    then
+        return nil
+    end
+    local key, origin, dest
+    if raw.key ~= nil or raw.origin ~= nil or raw.dest ~= nil then
+        if not valid_flight_label(raw.origin) or not valid_flight_label(raw.dest) then return nil end
+        local expected_key = Store.flight_route_key(raw.origin, raw.dest)
+        if not expected_key or raw.key ~= expected_key then return nil end
+        key, origin, dest = expected_key, raw.origin, raw.dest
+    end
+    local duration
+    if finite_number(raw.duration) and raw.duration > 0 and raw.duration <= 7200 then
+        duration = raw.duration
+    end
+    return {
+        char_key = raw.char_key,
+        key = key,
+        origin = origin,
+        dest = dest,
+        duration = duration,
+        speed_mult = raw.speed_mult,
+        started_at = raw.started_at,
+        started_epoch = raw.started_epoch,
+        early_landing = raw.early_landing == true,
+        unknown_start = raw.unknown_start == true,
+        check_failed = raw.check_failed == true,
+    }
+end
+
+-- Classic / Forever Azeroth directed direct-hop flight durations (seconds) used as fallback before local learning.
+-- Format: {a, b, a_to_b_sec [, b_to_a_sec]} (when 4th field is omitted, edge is symmetric; false omits reverse).
+local FLIGHT_SEED = {
+    edges = {
+        Horde = {
+            -- Eastern Kingdoms
+            {"undercity", "the sepulcher", 106, 111},
+            {"undercity", "tarren mill", 140, 139},
+            {"undercity", "hammerfall", 299},
+            {"undercity", "light's hope chapel", 261},
+            {"the sepulcher", "tarren mill", 95},
+            {"tarren mill", "hammerfall", 118},
+            {"tarren mill", "revantusk village", 159},
+            {"revantusk village", "hammerfall", 93},
+            {"revantusk village", "light's hope chapel", 140},
+            {"hammerfall", "kargath", 259},
+            {"kargath", "thorium point", 56},
+            {"kargath", "flame crest", 87, 100},
+            {"kargath", "stonard", 226},
+            {"kargath", "grom'gol", 252},
+            {"kargath", "booty bay", 297},
+            {"thorium point", "flame crest", 60},
+            {"flame crest", "stonard", 196},
+            {"flame crest", "grom'gol", 216},
+            {"flame crest", "booty bay", 260},
+            {"stonard", "grom'gol", 179},
+            {"stonard", "booty bay", 230},
+            {"grom'gol", "booty bay", 79},
+            -- Kalimdor
+            {"orgrimmar", "crossroads", 110, 142},
+            {"orgrimmar", "ratchet", 125},
+            {"orgrimmar", "splintertree post", 89},
+            {"orgrimmar", "valormok", 97},
+            {"orgrimmar", "thunder bluff", 207},
+            {"orgrimmar", "everlook", 240},
+            {"orgrimmar", "bloodvenom post", 244},
+            {"orgrimmar", "brackenwall village", 229},
+            {"crossroads", "ratchet", 52},
+            {"crossroads", "camp taurajo", 73},
+            {"crossroads", "thunder bluff", 110},
+            {"crossroads", "splintertree post", 160},
+            {"crossroads", "zoram'gar outpost", 230},
+            {"crossroads", "sun rock retreat", 149},
+            {"crossroads", "brackenwall village", 162},
+            {"crossroads", "valormok", 168},
+            {"crossroads", "freewind post", 184},
+            {"ratchet", "camp taurajo", 90},
+            {"ratchet", "brackenwall village", 110},
+            {"camp taurajo", "thunder bluff", 114},
+            {"camp taurajo", "freewind post", 125},
+            {"camp taurajo", "brackenwall village", 110},
+            {"thunder bluff", "sun rock retreat", 183},
+            {"thunder bluff", "shadowprey village", 159},
+            {"thunder bluff", "camp mojache", 252},
+            {"thunder bluff", "freewind post", 204},
+            {"thunder bluff", "brackenwall village", 238},
+            {"thunder bluff", "nighthaven", 400},
+            {"splintertree post", "zoram'gar outpost", 166},
+            {"splintertree post", "valormok", 95},
+            {"splintertree post", "bloodvenom post", 164},
+            {"valormok", "everlook", 131},
+            {"valormok", "bloodvenom post", 232},
+            {"everlook", "bloodvenom post", 195},
+            {"everlook", "moonglade", 134},
+            {"bloodvenom post", "moonglade", 166},
+            {"sun rock retreat", "shadowprey village", 143},
+            {"sun rock retreat", "zoram'gar outpost", 195},
+            {"shadowprey village", "camp mojache", 196},
+            {"freewind post", "camp mojache", 124},
+            {"freewind post", "gadgetzan", 93},
+            {"freewind post", "brackenwall village", 156},
+            {"brackenwall village", "gadgetzan", 214},
+            {"camp mojache", "gadgetzan", 200},
+            {"camp mojache", "cenarion hold", 130},
+            {"camp mojache", "marshal's refuge", 174},
+            {"gadgetzan", "marshal's refuge", 104},
+            {"gadgetzan", "cenarion hold", 190},
+            {"marshal's refuge", "cenarion hold", 96},
+        },
+        Alliance = {
+            -- Eastern Kingdoms
+            {"stormwind", "ironforge", 210},
+            {"stormwind", "sentinel hill", 78},
+            {"stormwind", "lakeshire", 113},
+            {"stormwind", "darkshire", 116},
+            {"stormwind", "morgan's vigil", 157},
+            {"stormwind", "nethergarde keep", 176},
+            {"stormwind", "booty bay", 245},
+            {"sentinel hill", "darkshire", 97},
+            {"sentinel hill", "lakeshire", 130},
+            {"sentinel hill", "booty bay", 184},
+            {"darkshire", "lakeshire", 60},
+            {"darkshire", "nethergarde keep", 97},
+            {"darkshire", "booty bay", 171},
+            {"lakeshire", "morgan's vigil", 61},
+            {"lakeshire", "nethergarde keep", 151},
+            {"morgan's vigil", "thorium point", 96},
+            {"morgan's vigil", "ironforge", 172},
+            {"morgan's vigil", "nethergarde keep", 208},
+            {"thorium point", "ironforge", 93},
+            {"ironforge", "thelsamar", 101},
+            {"ironforge", "menethil harbor", 111},
+            {"ironforge", "southshore", 206},
+            {"ironforge", "refuge pointe", 253},
+            {"ironforge", "aerie peak", 297},
+            {"thelsamar", "menethil harbor", 152},
+            {"thelsamar", "refuge pointe", 164},
+            {"menethil harbor", "southshore", 107},
+            {"menethil harbor", "refuge pointe", 113},
+            {"southshore", "refuge pointe", 99},
+            {"southshore", "aerie peak", 71},
+            {"southshore", "chillwind camp", 81},
+            {"refuge pointe", "aerie peak", 72},
+            {"aerie peak", "chillwind camp", 54},
+            {"aerie peak", "light's hope chapel", 163},
+            {"chillwind camp", "light's hope chapel", 147},
+            -- Kalimdor
+            {"rut'theran village", "auberdine", 84},
+            {"rut'theran village", "nighthaven", 152},
+            {"auberdine", "astranaar", 167},
+            {"auberdine", "stonetalon peak", 181},
+            {"auberdine", "talonbranch glade", 190},
+            {"auberdine", "moonglade", 151},
+            {"auberdine", "nijel's point", 291},
+            {"auberdine", "talrendis point", 301},
+            {"astranaar", "stonetalon peak", 153},
+            {"astranaar", "talrendis point", 149},
+            {"astranaar", "ratchet", 283},
+            {"talonbranch glade", "moonglade", 67},
+            {"talonbranch glade", "everlook", 121},
+            {"talonbranch glade", "talrendis point", 289},
+            {"moonglade", "everlook", 131},
+            {"everlook", "talrendis point", 178},
+            {"talrendis point", "ratchet", 135},
+            {"talrendis point", "theramore", 241},
+            {"stonetalon peak", "nijel's point", 126},
+            {"nijel's point", "feathermoon", 232},
+            {"nijel's point", "theramore", 308},
+            {"ratchet", "theramore", 106},
+            {"theramore", "thalanaar", 160},
+            {"theramore", "gadgetzan", 157},
+            {"theramore", "feathermoon", 341},
+            {"feathermoon", "thalanaar", 179},
+            {"feathermoon", "cenarion hold", 176},
+            {"thalanaar", "gadgetzan", 171},
+            {"gadgetzan", "marshal's refuge", 104},
+            {"gadgetzan", "cenarion hold", 216},
+            {"marshal's refuge", "cenarion hold", 96},
+        },
+    },
+    adj = {},
+}
+
+function FLIGHT_SEED.norm(name)
+    if type(name) ~= "string" then return "" end
+    local base = name:match("^([^,]+)") or name
+    return (base:gsub("^%s+", ""):gsub("%s+$", "")):lower()
+end
+
+function FLIGHT_SEED.graph(faction)
+    local cached = FLIGHT_SEED.adj[faction]
+    if cached then return cached end
+    local edges = FLIGHT_SEED.edges[faction]
+    if not edges then return nil end
+    local g = {}
+    for i = 1, #edges do
+        local e = edges[i]
+        local a, b, fwd, rev = e[1], e[2], e[3], e[4]
+        local ga = g[a]
+        if not ga then ga = {}; g[a] = ga end
+        if type(fwd) == "number" and fwd > 0 then ga[b] = fwd end
+        local gb = g[b]
+        if not gb then gb = {}; g[b] = gb end
+        if rev == nil then
+            if type(fwd) == "number" and fwd > 0 then gb[a] = fwd end
+        elseif type(rev) == "number" and rev > 0 then
+            gb[a] = rev
+        end
+    end
+    FLIGHT_SEED.adj[faction] = g
+    return g
+end
+
+function FLIGHT_SEED.legs_duration(faction, legs)
+    if type(legs) ~= "table" or #legs == 0 then return nil end
+    local g = FLIGHT_SEED.graph(faction)
+    if not g then return nil end
+    local total = 0
+    for i = 1, #legs do
+        local leg = legs[i]
+        if type(leg) ~= "table" then return nil end
+        local a, b = FLIGHT_SEED.norm(leg.from), FLIGHT_SEED.norm(leg.to)
+        if a == "" or b == "" or a == b then return nil end
+        local sec = g[a] and g[a][b] or nil
+        if type(sec) ~= "number" or sec <= 0 then return nil end
+        total = total + sec
+    end
+    return total > 0 and total or nil
+end
+
+function FLIGHT_SEED.shortest(faction, src, dst)
+    local g = FLIGHT_SEED.graph(faction)
+    if not g or not g[src] or not g[dst] then return nil end
+    local direct = g[src][dst]
+    local dist = {[src] = 0}
+    local visited = {}
+    while true do
+        local u, best = nil, nil
+        for node, d in pairs(dist) do
+            if not visited[node] and (best == nil or d < best) then
+                u, best = node, d
+            end
+        end
+        if not u then break end
+        if u == dst then return best end
+        if direct and best >= direct then return direct end
+        visited[u] = true
+        for v, w in pairs(g[u]) do
+            if not visited[v] then
+                local alt = best + w
+                if dist[v] == nil or alt < dist[v] then
+                    dist[v] = alt
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function Store.flight_duration(db, origin, dest, faction, legs, speed_mult)
+    if type(origin) ~= "string" or origin == "" or type(dest) ~= "string" or dest == "" then
+        return nil, nil
+    end
+    local mult = (finite_number(speed_mult) and speed_mult > 0 and speed_mult <= 10) and speed_mult or 1.0
+    local function scale(base_sec)
+        return math.max(1, math.floor((base_sec / mult) + 0.5))
+    end
+    local key = origin .. ">" .. dest
+    if type(db) == "table" then
+        local fbt = type(db.flight_base_times) == "table" and db.flight_base_times or nil
+        if fbt and valid_flight_seconds(fbt[key], Store.MAX_FLIGHT_BASE_SECONDS) then
+            return scale(fbt[key]), "learned"
+        end
+        local ft = type(db.flight_times) == "table" and db.flight_times or nil
+        if ft and valid_flight_seconds(ft[key]) then
+            return ft[key], "learned"
+        end
+    end
+    if type(legs) == "table" and #legs > 0 then
+        if faction == "Horde" or faction == "Alliance" then
+            local sec = FLIGHT_SEED.legs_duration(faction, legs)
+            if sec and sec > 0 then return scale(sec), "seed" end
+        elseif faction == nil then
+            local sec = FLIGHT_SEED.legs_duration("Horde", legs) or FLIGHT_SEED.legs_duration("Alliance", legs)
+            if sec and sec > 0 then return scale(sec), "seed" end
+        end
+    end
+    local o, d = FLIGHT_SEED.norm(origin), FLIGHT_SEED.norm(dest)
+    if o == "" or d == "" or o == d then return nil, nil end
+    if faction == "Horde" or faction == "Alliance" then
+        local sec = FLIGHT_SEED.shortest(faction, o, d)
+        if sec and sec > 0 then return scale(sec), "seed" end
+        return nil, nil
+    end
+    if faction == nil then
+        local sec = FLIGHT_SEED.shortest("Horde", o, d) or FLIGHT_SEED.shortest("Alliance", o, d)
+        if sec and sec > 0 then return scale(sec), "seed" end
+    end
+    return nil, nil
+end
+
 function Store.init(saved_db, raw_data, opts)
     opts = opts or {}
     local db
@@ -1705,6 +2118,21 @@ function Store.init(saved_db, raw_data, opts)
     db.crafts = Crafts.saved(db.crafts)
     db.talents = Talents.saved(db.talents)
     db.gear = Gear.saved(db.gear)
+    if type(db.news_read) == "table" then
+        local kept, n = {}, 0
+        for k, v in pairs(db.news_read) do
+            if type(k) == "string" and k ~= "" and v == true and n < 200 then
+                kept[k] = true
+                n = n + 1
+            end
+        end
+        db.news_read = n > 0 and kept or nil
+    else
+        db.news_read = nil
+    end
+    db.flight_times = Store.clean_flight_times(db.flight_times)
+    db.flight_base_times = Store.clean_flight_base_times(db.flight_base_times)
+    db.active_flight = Store.clean_active_flight(db.active_flight)
     -- Clear upload permission until a complete Tiger Team roster is confirmed this session.
     db.guild_sync = nil
     Store.clean_diagnostics(db)

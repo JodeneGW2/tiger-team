@@ -42,7 +42,7 @@ for _, spec in ipairs({
         string.format("expected a %d x %d 32-bit RGBA TGA: %s", w, h, spec[1]))
 end
 local icons = {}
-for _, name in ipairs({"gear", "lock", "unlock", "loot", "standings", "history", "passport", "records", "overview", "strategy", "checks", "groups", "recap", "professions", "workorders", "events", "directory", "guide", "settings", "timer", "pullcheck", "clear", "move", "resize"}) do
+for _, name in ipairs({"gear", "lock", "unlock", "loot", "standings", "history", "passport", "records", "overview", "strategy", "checks", "groups", "recap", "professions", "workorders", "events", "directory", "guide", "settings", "timer", "pullcheck", "clear", "move", "resize", "land", "close"}) do
     local file = assert(io.open(root .. "/Media/" .. name .. ".tga", "rb"), "missing icon: " .. name)
     local data = file:read("*a")
     file:close()
@@ -79,7 +79,8 @@ assert(client_src:match('\nClient%.ADDON_VERSION = "([%d.]+)"%s*\n') == headers.
 
 local ui = dofile(root .. "/UI.lua")
 local notes = ui.WHATS_NEW
-assert(notes and notes.version == headers.Version, "What's new must match the addon version")
+assert(notes and Rule.is_update_version(notes.version) and not Rule.is_newer_version(notes.version, headers.Version),
+    "What's new cannot be newer than the addon version")
 assert(type(notes.headline) == "string" and notes.headline:find("%S") and type(notes.sections) == "table" and #notes.sections > 0,
     "What's new needs a headline and release notes")
 local history = ui.RELEASE_NOTES

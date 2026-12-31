@@ -80,6 +80,14 @@ function Main.install(api, name)
         update_popup = nil,
         news_popup = nil,
         news_due = nil,
+        flight_news_banner = nil,
+        flight_timer_bar = nil,
+        flight_news_reader = nil,
+        flight_prompted = false,
+        flight_seq = 0,
+        taxi_map = nil,
+        pending_flight = nil,
+        active_flight = nil,
         minimap = nil,
         receiver = SyncBus.new_receiver(),
         -- Version data of this game session. /qm reset and the demo never touch it.
@@ -110,6 +118,7 @@ function Main.install(api, name)
 
     local sync_active
     local start_addon
+    local persist_active_flight
 
     local function sync_saved_db()
         if app.run_mode == "live" and app.live_state then
@@ -117,6 +126,7 @@ function Main.install(api, name)
             api.TigerQuartermasterDB = app.live_state.db
         end
     end
+    app.sync_saved_db = sync_saved_db
 
     -- Error reports keep evidence, not text: a kind, a site, a trigger, source lines and a few general facts.
     -- The saved details hold fixed words and numbers only (Store.record_diagnostic).
@@ -398,6 +408,24 @@ function Main.install(api, name)
             app.guild_ops.pending, app.guild_ops.notices, app.guild_ops.summon = {}, {}, nil
             app.guild_ops:side(true, false)
             app.guild_ops:side(false, false)
+        end
+        if mode ~= "live" then
+            if app.stop_flight_poll then app.stop_flight_poll() end
+            app.pending_flight = nil
+            if app.active_flight then
+                app.active_flight.check_failed = true
+                app.active_flight.demo_interrupted = true
+            end
+            if app.flight_timer_bar and app.flight_timer_bar:is_shown() then
+                app.flight_timer_bar:hide()
+            end
+            if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                app.flight_news_banner:hide()
+                app.flight_prompted = false
+            end
+            if app.flight_news_reader and app.flight_news_reader:is_shown() then
+                app.flight_news_reader:hide()
+            end
         end
         app.run_mode = mode
         app.state = state
@@ -1482,7 +1510,17 @@ function Main.install(api, name)
     end
 
     restore_host_after_sub = function(v)
-        if v.strategy_open then
+        if v.overview_open then
+            if app.raid_tools and settings_db() and (Store.module_enabled(settings_db(), "strategy")
+                or Store.module_enabled(settings_db(), "pull_check") or Store.module_enabled(settings_db(), "gear_check")
+                or Store.module_enabled(settings_db(), "recap") or Store.module_enabled(settings_db(), "groups")) then
+                if not v.overview_panel then v.overview_panel = app.raid_tools:attach_overview(v.frame) end
+                if v.overview_panel then Client.method(v.overview_panel, "Show") end
+                app.raid_tools:render_overview()
+            else
+                v.overview_open = false
+            end
+        elseif v.strategy_open then
             if module_enabled("strategy") and app.strategy_view then
                 if not v.strategy_panel then app.strategy_view:attach(v.frame); v.strategy_panel = app.strategy_view.panel end
                 app.strategy_view:render_panel()
@@ -1591,6 +1629,12 @@ function Main.install(api, name)
             app._rail_marks = app._rail_marks or {loot = 0, strategy = 0, passport = false}
             if live_now then app.guild_ops:rail_marks(app._rail_marks, officer_now)
             else app._rail_marks.loot, app._rail_marks.strategy, app._rail_marks.passport = 0, 0, false end
+            local overview_tabs, overview_active
+            if v.overview_open and app.raid_tools and settings_db() and (Store.module_enabled(settings_db(), "strategy")
+                or Store.module_enabled(settings_db(), "pull_check") or Store.module_enabled(settings_db(), "gear_check")
+                or Store.module_enabled(settings_db(), "recap") or Store.module_enabled(settings_db(), "groups")) then
+                overview_tabs, overview_active = app.raid_tools:overview_tabs()
+            end
             local strategy_tabs, strategy_active, strategy_editing
             if v.strategy_open and module_enabled("strategy") and app.strategy_view then
                 if not v.strategy_panel then
@@ -1660,6 +1704,8 @@ function Main.install(api, name)
                 desk_live = live_now,
                 guild_officer = officer_now,
                 rail_marks = app._rail_marks,
+                overview_tabs = overview_tabs,
+                overview_active = overview_active,
                 strategy_tabs = strategy_tabs,
                 strategy_active = strategy_active,
                 strategy_editing = strategy_editing,
@@ -1671,11 +1717,7 @@ function Main.install(api, name)
                 recap_active = recap_active,
                 desk_guild_wins = app.live_state and app.live_state.db and app.live_state.db.guild_wins ~= false,
                 desk_share_locks = (v.settings_open and app.guild_ops and app.guild_ops:roster()
-                    and ns.Courier.binding(app.live_state.db)
-                    and (app.live_state.db.share_locks or {})[app.guild_ops.me] == ns.Courier.binding(app.live_state.db)) == true,
-                desk_officer = (v.settings_open and officer_now) == true,
-                desk_bank_owner = (v.settings_open and app.guild_ops and app.guild_ops.me
-                    and app.live_state.db.bank_owner == app.guild_ops.me) == true,
+                    and app.guild_ops:lockouts_shared()) == true,
             })
             v.settings_focus = nil
             if app.guild_ops then app.guild_ops:hub(v) end
@@ -1692,6 +1734,11 @@ function Main.install(api, name)
             app.compact_standings:render(ledger_model(), now)
         end
         refresh_raider_ui(now)
+        if app.flight_news_banner and app.flight_news_banner:is_shown()
+            and ((app.view and app.view:is_shown() and app.view.directory_open and app.view.sub == "News")
+                or (app.flight_news_reader and app.flight_news_reader:is_shown())) then
+            app.flight_news_banner:hide()
+        end
         sync_update_popup()
         if sync_news_popup then sync_news_popup() end
     end
@@ -1711,7 +1758,9 @@ function Main.install(api, name)
         if page == "orders" or page == "crafts" or page == "calendar" then return app.run_mode == "live" or offline_demo_active() end
         if page == "loot" or page == "guide" then return true end
         if page == "passport" or page == "directory" then return live_now end
-        if page == "overview" then return raid_tools_on() end
+        if page == "overview" then
+            return raid_tools_on() or UI.route_has_folded(UI.ROUTE_BY_PAGE.overview, live_now, officer_now)
+        end
         if page == "strategy" then
             return (app.raid_tools ~= nil and Store.module_enabled(db, "strategy"))
                 or UI.route_has_folded(UI.ROUTE_BY_PAGE.strategy, live_now, officer_now)
@@ -1756,7 +1805,9 @@ function Main.install(api, name)
             return
         end
         if manual and blocked then Client.message(api, "Finish combat, the encounter, or current loot first."); return end
-        if blocked or (not manual and (update_version ~= UI.WHATS_NEW.version or not unread or not app.news_due
+        local release_ready = Rule.is_update_version(update_version)
+            and not Rule.is_newer_version(UI.WHATS_NEW.version, update_version)
+        if blocked or (not manual and (not release_ready or not unread or not app.news_due
             or Client.now(api) < app.news_due or app.version_session.newer_version)) then return end
         if not Client.capabilities(api).ui then return end
         if not app.news_popup then
@@ -1814,7 +1865,7 @@ function Main.install(api, name)
         if #(app.state.active_batch or {}) > 0 or Store.raider_rolls_open(window) then return end
         local saved = app.live_state.db.ui.last_page
         local page = saved
-        if page == nil then page = "overview" end
+        if page == nil then page = raid_tools_on() and "overview" or "loot" end
         if not page_available(page) then page = "loot" end
         if page == "loot" then return end
         app.handle_action("open_" .. page)
@@ -2799,8 +2850,8 @@ function Main.install(api, name)
         view.order_scope, view.order_selected, view.order_offset, view.order_reagent_offset = "available", nil, 0, 0
     end
 
-    local function exit_session(resume_live)
-        if app.run_mode == "live" then return end
+    local function exit_session(resume_live, switching)
+        if app.run_mode == "live" then return false end
         if rehearsal_active() then
             finalize_close(Store.close_claim_window(app.state, "manual", Client.now(api)))
         end
@@ -2857,6 +2908,10 @@ function Main.install(api, name)
             end
             if app.view then app.view.strategy_open = false end
         end
+        if app.active_flight then
+            app.active_flight.check_failed = true
+            app.active_flight.demo_interrupted = true
+        end
         local was_demo_exit = offline_demo_active()
         set_session("live", app.live_state)
         if was_demo_exit then
@@ -2879,6 +2934,10 @@ function Main.install(api, name)
             sync_live_roster(members, info, Client.now(api), false, true)
             refresh_ui()
         end
+        if not switching then
+            app.on_flight_event(false)
+        end
+        return true
     end
 
     local function start_rehearsal(mode, data, members, info, now)
@@ -2929,10 +2988,14 @@ function Main.install(api, name)
             if app.run_mode == "practice_loot" then exit_session() end
         elseif app.run_mode ~= "practice_loot" then
             local members, info = read_roster()
-            exit_session(false)
+            local exited = exit_session(false, true)
             local now = Client.now(api)
             sync_live_roster(members, info, now, false, true)
-            if is_active_writer(info) then start_practice(members, info, now) end
+            if is_active_writer(info) then
+                start_practice(members, info, now)
+            elseif exited then
+                app.on_flight_event(false)
+            end
         end
         Client.message(api, enabled and "Practice loot on. Uncommon or better. No loot records." or "Practice loot is off.")
         refresh_ui()
@@ -2955,7 +3018,7 @@ function Main.install(api, name)
             return
         end
         local now = Client.now(api)
-        exit_session(false)
+        exit_session(false, true)
         sync_live_roster(members, info, now, false, true)
         local fixture = Demo.build_live_test(now, members, app.live_state.data)
         app.practice_loot = false
@@ -2981,6 +3044,7 @@ function Main.install(api, name)
             end
             return
         end
+        local exited_rehearsal = false
         if rehearsal_active() then
             if is_active_writer(info) then
                 Store.on_roster_update(app.state, members, now, force)
@@ -2988,7 +3052,7 @@ function Main.install(api, name)
                 refresh_ui()
                 return
             end
-            exit_session(false)
+            exited_rehearsal = exit_session(false, true)
         end
         sync_live_roster(members, info, now, force)
         if app.practice_loot and is_active_writer(info) and not live_loot_busy(now) then
@@ -2997,6 +3061,9 @@ function Main.install(api, name)
             refresh_open_loot_candidates(now)
         end
         refresh_ui()
+        if exited_rehearsal and app.run_mode == "live" then
+            app.on_flight_event(false)
+        end
     end
 
     local function save_strategy_session()
@@ -3040,7 +3107,7 @@ function Main.install(api, name)
     local function start_demo()
         if not ensure_state() then return end
         if refuse_if_live_loot_busy() then return end
-        exit_session(false)
+        exit_session(false, true)
         app.practice_loot = false
         local now = Client.now(api)
         local ts = now > 0 and now or 1795651300
@@ -3093,7 +3160,7 @@ function Main.install(api, name)
     local function start_raider_demo()
         if not ensure_state() then return end
         if refuse_if_live_loot_busy() then return end
-        exit_session(false)
+        exit_session(false, true)
         app.practice_loot = false
         local now = Client.now(api)
         local ts = now > 0 and now or 1795651300
@@ -3327,6 +3394,539 @@ function Main.install(api, name)
         return guard_call(context, trigger, fn)
     end
 
+    function app.ensure_taxi_hooks()
+        Client.hook_taxi(api, function(slot)
+            guard_call("ui_callback", nil, function()
+                if offline_demo_active() or app.run_mode ~= "live" then return end
+                if type(slot) ~= "number" or slot ~= math.floor(slot) or slot < 1 then return end
+                local snap = app.taxi_map
+                local origin = snap and snap.origin or nil
+                local node = snap and snap.nodes and snap.nodes[slot] or nil
+                local dest = node and node.name or nil
+                local kind = node and node.kind or nil
+                if not origin or not dest or not kind then
+                    local fresh = Client.taxi_map_snapshot(api)
+                    if not fresh or not fresh.origin or fresh.origin == "" then return end
+                    app.taxi_map = fresh
+                    origin = fresh.origin
+                    local fresh_node = fresh.nodes and fresh.nodes[slot] or nil
+                    dest = fresh_node and fresh_node.name or nil
+                    kind = fresh_node and fresh_node.kind or nil
+                    if not dest or not kind then
+                        local live_name, live_kind = Client.taxi_node_info(api, slot)
+                        dest = dest or live_name
+                        kind = kind or live_kind
+                    end
+                end
+                if not origin or origin == "" or not dest or dest == "" or origin == dest then return end
+                if kind == "CURRENT" or kind == "NONE" or kind == "DISTANT" then return end
+                if kind ~= nil and kind ~= "REACHABLE" then return end
+                if kind == nil and type(api.TaxiNodeGetType) == "function" then return end
+                local key = Store.flight_route_key(origin, dest)
+                if not key then return end
+                local legs = Client.taxi_route_legs(api, slot, app.taxi_map)
+                app.pending_flight = {
+                    origin = origin,
+                    dest = dest,
+                    key = key,
+                    legs = legs,
+                    clicked_at = Client.uptime(api),
+                }
+                app.start_flight_poll(10)
+            end)
+        end, function()
+            guard_call("ui_callback", nil, function()
+                if app.active_flight and not app.active_flight.early_landing then
+                    app.active_flight.early_landing = true
+                    persist_active_flight(app.active_flight)
+                end
+                if app.pending_flight then app.pending_flight.early_landing = true end
+                if app.sync_flight_ui then app.sync_flight_ui() end
+            end)
+        end)
+    end
+
+    local function current_flight_char_key()
+        local key = Client.craft_player(api)
+        if type(key) == "string" and key ~= "" then return key end
+        local name = Client.player_name(api)
+        if type(name) == "string" and name ~= "" then return Rule.lower_trim(name) end
+        return nil
+    end
+
+    persist_active_flight = function(flight)
+        if offline_demo_active() or app.run_mode ~= "live" or not app.live_state or not app.live_state.db then return end
+        local db = app.live_state.db
+        if not flight then
+            if db.active_flight ~= nil then
+                db.active_flight = nil
+                sync_saved_db()
+            end
+            return
+        end
+        local ckey = current_flight_char_key()
+        if not ckey then return end
+        local started_at = flight.started_at
+        if type(started_at) ~= "number" or started_at < 0 then
+            started_at = (type(db.active_flight) == "table" and type(db.active_flight.started_at) == "number" and db.active_flight.started_at >= 0)
+                and db.active_flight.started_at or 0
+        end
+        local cleaned = Store.clean_active_flight({
+            char_key = ckey,
+            key = flight.key,
+            origin = flight.origin,
+            dest = flight.dest,
+            duration = flight.duration,
+            speed_mult = flight.speed_mult or 1.0,
+            started_at = started_at,
+            started_epoch = flight.started_epoch or Client.now(api),
+            early_landing = flight.early_landing == true,
+            unknown_start = flight.unknown_start == true,
+            check_failed = flight.check_failed == true,
+        })
+        if cleaned then
+            db.active_flight = cleaned
+            sync_saved_db()
+        end
+    end
+
+    function app.sync_flight_state()
+        if not ensure_state() then return false, false end
+        local now_up = Client.uptime(api)
+        local now_epoch = Client.now(api)
+        local on_taxi, taxi_ok = Client.on_taxi(api)
+        if not taxi_ok then
+            if app.pending_flight and (now_up < app.pending_flight.clicked_at or (now_up - app.pending_flight.clicked_at) >= 10) then
+                app.pending_flight = nil
+            end
+            if app.active_flight and not app.active_flight.check_failed then
+                app.active_flight.check_failed = true
+                persist_active_flight(app.active_flight)
+            end
+            return false, false
+        end
+        if on_taxi then
+            app.taxi_map = nil
+            if app.active_flight then
+                if app.active_flight.check_failed then
+                    app.active_flight.check_failed = nil
+                    persist_active_flight(app.active_flight)
+                end
+            else
+                local p = app.pending_flight
+                app.pending_flight = nil
+                if p and type(p.clicked_at) == "number" and now_up >= p.clicked_at and (now_up - p.clicked_at) <= 10 then
+                    local faction = Client.player_faction(api)
+                    local speed_mult = Client.flight_speed_mult(api)
+                    local dur, dur_src = Store.flight_duration(
+                        app.live_state and app.live_state.db, p.origin, p.dest, faction, p.legs, speed_mult
+                    )
+                    app.active_flight = {
+                        origin = p.origin,
+                        dest = p.dest,
+                        key = p.key,
+                        legs = p.legs,
+                        speed_mult = speed_mult,
+                        started_at = now_up,
+                        started_epoch = now_epoch,
+                        duration = dur,
+                        duration_source = dur_src,
+                        faction = faction,
+                        unknown_start = false,
+                        early_landing = p.early_landing == true,
+                    }
+                    persist_active_flight(app.active_flight)
+                else
+                    local live_db = not offline_demo_active() and app.run_mode == "live" and app.live_state and app.live_state.db or nil
+                    local saved = live_db and Store.clean_active_flight(live_db.active_flight) or nil
+                    local ckey = saved and current_flight_char_key() or nil
+                    local restored = nil
+                    if saved and ckey and saved.char_key == ckey then
+                        local up_elapsed = now_up - saved.started_at
+                        local epoch_elapsed = now_epoch - saved.started_epoch
+                        local max_age = math.max((saved.duration or 900) + 120, 1200)
+                        if up_elapsed >= 0 and up_elapsed <= max_age and math.abs(up_elapsed - epoch_elapsed) <= 15 then
+                            restored = {
+                                origin = saved.origin,
+                                dest = saved.dest,
+                                key = saved.key,
+                                speed_mult = saved.speed_mult,
+                                started_at = saved.started_at,
+                                started_epoch = saved.started_epoch,
+                                duration = saved.duration,
+                                faction = Client.player_faction(api),
+                                unknown_start = saved.unknown_start == true,
+                                early_landing = saved.early_landing == true,
+                                check_failed = saved.check_failed == true or nil,
+                            }
+                        elseif epoch_elapsed >= 0 and epoch_elapsed <= max_age then
+                            restored = {
+                                origin = saved.origin,
+                                dest = saved.dest,
+                                key = saved.key,
+                                speed_mult = saved.speed_mult,
+                                started_at = now_up - epoch_elapsed,
+                                started_epoch = saved.started_epoch,
+                                duration = saved.duration,
+                                faction = Client.player_faction(api),
+                                unknown_start = true,
+                                early_landing = saved.early_landing == true,
+                            }
+                        end
+                    end
+                    if restored then
+                        app.active_flight = restored
+                        persist_active_flight(restored)
+                    else
+                        if live_db and live_db.active_flight ~= nil then
+                            persist_active_flight(nil)
+                        end
+                        app.active_flight = {
+                            started_at = now_up,
+                            started_epoch = now_epoch,
+                            faction = Client.player_faction(api),
+                            unknown_start = true,
+                            early_landing = false,
+                        }
+                    end
+                end
+            end
+            return true, true
+        end
+        if app.pending_flight and (now_up < app.pending_flight.clicked_at or (now_up - app.pending_flight.clicked_at) >= 10) then
+            app.pending_flight = nil
+        end
+        if app.active_flight then
+            local flight = app.active_flight
+            app.active_flight = nil
+            if flight.key and not flight.unknown_start and not flight.early_landing and not flight.check_failed
+                and not flight.demo_interrupted
+                and not offline_demo_active() and app.run_mode == "live" and app.live_state then
+                local elapsed = now_up - flight.started_at
+                if Store.save_flight_base_time(app.live_state.db, flight.key, elapsed, flight.speed_mult) then
+                    sync_saved_db()
+                end
+            end
+        end
+        persist_active_flight(nil)
+        if app.flight_timer_bar and app.flight_timer_bar:is_shown() then
+            app.flight_timer_bar:hide()
+        end
+        return false, true
+    end
+
+    function app.sync_flight_bar_unread()
+        if not app.flight_timer_bar or not app.live_state then return end
+        local ui = app.live_state.db and app.live_state.db.ui
+        local unread = 0
+        if ns.MemberPages and ns.MemberPages.unread_news then
+            unread = ns.MemberPages.unread_news(api, app.live_state.db)
+        end
+        app.flight_timer_bar:set_unread(unread, not ui or ui.flight_news ~= false)
+    end
+
+    function app.open_flight_news_reader()
+        if not ensure_state() then return end
+        if offline_demo_active() or app.run_mode ~= "live" then return end
+        if Client.in_combat(api) or fight_active() then return end
+        if not Client.capabilities(api).ui then return end
+        app.sync_flight_state()
+        if app.flight_news_banner and app.flight_news_banner:is_shown() then
+            app.flight_news_banner:hide()
+        end
+        local first_id
+        if ns.MemberPages and ns.MemberPages.unread_news then
+            local _, _, aid = ns.MemberPages.unread_news(api, app.live_state.db)
+            first_id = aid
+        end
+        if app.guild_ops and app.guild_ops.open_flight_news then
+            local reader, reader_err = app.guild_ops:open_flight_news(first_id)
+            if not reader then
+                if reader_err then report_once("news_popup", "PLAYER_CONTROL_LOST", reader_err) end
+                return
+            end
+            app.flight_news_reader = reader
+            sync_saved_db()
+            app.sync_flight_bar_unread()
+        end
+    end
+
+    function app.sync_flight_ui()
+        if not ensure_state() then return end
+        local db = app.live_state and app.live_state.db
+        local ui = db and db.ui
+        local live_allowed = app.active_flight ~= nil
+            and app.run_mode == "live"
+            and not offline_demo_active()
+            and not Client.in_combat(api)
+            and not fight_active()
+            and Client.capabilities(api).ui
+        if not live_allowed then
+            if app.flight_timer_bar and app.flight_timer_bar:is_shown() then
+                app.flight_timer_bar:hide()
+            end
+            if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                app.flight_news_banner:hide()
+            end
+            return
+        end
+        local timer_on = not ui or ui.flight_timer ~= false
+        local news_on = not ui or ui.flight_news ~= false
+        local land_on = not ui or ui.flight_land_early ~= false
+        local unread, headline = 0, nil
+        if ns.MemberPages and ns.MemberPages.unread_news then
+            unread, headline = ns.MemberPages.unread_news(api, db)
+        end
+        if timer_on then
+            if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                app.flight_news_banner:hide()
+            end
+            if not app.flight_timer_bar then
+                local bar, bar_err = UI.create_flight_timer_bar(api, {
+                    on_news = function()
+                        if app.flight_news_reader and app.flight_news_reader:is_shown() then
+                            app.flight_news_reader:hide()
+                        else
+                            app.open_flight_news_reader()
+                        end
+                    end,
+                    on_land_early = function()
+                        local f = app.active_flight
+                        if not f or f.early_landing or offline_demo_active() or app.run_mode ~= "live" then return end
+                        if Client.request_early_landing(api) then
+                            f.early_landing = true
+                            persist_active_flight(f)
+                            app.sync_flight_ui()
+                        end
+                    end,
+                    on_save_pos = function(pos)
+                        if offline_demo_active() or app.run_mode ~= "live" or not app.live_state then return end
+                        local clean = Store.clean_frame_pos(pos)
+                        if clean then
+                            app.live_state.db.ui.flight_bar_pos = clean
+                            sync_saved_db()
+                        end
+                    end,
+                    on_landed = function()
+                        app.check_flight_news()
+                    end,
+                })
+                if not bar then
+                    if bar_err then report_once("news_popup", "PLAYER_CONTROL_LOST", bar_err) end
+                    return
+                end
+                app.flight_timer_bar = bar
+            end
+            app.flight_timer_bar:sync(app.active_flight, {
+                show_news = news_on,
+                show_land_early = land_on,
+                unread = unread,
+                pos = ui and ui.flight_bar_pos or nil,
+            })
+            return
+        end
+        if app.flight_timer_bar and app.flight_timer_bar:is_shown() then
+            app.flight_timer_bar:hide()
+        end
+        if not news_on then
+            if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                app.flight_news_banner:hide()
+            end
+            return
+        end
+        if app.flight_prompted then return end
+        if app.view and app.view:is_shown() and app.view.directory_open and app.view.sub == "News" then return end
+        if app.flight_news_reader and app.flight_news_reader:is_shown() then return end
+        if unread <= 0 then return end
+        if not app.flight_news_banner then
+            local banner, banner_err = UI.create_flight_news_banner(api, function()
+                if app.flight_news_banner then app.flight_news_banner:hide() end
+                app.open_flight_news_reader()
+            end, function()
+                if app.flight_news_banner then app.flight_news_banner:hide() end
+            end)
+            if not banner then
+                if banner_err then report_once("news_popup", "PLAYER_CONTROL_LOST", banner_err) end
+                return
+            end
+            app.flight_news_banner = banner
+        end
+        app.flight_prompted = true
+        app.flight_news_banner:render(unread, headline)
+        app.flight_news_banner:show()
+    end
+
+    function app.check_flight_news()
+        if not ensure_state() then return false, false end
+        local on_taxi, taxi_ok = app.sync_flight_state()
+        if not taxi_ok then
+            return false, false
+        end
+        if not on_taxi then
+            app.flight_prompted = false
+            if app.flight_timer_bar and app.flight_timer_bar:is_shown() then
+                app.flight_timer_bar:hide()
+            end
+            if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                app.flight_news_banner:hide()
+            end
+            return false, true
+        end
+        app.sync_flight_ui()
+        return true, true
+    end
+
+    function app.menu_open()
+        return UI.menu_open and UI.menu_open(api) == true
+    end
+
+    function app.flush_folded_item_repaint()
+        if not app.desk_item_repaint_deferred then return end
+        if app.menu_open() then return end
+        app.desk_item_repaint_deferred = false
+        guard("GET_ITEM_INFO_RECEIVED", function()
+            if app.guild_ops and app.guild_ops.desk
+                and Client.method(app.guild_ops.desk.frame, "IsVisible") == true then
+                app.guild_ops.desk.render()
+            end
+        end)
+    end
+
+    function app.defer_folded_item_repaint()
+        app.desk_item_repaint_deferred = true
+        local menu = UI.menu and UI.menu(api)
+        if menu and menu.after_hide then
+            menu:after_hide(app.flush_folded_item_repaint)
+        end
+    end
+
+    function app.schedule_folded_item_repaint()
+        if not (app.guild_ops and app.guild_ops.desk and Client.method(app.guild_ops.desk.frame, "IsVisible") == true) then
+            return
+        end
+        local function apply_repaint()
+            if UI.menu_open and UI.menu_open(api) then
+                app.defer_folded_item_repaint()
+                return
+            end
+            app.desk_item_repaint_deferred = false
+            if app.guild_ops and app.guild_ops.desk
+                and Client.method(app.guild_ops.desk.frame, "IsVisible") == true then
+                app.guild_ops.desk.render()
+            end
+        end
+        if UI.menu_open and UI.menu_open(api) then
+            app.defer_folded_item_repaint()
+            return
+        end
+        app.desk_item_repaint_seq = app.desk_render_seq or 0
+        if app.desk_item_repaint_pending then return end
+        local scheduled = Client.after(api, 0.15, function()
+            app.desk_item_repaint_pending = false
+            if (app.desk_render_seq or 0) ~= app.desk_item_repaint_seq then return end
+            guard("GET_ITEM_INFO_RECEIVED", apply_repaint)
+        end)
+        if scheduled then
+            app.desk_item_repaint_pending = true
+        else
+            local up = Client.uptime(api)
+            if not app.desk_item_repaint_at or (up - app.desk_item_repaint_at) >= 0.15 then
+                app.desk_item_repaint_at = up
+                apply_repaint()
+            end
+        end
+    end
+
+    function app.stop_flight_poll()
+        app.flight_seq = app.flight_seq + 1
+        app.flight_poll_active = false
+    end
+
+    function app.start_flight_poll(timeout_sec, stop_when_grounded)
+        if offline_demo_active() or app.run_mode ~= "live" then
+            app.pending_flight = nil
+            app.stop_flight_poll()
+            return
+        end
+        local start_up = Client.uptime(api)
+        local deadline = timeout_sec and (start_up + timeout_sec) or nil
+        app.flight_seq = app.flight_seq + 1
+        local seq = app.flight_seq
+        app.flight_poll_active = true
+        local function schedule_next()
+            if seq ~= app.flight_seq or offline_demo_active() or app.run_mode ~= "live" then
+                if seq == app.flight_seq then app.flight_poll_active = false end
+                return
+            end
+            local ok = Client.after(api, 0.5, function()
+                if seq ~= app.flight_seq then return end
+                guard("PLAYER_CONTROL_LOST", function()
+                    if seq ~= app.flight_seq then return end
+                    local on_taxi, taxi_ok = app.check_flight_news()
+                    if seq ~= app.flight_seq then return end
+                    if offline_demo_active() or app.run_mode ~= "live" then
+                        app.pending_flight = nil
+                        app.stop_flight_poll()
+                        return
+                    end
+                    if app.active_flight and (on_taxi or not taxi_ok) then
+                        deadline = nil
+                        schedule_next()
+                    elseif deadline and Client.uptime(api) < deadline
+                        and (not taxi_ok or (not on_taxi and not stop_when_grounded))
+                    then
+                        schedule_next()
+                    else
+                        if not app.active_flight then
+                            app.pending_flight = nil
+                        end
+                        app.stop_flight_poll()
+                    end
+                end)
+            end)
+            if not ok and seq == app.flight_seq then
+                app.flight_poll_active = false
+            end
+        end
+        schedule_next()
+    end
+
+    function app.on_flight_event(schedule_recheck)
+        local on_taxi, taxi_ok = app.check_flight_news()
+        if app.active_flight and (on_taxi or not taxi_ok) then
+            if not app.flight_poll_active then
+                app.start_flight_poll(nil)
+            end
+            return
+        end
+        if not schedule_recheck then
+            local has_saved = not offline_demo_active() and app.run_mode == "live"
+                and app.live_state and app.live_state.db and app.live_state.db.active_flight ~= nil
+            if not taxi_ok and has_saved then
+                if not app.flight_poll_active then
+                    app.start_flight_poll(10, true)
+                end
+            elseif taxi_ok and not on_taxi and not app.active_flight then
+                app.pending_flight = nil
+                app.stop_flight_poll()
+            end
+            return
+        end
+        if not offline_demo_active() and not on_taxi then
+            local now_up = Client.uptime(api)
+            local p = app.pending_flight
+            local remain = 10
+            if p and type(p.clicked_at) == "number" then
+                if now_up < p.clicked_at or (now_up - p.clicked_at) >= 10 then
+                    app.pending_flight = nil
+                else
+                    remain = math.max(0.5, 10 - (now_up - p.clicked_at))
+                end
+            end
+            app.start_flight_poll(remain)
+        end
+    end
+
     function app:end_raid(now)
         if not sync_active(false) then return end
         local awards, count = Store.end_raid_reassign_offline(self.state, now)
@@ -3370,6 +3970,9 @@ function Main.install(api, name)
             if route.live_only then
                 folded = UI.first_folded_tab(route, live_now, officer_now)
                 if not folded then return false, "Exit demo or practice mode to use this feature." end
+            elseif page == "overview" and not raid_tools_on() then
+                folded = UI.first_folded_tab(route, live_now, officer_now)
+                if not folded then return false, "Raid Tools are off. Turn them on in Settings, Raid Tools." end
             elseif page == "strategy" and not module_enabled("strategy") then
                 folded = UI.first_folded_tab(route, live_now, officer_now)
                 if not folded then return false, "Boss strategy is off. Turn it on in Settings, Raid Tools." end
@@ -3399,6 +4002,7 @@ function Main.install(api, name)
             close_auxiliary_panels()
             if page == "standings" then app.view.standings_open = true
             elseif page == "passport" then app.view.passport_open = true
+            elseif page == "overview" then app.view.overview_open = true
             elseif page == "strategy" then app.view.strategy_open = true
             elseif page == "checks" then app.view.checks_open = true
             elseif page == "groups" then app.view.groups_open = true
@@ -3449,7 +4053,7 @@ function Main.install(api, name)
             remember_page()
             return true
         elseif page == "overview" then
-            if not app.raid_tools then return false end
+            if not app.raid_tools or not raid_tools_on() then return false, "Raid Tools are off. Turn them on in Settings, Raid Tools." end
             if not app.view or not app.view:is_shown() then open_window() end
             if not app.view then return false end
             close_auxiliary_panels()
@@ -3796,9 +4400,12 @@ function Main.install(api, name)
                 if Client.in_combat(api) then Client.message(api, "Wait for combat to end.") return end
                 local ui = cooldown_prefs()
                 ui.point, ui.x, ui.y = "CENTER", 0, 0
+                ui.flight_bar_pos = nil
                 if app.view then app.view:restore_position(ui) end
+                if app.flight_timer_bar then app.flight_timer_bar:reset_position() end
                 if app.raid_tools then app.raid_tools:reset_frames(true) end
                 if app.strategy_view then app.strategy_view:reset_position(false) end
+                sync_saved_db()
                 refresh_ui()
             elseif kind == "reset_cooldowns_size" then
                 if app.raid_tools then app.raid_tools:reset_cooldowns_size() end
@@ -3942,15 +4549,7 @@ function Main.install(api, name)
                 refresh_ui()
             elseif kind == "toggle_share_locks" and not offline_demo_active() and app.guild_ops then
                 if app.guild_ops:roster() then
-                    local db = app.live_state.db
-                    local share = ns.Courier.binding(db) and (db.share_locks or {})[app.guild_ops.me] == ns.Courier.binding(db)
-                    app.guild_ops:locks(not share)
-                end
-                refresh_ui()
-            elseif kind == "toggle_bank_owner" and not offline_demo_active() and app.guild_ops then
-                if app.guild_ops:roster() and app.guild_ops.officer then
-                    local db = app.live_state.db
-                    db.bank_owner = db.bank_owner ~= app.guild_ops.me and app.guild_ops.me or nil
+                    app.guild_ops:locks(not app.guild_ops:lockouts_shared())
                 end
                 refresh_ui()
             elseif kind == "open_advanced" and app.view then
@@ -4246,6 +4845,30 @@ function Main.install(api, name)
                 Client.bind_tt(api)
                 Client.message(api, "Type /reload to apply the /tt setting.")
                 refresh_ui()
+            elseif kind == "toggle_flight_timer" then
+                local ui = cooldown_prefs()
+                ui.flight_timer = ui.flight_timer == false
+                sync_saved_db()
+                if not offline_demo_active() and app.run_mode == "live" then
+                    app.sync_flight_ui()
+                end
+                refresh_ui()
+            elseif kind == "toggle_flight_land_early" then
+                local ui = cooldown_prefs()
+                ui.flight_land_early = ui.flight_land_early == false
+                sync_saved_db()
+                if not offline_demo_active() and app.run_mode == "live" then
+                    app.sync_flight_ui()
+                end
+                refresh_ui()
+            elseif kind == "toggle_flight_news" then
+                local ui = cooldown_prefs()
+                ui.flight_news = ui.flight_news == false
+                sync_saved_db()
+                if not offline_demo_active() and app.run_mode == "live" then
+                    app.sync_flight_ui()
+                end
+                refresh_ui()
             elseif kind == "raid_scale" and (app.run_mode == "live" or offline_demo_active()) and (a == nil or (type(a) == "number" and a >= 0.8 and a <= 1.6)) then
                 if Client.in_combat(api) then
                     Client.message(api, "Wait for combat to end.")
@@ -4393,8 +5016,11 @@ function Main.install(api, name)
     local function skip_busy_event(event)
         if event == "GET_ITEM_INFO_RECEIVED" then
             local waiting = app.state and app.state.raider_window and app.state.raider_window.status == "waiting_info"
-            local showing = app.view and (app.view.crafts_open or app.view.orders_open or app.view.order_create) and app.view:is_shown()
-            return not waiting and not showing
+            local showing = app.view and not app.view.sub and (app.view.crafts_open or app.view.orders_open or app.view.order_create) and app.view:is_shown()
+            local folded = app.guild_ops and app.guild_ops.desk and Client.method(app.guild_ops.desk.frame, "IsVisible") == true
+            local waiting_bank = app.guild_ops and app.guild_ops.guild_bank_open
+                and app.guild_ops.guild_bank_active_tab == nil and not app.guild_ops.guild_bank_ready
+            return not waiting and not showing and not folded and not waiting_bank
         end
         if event == "GUILD_ROSTER_UPDATE" then
             if app.reading_craft_roster then return true end
@@ -4430,6 +5056,22 @@ function Main.install(api, name)
                 return
             end
             if event == "PLAYER_LOGOUT" then
+                app.stop_flight_poll()
+                app.pending_flight = nil
+                app.active_flight = nil
+                app.flight_prompted = false
+                if app.flight_timer_bar then
+                    app.flight_timer_bar:hide()
+                end
+                if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                    app.flight_news_banner:hide()
+                end
+                if app.flight_news_reader and app.flight_news_reader:is_shown() then
+                    app.flight_news_reader:hide()
+                end
+                if app.guild_ops and app.guild_ops.stop_scroll_drags then
+                    app.guild_ops:stop_scroll_drags()
+                end
                 local db = app.live_state and app.live_state.db
                 if db then
                     local crafts = app.run_mode == "live" and current_crafts() or app.crafts
@@ -4449,6 +5091,26 @@ function Main.install(api, name)
                 end
                 return
             end
+            if event == "GUILDBANKFRAME_OPENED" or event == "GUILDBANKFRAME_CLOSED"
+                or event == "GUILDBANKBAGSLOTS_CHANGED" or event == "GUILDBANK_UPDATE_TABS"
+                or event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
+                or event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+                return
+            end
+            if event == "TAXIMAP_OPENED" then
+                app.ensure_taxi_hooks()
+                app.pending_flight = nil
+                app.taxi_map = Client.taxi_map_snapshot(api)
+                return
+            end
+            if event == "PLAYER_CONTROL_LOST" or event == "TAXIMAP_CLOSED" then
+                app.on_flight_event(true)
+                return
+            end
+            if event == "PLAYER_CONTROL_GAINED" then
+                app.on_flight_event(false)
+                return
+            end
             if event == "PLAYER_EQUIPMENT_CHANGED" or event == "UNIT_INVENTORY_CHANGED" then
                 gear_changed()
                 return
@@ -4456,6 +5118,11 @@ function Main.install(api, name)
             if event == "PLAYER_ENTERING_WORLD" then
                 -- Wait for refresh_craft_roster below so talent scans only run after guild confirmation.
                 app.talents_due = true
+                app.ensure_taxi_hooks()
+                if Client.on_taxi(api) or app.active_flight ~= nil
+                    or (app.live_state and app.live_state.db and app.live_state.db.active_flight ~= nil) then
+                    app.on_flight_event(false)
+                end
                 gear_changed()
                 app.news_due = Client.now(api) + 3
                 if update_version and not session.hello_first_at then
@@ -4579,15 +5246,33 @@ function Main.install(api, name)
                 if app.state.raider_window and app.state.raider_window.status == "waiting_info" then
                     process_raider_item_eval(now)
                 end
-                if app.view and (app.view.crafts_open or app.view.orders_open or app.view.order_create) and app.view:is_shown() then
-                    refresh_ui()
+                if app.view and not app.view.sub and (app.view.crafts_open or app.view.orders_open or app.view.order_create) and app.view:is_shown() then
+                    if not app.menu_open() then
+                        refresh_ui()
+                    end
                 end
+                app.schedule_folded_item_repaint()
             elseif event == "PLAYER_REGEN_DISABLED" then
+                if app.guild_ops and app.guild_ops.stop_scroll_drags then
+                    app.guild_ops:stop_scroll_drags()
+                end
+                if app.flight_timer_bar and app.flight_timer_bar:is_shown() then
+                    app.flight_timer_bar:hide()
+                end
+                if app.flight_news_banner and app.flight_news_banner:is_shown() then
+                    app.flight_news_banner:hide()
+                end
+                if app.flight_news_reader and app.flight_news_reader:is_shown() then
+                    app.flight_news_reader:hide()
+                end
                 if app.orders_reload_pending or app.calendar_reload_pending then refresh_ui() end
                 sync_update_popup()
                 sync_news_popup()
                 refresh_raider_ui(now)
             elseif event == "PLAYER_REGEN_ENABLED" then
+                if app.active_flight and not offline_demo_active() and app.run_mode == "live" then
+                    app.sync_flight_ui()
+                end
                 if app.view and app.view:is_shown() and not Client.reload_blocked(api) then
                     if app.view.sub or craft_roster_refreshed or app._officer_ui_stale() then
                         refresh_ui()
@@ -4629,13 +5314,16 @@ function Main.install(api, name)
                 stop_practice_for_real_loot(now)
                 if app.practice_loot then
                     local members, info = read_roster()
+                    local exited_practice = false
                     if app.run_mode == "practice_loot" and not is_active_writer(info) then
-                        exit_session(false)
+                        exited_practice = exit_session(false, true)
                     end
                     if app.run_mode == "live" then
                         sync_live_roster(members, info, now, false, true)
                         if is_active_writer(info) and not live_loot_busy(now) then
                             start_practice(members, info, now)
+                        elseif exited_practice then
+                            app.on_flight_event(false)
                         end
                     else
                         if not app.live_state.data then Demo.add_session_members(app.state.data, members) end
@@ -5319,6 +6007,11 @@ function Main.install(api, name)
                 if app.strategy_view then app.strategy_view:set_locked(cmd == "lock") end
                 if app.raid_tools then app.raid_tools:set_locked(cmd == "lock") end
             elseif cmd == "frames reset" then
+                if not Client.in_combat(api) and app.live_state and app.live_state.db and app.live_state.db.ui then
+                    app.live_state.db.ui.flight_bar_pos = nil
+                    if app.flight_timer_bar then app.flight_timer_bar:reset_position() end
+                    sync_saved_db()
+                end
                 if app.raid_tools then app.raid_tools:reset_frames() end
                 if app.strategy_view then app.strategy_view:reset_position() end
             elseif cmd == "loot" or cmd == "drops" then
@@ -5365,6 +6058,14 @@ function Main.install(api, name)
                 end
                 app.reset_confirm = nil
                 if offline_demo_active() then end_demo() end
+                app.stop_flight_poll()
+                app.active_flight = nil
+                app.pending_flight = nil
+                app.taxi_map = nil
+                app.flight_prompted = false
+                if app.flight_timer_bar then app.flight_timer_bar:hide() end
+                if app.flight_news_banner and app.flight_news_banner:is_shown() then app.flight_news_banner:hide() end
+                if app.flight_news_reader and app.flight_news_reader:is_shown() then app.flight_news_reader:hide() end
                 app.qa_sharing = nil
                 Client.qa_reset()
                 api.TigerQuartermasterDB = nil
@@ -5387,6 +6088,7 @@ function Main.install(api, name)
                     local ui = app.live_state.db.ui
                     if app.minimap then app.minimap:bind(ui.minimap) end
                     if app.view then app.view:restore_position(ui) end
+                    if app.flight_timer_bar then app.flight_timer_bar:reset_position() end
                     if app.guild_ops then
                         app.guild_ops.db = app.live_state.db
                         app.guild_ops.courier = ns.Courier.new(api, app.live_state.db, load_calendar, app.live_state.data)

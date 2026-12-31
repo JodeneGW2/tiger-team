@@ -387,7 +387,7 @@ Recap module on. Each field is bounded and an old pull may lack any of them.
 | `deaths[].debuffs`, `cast`, `boss_pct` | The last harmful auras (at most 3, without Weakened Soul, Forbearance and Recently Bandaged), the boss cast, and the boss health at the death. The cast and the boss health need a boss unit that was read. |
 | `deaths[].ready`, `divint` | `ready`: the survival check of that player (see `API-EVIDENCE.md`). Send only `R1|d|<key>|<secs>`. Read the optional readiness flag from older clients for a lead only. Keep new checks local. `divint`: a Divine Intervention, which is no death. |
 | `raid_size`, `wipe_called` | The raid size at the pull, and the time when 90% of the raid was dead in a wipe. `death_stages` uses them: `early` (before the raid fell, at least the first 3), `fall` (from the first 10 s with `max(4, 20% of the raid)` deaths) and `after` (after the wipe call). |
-| `started_at`, `log_on` | The start time of the pull (unix seconds) and the state of the combat log at the pull. They match a pull to `RecapData.lua`. |
+| `started_at`, `log_on` | The start time of the pull (unix seconds) and the state of the combat log at the pull. Encounters with combat logging off are not recorded. Legacy saved pulls with `log_on == false` and no matched Layer 2 entry in `RecapData.lua` are pruned on load and hidden from Recap views. |
 | `result`, `duration` | A pull starts at `ENCOUNTER_START` and ends at `ENCOUNTER_END`. The game can skip `ENCOUNTER_END` for a client that left the instance as a ghost after a wipe. So a pull with no result ends as a wipe when the next `ENCOUNTER_START` comes, when the player leaves the raid instance (a pull that started in one), and at addon load. A pull that ends this way has `duration` = the time of its last saved event (death, aggro, cooldown or mana read), so it does not grow. These ends post no chat line, except the one at the zone change, which posts the lead line once. The Recap shows `Live` only for the pull that is open now. |
 
 ### Full log: `RecapData.lua`
@@ -407,7 +407,7 @@ A tool that reads `WoWCombatLog.txt` can write `RecapData.lua`. The game loads i
 The log has no roles. The role icons come from the deaths of the pull and the roster. The addon matches an entry to a saved pull by the encounter key, a start time less than 15 s away, and a death of the first-death player less than 3 s from that death in the pull (any death of that player in the log).
 
 A log adds detail to the summary and the death rows, and adds the sections VS BEST PULL, DAMAGE TAKEN, STOPS, HEAVIEST HITS, HEALING and DAMAGE. The Recap shows **Reload for full log** for a pull with the combat log on and no matching entry.
-A pull with no log detail shows one muted line in its detail: `No combat log for this pull. Turn on auto-logging.` when `log_on` is false (the **Enable auto-logging** button is in the band), `Log detail loads on reload, after the uploader app runs.` when `log_on` is true, and `No match in the log. Check that the uploader app runs.` after a reload that found no entry.
+A pull with no log detail shows one muted line in its detail: `Log detail loads on reload, after the uploader app runs.` when `log_on` is true, and `No match in the log. Check that the uploader app runs.` after a reload that found no entry. When Recap has no logged pulls and combat logging and auto-logging are off, the empty state card shows a one-click **Auto-log** button.
 
 The uploader app and the installer write `RecapData.lua` while the log grows. The game starts a new `WoWCombatLog-*.txt` each time combat logging turns on, so one night can have several files. The tool reads every log that was written less than 12 hours before the newest one (at most 4), keeps one tail for each file, and merges the pulls. It reads no file whose name does not start with `WoWCombatLog`.
 
@@ -3874,13 +3874,13 @@ Use JSON bodies of at most 32 KiB. The server escapes WoW text in replies.
 | Route under `/api/addon/` | Contract |
 | --- | --- |
 | GET `market` | Snapshot time, item prices, seven-day averages and trends, craft costs, savings and disenchant values. If Auction House is off, `synced_at` is null and both lists are empty. |
-| GET `news` | Published posts for the last seven days with class tags, bounded article body (`content`), and optional `https://` article link (`url`). |
+| GET `news` | Published posts for the last seven days with class tags, bounded article body (`content`), structured text blocks (`blocks`), and optional `https://` article link (`url`). |
 | GET `coach` | The caller's goals and raid trends. If Warcraft Logs is off, the caller gets saved goals and no trends. A muted member gets empty lists. |
 | GET `bounties` | Open runs with `participants` (confirmed game name and role), `goals`, `my_goals` and `waiting` (confirmed name and goal). |
 | POST `bounties/action` | Send `command_id` and `op`. Use `add_goal` with `goal`, `clear_goal`, `claim_spot` with `run_id` and `role` (tank or healer), or `complete_run` with `run_id`. |
 | POST `ledger/spec` | Send `op: set_my_character_spec`, `command_id`, `character_id`, `version`, `spec` and optional `role` for your main before the raid lock. |
 | POST `strategies/ready` | Send `op: mark_boss_ready`, `command_id`, `raid_id` and `boss` for your assignment. |
-| GET or POST `guild-bank` | Read shared banks. Officers can send their own confirmed `character`, `designated: true` and `reagents` with item IDs and counts. The officer device token also permits this write. |
+| GET or POST `guild-bank` | Read the shared in-game Guild Bank vault. Any serving officer with a confirmed character can send `character`, `designated: true`, optional `source: "vault"`, optional `scanned_at` (positive integer Unix seconds), and `reagents` (up to 300 unique positive `item_id` entries, count `1..100000`). The officer device token also permits this write. When `source` is `"vault"`, the server accepts reagents and raid consumables, ignores stale delayed retries whose `scanned_at` is absent or strictly older than the stored vault `scanned_at`, and stores one shared snapshot at `qm:bank:guild`. When `source` is omitted (legacy bank-alt bag scan), the server enforces the crafting reagent allowlist and writes only to `qm:bank:<member>:<charId>`, never overwriting `qm:bank:guild`. Reads return `[{ character: "Guild Bank", reagents }]` when `qm:bank:guild` exists and parses (returning empty `[]` if `qm:bank:guild` exists but is malformed, never falling back to legacy rows), and fall back to legacy `qm:bank:<member>:<charId>` officer rows only when `qm:bank:guild` is absent. |
 | POST `gear` | Same request and reply as `gear/sync`. |
 
 ### `GET /api/addon/news` and `NewsData.lua`
@@ -3888,19 +3888,54 @@ Use JSON bodies of at most 32 KiB. The server escapes WoW text in replies.
 The installer writes the `news` slice to `NewsData.lua` as
 `TigerQuartermasterNewsData = { news = { ... } }`. Each entry keeps the
 existing `id`, `title`, `summary`, `published_at`, and `classes` fields and
-adds two optional string fields:
+adds three optional fields:
 
-- `content`: bounded plain-text article body of at most 1600 characters, with
-  whitespace and blank lines normalized, truncated at a word or sentence
-  boundary with `...` when longer, and escaped for WoW text (`escapeWowText`).
-  Empty when the post has no body text.
+- `blocks`: ordered list of `{ kind, text }` article blocks for rich in-game
+  formatting. `kind` is `"h2"`, `"h3"`, `"li"`, or `"p"`. Total `text` length
+  across all blocks is at most 8000 UTF-16 code units, truncated without
+  splitting UTF-16 surrogate pairs or `||` pipe pairs. Each `text` string is
+  escaped for WoW text (`escapeWowText`) and contains no line breaks or other
+  control characters so `qm-uploader` passes `CheckWowText` unchanged.
+- `content`: bounded single-line plain-text fallback body of at most 8000
+  UTF-16 code units, truncated at a word or sentence boundary with `...` when
+  longer and escaped for WoW text (`escapeWowText`). Empty when the post has
+  no body text.
 - `url`: valid `https://` article URL of at most 300 characters after trimming,
   with no credentials, whitespace, or control characters, and any literal `|`
   percent-encoded as `%7C`. Empty when absent or invalid.
 
-Older `NewsData.lua` files without `content` or `url` remain valid. The addon
-falls back to `summary` when `content` is missing or empty, and hides
-**Copy link** when `url` is missing or not an `https://` address.
+Older `NewsData.lua` files without `blocks`, `content`, or `url` remain valid.
+The addon prefers `blocks`, falls back to `content` (parsing `## `, `### `,
+and `- ` lines when present) and then `summary`, and hides **Copy link** when
+`url` is missing or not an `https://` address.
+
+The addon keeps local-only preferences and tables for flight paths and WoW
+News (never uploaded): `ui.flight_timer` (boolean, default `true`; `false`
+hides the movable Flight Timer bar), `ui.flight_land_early` (boolean, default
+`true`; `false` hides the **Land early** button on the Flight Timer bar),
+`ui.flight_news` (boolean, default `true`; `false` hides the **WoW News**
+button on the Flight Timer bar and disables the fallback flight-path news
+banner), `ui.flight_bar_pos` (optional saved `{ point, rel, x, y }` anchor with
+valid point names and finite coordinates within `[-10000, 10000]`, cleared by
+**Reset positions** and `/qm reset`), `db.news_read` (a map of
+`{ [article_id] = true }`, updated and persisted when a player opens an article
+in News or in the standalone WoW News reader and pruned to current feed IDs),
+`db.flight_base_times` (a map of `{ ["Origin>Destination"] = base_seconds }`,
+integer `5..2200`, bounded to at most 200 entries with deterministic
+lexicographical pruning, learned from completed normal flight paths without
+early landing or mid-flight uptime reset and normalized to base flight speed by
+multiplying elapsed seconds by the active flight speed multiplier), legacy
+`db.flight_times` (integer `5..1800`, bounded to at most 200 entries, kept
+readable as fallback when `db.flight_base_times` has no entry for that route),
+and `db.active_flight` (optional in-flight state persisted across `/reload`,
+validated by `Store.clean_active_flight` with required `char_key`,
+`speed_mult`, `started_at`, `started_epoch`, optional `key`/`origin`/`dest`/
+`duration`, and boolean `early_landing`/`unknown_start`/`check_failed`;
+cleared on landing, non-taxi login, wrong-character or expired fallback, and
+`/qm reset`; same-session `/reload` restores exact `started_at` and still
+learns the route duration on landing, while a client restart with reset uptime
+restores via `started_epoch` with `unknown_start = true` so wall-clock jitter
+never enters `db.flight_base_times`).
 
 ### `GET` and `POST /api/addon/lockouts`
 
@@ -3915,6 +3950,26 @@ the character no longer has a current scan.
 GET returns `lockouts` with one row per shared instance, including the
 confirmed `character_name`, class and role. Expired entries and characters
 that lose confirmation stay out of the reply.
+
+Linked characters share active raid lockouts by default (opt-out) when
+`UPDATE_INSTANCE_INFO` runs. The addon keeps three local-only tables for this
+state (never uploaded): `db.share_locks` (`{ [character] = false }` stores only
+explicit opt-outs; sharing on clears the character key, and pruning removes
+legacy non-`false` entries without deleting explicit `false` opt-outs),
+`db.share_locks_fp` (per-character last-pushed lockout snapshot
+`{ binding, locks = { { id, inst_id, inst, size, reset, bosses }, ... } }`
+sorted deterministically and bounded to at most 64 characters), and
+`db.share_locks_withdraw` (`{ [character] = binding }` records a pending
+withdrawal retry when opt-out cannot immediately enqueue because the 16-slot
+`db.lockouts` queue is full). Automatic scans deduplicate when the binding,
+lockout count, identity fields, and killed bosses match and each `reset_at`
+stays within 60 seconds, skip initial empty lists, push a cleared list when
+previously shared lockouts reset, and stop while opted out. Local opt-out takes
+effect immediately before pushing; a queued withdrawal retry runs on subsequent
+`UPDATE_INSTANCE_INFO`, `locks()`, or `tick` calls until the push succeeds or
+the player re-enables sharing. Before pushing a lockout update, if `db.lockouts`
+belongs to an older binding or epoch, the addon discards only that stale
+`db.lockouts` queue without copying old entries to the new binding.
 
 ### `GET /api/addon/sync-bundle?seq=0`
 
@@ -4318,5 +4373,12 @@ Only the active loot master can announce a live award in GUILD. Save the last
 announced winner for each raid and slot. Check the loot master, guild roster,
 setting and chat restrictions again before delivery. Skip practice, demo
 and QA. Never include private goals, survival details or local bag and bank
-records in a message or upload. A designated officer can send a separate
-stock scan for the current confirmed guild bank character.
+records in a message or upload. Any serving officer can scan the in-game Guild
+Bank vault after all viewable tabs finish loading with complete item links, and
+queue a single shared `guild_bank` snapshot (`op = "stock"`, `source = "vault"`,
+`scanned_at` in Unix seconds, replacing any earlier pending `guild_bank` row
+with a fresh `id`) covering up to 300 unique positive item IDs (reagents and
+raid consumables alike, or `{}` when an open loaded vault is empty). The server
+stores vault snapshots under `qm:bank:guild` (ignoring stale delayed retries and
+isolating legacy uploads without `source = "vault"` to per-character rows) so
+multiple officers never double-count or clobber vault items.
