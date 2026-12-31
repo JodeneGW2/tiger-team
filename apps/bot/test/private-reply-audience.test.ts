@@ -10,8 +10,11 @@ import { D1Failed } from "../src/stores/d1.ts";
 import { run } from "./run-effect.ts";
 import { LeaseLost } from "../src/capabilities/lease.ts";
 import { DEFAULT_RUN_BUDGET } from "../src/bot-run-state.ts";
+import { failBotRun } from "../src/bot-runner.ts";
+import { RUN_JOB_KIND, runJobId } from "../src/stores/run-store.ts";
 import { PrivacyLedger } from "../src/privacy-ledger.ts";
 import { NOW, OFFICER, loopFixture, type LoopFixture } from "./bot-loop-fixture.ts";
+import { fakeClock } from "./fake-clock.ts";
 
 const OFFICER_CHAT = "300000000000000077";
 
@@ -184,6 +187,86 @@ test("an officer read in a public channel is refused after a failed audience rea
   assert.equal(await finish(f, transport), "done");
   assert.deepEqual(control.posts.map(post => post.channel), [PUBLIC_CHAT]);
   assert.match(control.posts[0]?.content ?? "", /can't post that here/u);
+});
+
+for (const { channel, seconds, reply, outcome } of [
+  { channel: OFFICER_CHAT, seconds: 28, reply: /Created the optional raid for Wednesday\.$/u, outcome: "is waited out, then the officers channel gets the answer" },
+  { channel: PUBLIC_CHAT, seconds: 28, reply: /can't post that here/u, outcome: "is waited out, then the public channel gets the refusal" },
+  { channel: OFFICER_CHAT, seconds: 90, reply: null, outcome: "fails the attempt and posts nothing" },
+]) {
+  test(`a ${seconds}-second limit on the audience read ${outcome}`, async t => {
+    const f = loopFixture();
+    t.after(f.close);
+    await start(f, channel, ["read"], "officer");
+    const clock = fakeClock(t);
+    const control: Control = { failReads: () => false, posts: [] };
+    const working = guild(f, control);
+    let limitedAt: number | null = null;
+
+    const transport: typeof fetch = async (input, init) => {
+      if (new URL(new Request(input, init).url).pathname.endsWith(`/guilds/${f.env.DISCORD_GUILD_ID}/roles`)) {
+        if (limitedAt === null) {
+          limitedAt = Date.now();
+
+          return Response.json({ retry_after: seconds }, { status: 429 });
+        }
+
+        assert.ok(Date.now() - limitedAt >= seconds * 1_000, "wait for the limit before the next read");
+      }
+
+      return working(input, init);
+    };
+
+    const finished = clock.run(() => finish(f, transport));
+
+    if (reply === null) {
+      await assert.rejects(finished, { status: 429 });
+      assert.equal(control.posts.length, 0);
+
+      return;
+    }
+
+    assert.equal(await finished, "done");
+    assert.deepEqual(control.posts.map(post => post.channel), [channel]);
+    assert.match(control.posts[0]?.content ?? "", reply);
+  });
+}
+
+const failedJob = { id: runJobId(REQUEST), kind: RUN_JOB_KIND, payload: JSON.stringify({ message_id: REQUEST }) };
+
+const failRun = (f: LoopFixture, transport: typeof fetch) => run(f.env, failBotRun(f.env, limited(transport), failedJob));
+
+async function startFailedRun(f: LoopFixture) {
+  await start(f, OFFICER_CHAT, ["read"], "officer");
+  f.database.prepare("INSERT INTO bot_runs (run_id, owner, conversation_key, state, budget, loop, created_at) VALUES (?, 'runner', ?, 'queued', ?, 'agent', ?)")
+    .run(REQUEST, `${OFFICER_CHAT}:${OFFICER}`, JSON.stringify(DEFAULT_RUN_BUDGET), NOW);
+}
+
+test("the failure reply of a run does not wait out a 28-second limit, because its lease is not renewed", async t => {
+  const f = loopFixture();
+  t.after(f.close);
+  await startFailedRun(f);
+  const clock = fakeClock(t);
+  const control: Control = { failReads: () => false, posts: [] };
+  const working = guild(f, control);
+  const started = Date.now();
+  let reads = 0;
+
+  const transport: typeof fetch = async (input, init) => {
+    if (new URL(new Request(input, init).url).pathname.endsWith(`/guilds/${f.env.DISCORD_GUILD_ID}/roles`)) {
+      reads += 1;
+
+      return Response.json({ retry_after: 28 }, { status: 429 });
+    }
+
+    return working(input, init);
+  };
+
+  await clock.run(() => failRun(f, transport));
+
+  assert.equal(reads, 1);
+  assert.ok(Date.now() - started < 28_000);
+  assert.ok(control.posts.every(post => !post.content.includes(ANSWER)), "no private text while the audience is unknown");
 });
 
 test("the strict audience reader throws on a Discord HTTP failure, a thread lookup failure and a lost lease", async t => {
