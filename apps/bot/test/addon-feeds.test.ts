@@ -114,9 +114,152 @@ test("published news covers seven days and escapes all WoW links, textures and c
   const response = await call("news");
 
   assert.deepEqual(await response.json(), { news: [{
-    id: "one||H", title: "Paladin||Ticon||t", summary: "Mages||Hitem:1||h", published_at: "2026-09-18T10:00:00Z", classes: ["paladin", "mage"],
+    id: "one||H", title: "Paladin||Ticon||t", summary: "Mages||Hitem:1||h", content: "", url: "",
+    published_at: "2026-09-18T10:00:00Z", classes: ["paladin", "mage"],
   }] });
   assert.equal((await call("news", { etag: response.headers.get("etag") })).status, 304);
+});
+
+test("published news bounds content, escapes pipes, validates https URLs, and preserves summary", async t => {
+  const { call, f } = await fixture(t);
+
+  const insert = f.database.prepare(
+    "INSERT INTO patchbot_items (id, title, summary, content, url, published_at, state, created_at) VALUES (?, ?, ?, ?, ?, ?, 'posted', ?)",
+  );
+
+  const sentence = "Warlock shadow bolts gain consistent scaling across every boss encounter in the tier. ";
+  const longBody = sentence.repeat(25).trim();
+  const pipeEdge = `${"a".repeat(1596)}|${"b".repeat(20)}`;
+  const overlongUrl = `https://example.com/${"x".repeat(290)}`;
+
+  insert.run("n1", "Class tuning", "Short summary.", "  First paragraph.\n\n\tSecond   line |Hitem:42|h  ", "  https://www.wowhead.com/news=999  ", "2026-09-18T10:01:00Z", UPLOAD);
+  insert.run("n2", "Long patch notes", "Patch summary.", longBody, "https://example.com/a|b", "2026-09-18T10:02:00Z", UPLOAD);
+  insert.run("n3", "Pipe edge", "Pipe summary.", pipeEdge, "javascript:alert(1)", "2026-09-18T10:03:00Z", UPLOAD);
+  insert.run("n4", "Http link", "Http summary.", "   \n\t  ", "http://www.wowhead.com/news=1", "2026-09-18T10:04:00Z", UPLOAD);
+  insert.run("n5", "Whitespace link", "Space summary.", "Body text.", "https://example.com/bad url", "2026-09-18T10:05:00Z", UPLOAD);
+  insert.run("n6", "Overlong link", "Long URL summary.", "Body text.", overlongUrl, "2026-09-18T10:06:00Z", UPLOAD);
+
+  const decode = Schema.decodeUnknownSync(Schema.Struct({
+    news: Schema.Array(Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      summary: Schema.String,
+      content: Schema.String,
+      url: Schema.String,
+      published_at: Schema.String,
+      classes: Schema.Array(Schema.String),
+    })),
+  }));
+
+  const byId = new Map(decode(await (await call("news")).json()).news.map(item => [item.id, item]));
+
+  const n1 = byId.get("n1");
+  assert.ok(n1);
+  assert.equal(n1.summary, "Short summary.");
+  assert.equal(n1.content, "First paragraph. Second line ||Hitem:42||h");
+  assert.equal(n1.url, "https://www.wowhead.com/news=999");
+
+  const n2 = byId.get("n2");
+  assert.ok(n2);
+  assert.equal(n2.summary, "Patch summary.");
+  assert.ok(n2.content.length <= 1600, `content length ${n2.content.length} exceeds 1600`);
+  assert.ok(n2.content.endsWith("..."), "truncated content ends with ellipsis");
+  assert.ok(!n2.content.endsWith("...."), "truncated content avoids four dots");
+  assert.ok(!n2.content.endsWith(" ..."), "truncated content avoids trailing space before ellipsis");
+  assert.equal(n2.url, "https://example.com/a%7Cb");
+
+  const n3 = byId.get("n3");
+  assert.ok(n3);
+  assert.ok(n3.content.length <= 1600, `pipe-edge content length ${n3.content.length} exceeds 1600`);
+  assert.ok(n3.content.endsWith("..."));
+  assert.equal(n3.content.replaceAll("||", "").includes("|"), false, "no lone pipe after truncation");
+  assert.equal(n3.url, "");
+
+  assert.equal(byId.get("n4")?.content, "");
+  assert.equal(byId.get("n4")?.url, "");
+  assert.equal(byId.get("n5")?.url, "");
+  assert.equal(byId.get("n6")?.url, "");
+});
+
+test("published news percent-encodes URL pipes, keeps valid UTF-16 on truncation, and aligns URL edge cases", async t => {
+  const { call, f } = await fixture(t);
+
+  const insert = f.database.prepare(
+    "INSERT INTO patchbot_items (id, title, summary, content, url, published_at, state, created_at) VALUES (?, ?, ?, ?, ?, ?, 'posted', ?)",
+  );
+
+  const surrogateEdge = `${"a".repeat(1596)}🐯aaaa`;
+  const utf8Url = `https://example.org/${"é".repeat(150)}`;
+  const overlongUtf8Url = `https://example.org/${"é".repeat(281)}`;
+  const pipeBudgetOverflow = `https://example.org/${"a".repeat(279)}|`;
+
+  insert.run("u1", "Pipe link", "Pipe URL summary.", "Body text.", "https://example.org/a|b", "2026-09-18T11:01:00Z", UPLOAD);
+  insert.run("u2", "Surrogate edge", "Surrogate summary.", surrogateEdge, utf8Url, "2026-09-18T11:02:00Z", UPLOAD);
+  insert.run("u3", "Query-only host", "Bad host.", "Body text.", "https://?", "2026-09-18T11:03:00Z", UPLOAD);
+  insert.run("u4", "Credentials link", "Creds host.", "Body text.", "https://user:pass@host", "2026-09-18T11:04:00Z", UPLOAD);
+  insert.run("u5", "Empty creds link", "At host.", "Body text.", "https://@host", "2026-09-18T11:05:00Z", UPLOAD);
+  insert.run("u6", "Overlong UTF-8 link", "Too many codepoints.", "Body text.", overlongUtf8Url, "2026-09-18T11:06:00Z", UPLOAD);
+  insert.run("u7", "Pipe budget overflow", "Encoded exceeds 300.", "Body text.", pipeBudgetOverflow, "2026-09-18T11:07:00Z", UPLOAD);
+  insert.run("u8", "IPv6 link", "IPv6 host.", "Body text.", "https://[2001:db8::1]/news", "2026-09-18T11:08:00Z", UPLOAD);
+  insert.run("u9", "IDN link", "IDN host.", "Body text.", "https://café.example/news", "2026-09-18T11:09:00Z", UPLOAD);
+  insert.run("u10", "Trailing dot link", "FQDN host.", "Body text.", "https://example.org./news", "2026-09-18T11:10:00Z", UPLOAD);
+  insert.run("u11", "Dot host", "Bad dot.", "Body text.", "https://./news", "2026-09-18T11:11:00Z", UPLOAD);
+  insert.run("u12", "Dotdot host", "Bad dotdot.", "Body text.", "https://../news", "2026-09-18T11:12:00Z", UPLOAD);
+  insert.run("u13", "Empty port", "Bad empty port.", "Body text.", "https://example.org:/news", "2026-09-18T11:13:00Z", UPLOAD);
+  insert.run("u14", "Zero port", "Bad zero port.", "Body text.", "https://example.org:0/news", "2026-09-18T11:14:00Z", UPLOAD);
+  insert.run("u15", "Short IPv6", "Bad IPv6.", "Body text.", "https://[1:2]/news", "2026-09-18T11:15:00Z", UPLOAD);
+  insert.run("u16", "Triple colon IPv6", "Bad IPv6.", "Body text.", "https://[:::]/news", "2026-09-18T11:16:00Z", UPLOAD);
+
+  const decode = Schema.decodeUnknownSync(Schema.Struct({
+    news: Schema.Array(Schema.Struct({
+      id: Schema.String,
+      content: Schema.String,
+      url: Schema.String,
+    })),
+  }));
+
+  const byId = new Map(decode(await (await call("news")).json()).news.map(item => [item.id, item]));
+
+  assert.equal(byId.get("u1")?.url, "https://example.org/a%7Cb");
+
+  const u2 = byId.get("u2");
+
+  assert.ok(u2);
+  assert.ok(u2.content.length <= 1600, `surrogate-edge content length ${u2.content.length} exceeds 1600`);
+  assert.ok(u2.content.endsWith("..."), "surrogate-edge content ends with ellipsis");
+  let unpairedSurrogate = false;
+
+  for (let index = 0; index < u2.content.length; index += 1) {
+    const code = u2.content.charCodeAt(index);
+
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = u2.content.charCodeAt(index + 1);
+
+      if (next >= 0xdc00 && next <= 0xdfff) index += 1;
+      else unpairedSurrogate = true;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      unpairedSurrogate = true;
+    }
+  }
+
+  assert.equal(unpairedSurrogate, false, "truncated content must never leave an unmatched UTF-16 surrogate");
+  assert.equal(u2.content, `${"a".repeat(1596)}...`);
+  assert.equal(u2.url, utf8Url);
+
+  assert.equal(byId.get("u3")?.url, "");
+  assert.equal(byId.get("u4")?.url, "");
+  assert.equal(byId.get("u5")?.url, "");
+  assert.equal(byId.get("u6")?.url, "");
+  assert.equal(byId.get("u7")?.url, "");
+  assert.equal(byId.get("u8")?.url, "https://[2001:db8::1]/news");
+  assert.equal(byId.get("u9")?.url, "https://café.example/news");
+  assert.equal(byId.get("u10")?.url, "https://example.org./news");
+  assert.equal(byId.get("u11")?.url, "");
+  assert.equal(byId.get("u12")?.url, "");
+  assert.equal(byId.get("u13")?.url, "");
+  assert.equal(byId.get("u14")?.url, "");
+  assert.equal(byId.get("u15")?.url, "");
+  assert.equal(byId.get("u16")?.url, "");
 });
 
 test("a spec change belongs to the caller and freezes at exactly thirty minutes", async t => {
